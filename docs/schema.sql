@@ -1,15 +1,19 @@
 -- ════════════════════════════════════════════════════════════════════════════
--- ash/tasks: draft schema (Postgres 16)
+-- Ash Tasks: target schema (Postgres 16)
 --
--- The complete intended data model, written as one file so it can be read
--- and validated as a whole (docs/04-data-model.md explains it). When
--- implementation starts it is split into numbered, additive migrations under
--- src/db/migrations/ (the ecosystem convention). This file is not run by the app.
+-- The complete intended data model for every phase, kept as one file so it
+-- can be read and validated as a whole (ARCHITECTURE.md § Data explains it).
+-- The app's migrations (server/db/migrations/) are the source of truth for
+-- what exists today; each phase moves its part of this file into migrations.
+--
+-- Single user today, with room to grow: every root entity carries user_id,
+-- and every query is scoped by it (server code never reads a root table
+-- without the caller's user). Child rows inherit their owner via the parent.
 --
 -- Conventions
 --   · Instants are timestamptz (UTC). Civil dates are `date`, and wall-clock
 --     times are `time`, interpreted in a named IANA zone column or the
---     owner's current zone.
+--     user's current zone.
 --   · Enumerations are text + CHECK. Adding a value is an additive migration
 --     (drop and re-add the CHECK), unlike Postgres enums.
 --   · Manual ordering uses fractional-index text keys (`rank`, COLLATE "C").
@@ -24,15 +28,18 @@ BEGIN NEW.updated_at := now(); RETURN NEW; END $$;
 
 -- ── Owner, security, settings ──────────────────────────────────────────────
 
-CREATE TABLE owner (
-  id                  smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),   -- exactly one owner
+CREATE TABLE users (
+  id                  bigserial PRIMARY KEY,
+  email               text NOT NULL,
   display_name        text NOT NULL DEFAULT '',
-  password_hash       text,                     -- scrypt, base64; null until set (env password used)
-  password_salt       text,
-  password_changed_at timestamptz,
-  totp_secret_sealed  text,                     -- sealed with SESSION_SECRET (db/secrets.ts)
+  role                text NOT NULL DEFAULT 'owner' CHECK (role IN ('owner')),   -- room for more roles later
+  password_hash       text NOT NULL,            -- scrypt "salt:hash"
+  password_changed_at timestamptz NOT NULL DEFAULT now(),
+  totp_secret_sealed  text,                     -- sealed (key derived from SESSION_SECRET); null until enrolled
+  totp_pending_sealed text,                     -- a secret being enrolled, until its first code is confirmed
   totp_enabled_at     timestamptz,
-  recovery_codes      jsonb NOT NULL DEFAULT '[]',   -- scrypt hashes, each single-use
+  totp_last_step      bigint,                   -- the last accepted 30-second step: a code can't be replayed
+  recovery_codes      jsonb NOT NULL DEFAULT '[]',   -- SHA-256 of each unused code (high-entropy, single-use)
   home_tz             text NOT NULL DEFAULT 'America/New_York',
   current_tz          text NOT NULL DEFAULT 'America/New_York',   -- floating routines follow this
   week_start          smallint NOT NULL DEFAULT 1 CHECK (week_start BETWEEN 0 AND 6), -- 0 = Sunday
@@ -40,12 +47,15 @@ CREATE TABLE owner (
   working_hours       jsonb NOT NULL DEFAULT '{"1":["09:00","18:00"],"2":["09:00","18:00"],"3":["09:00","18:00"],"4":["09:00","18:00"],"5":["09:00","18:00"]}',
   daily_capacity_min  integer NOT NULL DEFAULT 360 CHECK (daily_capacity_min BETWEEN 0 AND 1440),
   created_at          timestamptz NOT NULL DEFAULT now(),
-  updated_at          timestamptz NOT NULL DEFAULT now()
+  updated_at          timestamptz NOT NULL DEFAULT now(),
+  disabled_at         timestamptz
 );
-CREATE TRIGGER owner_touch BEFORE UPDATE ON owner FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE UNIQUE INDEX users_email ON users (lower(email));
+CREATE TRIGGER users_touch BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 CREATE TABLE sessions (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id       bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash    bytea NOT NULL UNIQUE,          -- sha256 of the cookie value; the value itself is never stored
   created_at    timestamptz NOT NULL DEFAULT now(),
   last_seen_at  timestamptz NOT NULL DEFAULT now(),
@@ -55,18 +65,20 @@ CREATE TABLE sessions (
   ip            inet,
   revoked_at    timestamptz
 );
-CREATE INDEX sessions_live ON sessions (expires_at) WHERE revoked_at IS NULL;
+CREATE INDEX sessions_user ON sessions (user_id) WHERE revoked_at IS NULL;
 
 CREATE TABLE login_attempts (
   id  bigserial PRIMARY KEY,
-  at  timestamptz NOT NULL DEFAULT now(),
-  ip  inet,
-  ok  boolean NOT NULL
+  at       timestamptz NOT NULL DEFAULT now(),
+  ip       text NOT NULL DEFAULT '',
+  account  text NOT NULL DEFAULT '',            -- the email tried, lower-cased
+  ok       boolean NOT NULL
 );
 CREATE INDEX login_attempts_recent ON login_attempts (at);
 
 CREATE TABLE api_tokens (
   id            bigserial PRIMARY KEY,
+  user_id       bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name          text NOT NULL,                  -- "iPhone Shortcut"
   prefix        text NOT NULL,                  -- first characters, shown in Settings
   token_hash    bytea NOT NULL UNIQUE,
@@ -77,16 +89,26 @@ CREATE TABLE api_tokens (
   revoked_at    timestamptz
 );
 
-CREATE TABLE app_settings (                     -- navigation, defaults, notification prefs, sealed keys
+CREATE TABLE app_settings (                     -- deployment-wide: VAPID keys, Google client, feature switches
   key         text PRIMARY KEY,
   value       jsonb NOT NULL,
-  secret      boolean NOT NULL DEFAULT false,   -- value is a sealed string; never sent to a page
+  secret      boolean NOT NULL DEFAULT false,   -- value is a sealed string; never sent to the client
   updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE user_settings (                    -- per person: navigation, defaults, notification prefs, sealed keys
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key         text NOT NULL,
+  value       jsonb NOT NULL,
+  secret      boolean NOT NULL DEFAULT false,
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, key)
 );
 
 -- ── Organisation: areas, projects, people, tags, places, fields ────────────
 
 CREATE TABLE areas (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                 bigserial PRIMARY KEY,
   name               text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   color              text NOT NULL DEFAULT '#4A5CD4',
@@ -105,6 +127,7 @@ CREATE TABLE areas (
 CREATE TRIGGER areas_touch BEFORE UPDATE ON areas FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 CREATE TABLE projects (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                bigserial PRIMARY KEY,
   area_id           bigint REFERENCES areas(id) ON DELETE SET NULL,
   name              text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
@@ -143,13 +166,14 @@ CREATE TABLE project_sections (
 CREATE INDEX project_sections_project ON project_sections (project_id, rank);
 
 CREATE TABLE people (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                  bigserial PRIMARY KEY,
   name                text NOT NULL CHECK (length(name) BETWEEN 1 AND 160),
   nickname            text,
-  is_self             boolean NOT NULL DEFAULT false,   -- the owner, so "me" is a person like anyone else
+  is_self             boolean NOT NULL DEFAULT false,   -- the user, so "me" is a person like anyone else
   relationship        text,                             -- "Mom", "Landlord", "Accountant"
   contact             jsonb NOT NULL DEFAULT '{}',      -- {"phones":[…],"emails":[…],"whatsapp":"+1…"}
-  preferred_channel   text CHECK (preferred_channel IN ('sms','imessage','whatsapp','email','call','other')),
+  preferred_channel   text CHECK (preferred_channel IN ('text','imessage','whatsapp','email','call','discord','other')),
   birthday            date,                             -- year 1904 = year unknown (leap year, so 2/29 fits)
   notes               text NOT NULL DEFAULT '',
   keep_in_touch_days  integer CHECK (keep_in_touch_days > 0),
@@ -161,20 +185,22 @@ CREATE TABLE people (
   deleted_at          timestamptz,
   version             integer NOT NULL DEFAULT 1
 );
-CREATE UNIQUE INDEX people_one_self ON people (is_self) WHERE is_self;
+CREATE UNIQUE INDEX people_one_self ON people (user_id) WHERE is_self;
 CREATE INDEX people_name_trgm ON people USING gin (name gin_trgm_ops);
 CREATE TRIGGER people_touch BEFORE UPDATE ON people FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 CREATE TABLE tags (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id          bigserial PRIMARY KEY,
   name        text NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
   kind        text NOT NULL DEFAULT 'tag' CHECK (kind IN ('tag','context')),   -- context = @phone, @errands
   color       text,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX tags_name ON tags (lower(name));
+CREATE UNIQUE INDEX tags_name ON tags (user_id, lower(name));
 
 CREATE TABLE locations (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id          bigserial PRIMARY KEY,
   name        text NOT NULL,
   address     text NOT NULL DEFAULT '',
@@ -185,6 +211,7 @@ CREATE TABLE locations (
 );
 
 CREATE TABLE custom_fields (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id           bigserial PRIMARY KEY,
   name         text NOT NULL,
   type         text NOT NULL CHECK (type IN ('text','number','money','date','select','url','checkbox')),
@@ -196,6 +223,7 @@ CREATE TABLE custom_fields (
 -- ── Routines: definitions, rule versions, groups, pauses ───────────────────
 
 CREATE TABLE routine_groups (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id          bigserial PRIMARY KEY,
   name        text NOT NULL,                    -- "Communication", "Household"
   color       text,
@@ -204,6 +232,7 @@ CREATE TABLE routine_groups (
 );
 
 CREATE TABLE routines (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                    bigserial PRIMARY KEY,
   title                 text NOT NULL CHECK (length(title) BETWEEN 1 AND 500),
   description           text NOT NULL DEFAULT '',
@@ -217,6 +246,10 @@ CREATE TABLE routines (
   paused_at             timestamptz,
   resume_on             date,                   -- auto-resume (a job flips it back to active)
   priority              text NOT NULL DEFAULT 'normal' CHECK (priority IN ('urgent','high','normal','low')),
+  necessity             text NOT NULL DEFAULT 'must' CHECK (necessity IN ('must','optional')),   -- habits default optional
+  channel               text CHECK (channel IN ('text','imessage','whatsapp','email','call','discord','other')),
+  creates               text NOT NULL DEFAULT 'task' CHECK (creates IN ('task','project')),
+  template_id           bigint,                 -- FK added after templates: a recurring project template
   estimate_min          integer CHECK (estimate_min >= 0),
   missed_policy         text NOT NULL DEFAULT 'expire'
                         CHECK (missed_policy IN ('expire','carry_one','carry_each','ask')),
@@ -246,7 +279,7 @@ CREATE TABLE routine_rules (
   layer            text NOT NULL DEFAULT 'base' CHECK (layer IN ('base','override')),
   effective_from   date NOT NULL,               -- first civil date this version governs
   effective_until  date,                        -- exclusive; null = open-ended
-  mode             text NOT NULL DEFAULT 'schedule' CHECK (mode IN ('schedule','after_completion','quota')),
+  mode             text NOT NULL DEFAULT 'schedule' CHECK (mode IN ('schedule','after_completion','goal')),
   -- schedule mode (an RFC 5545 RRULE subset, stored structurally)
   freq             text CHECK (freq IN ('daily','weekly','monthly','yearly')),
   "interval"       integer NOT NULL DEFAULT 1 CHECK ("interval" BETWEEN 1 AND 1000),
@@ -268,16 +301,25 @@ CREATE TABLE routine_rules (
   -- after_completion mode
   after_interval   integer CHECK (after_interval > 0),
   after_unit       text CHECK (after_unit IN ('day','week','month','year')),
-  -- quota mode ("3× a week")
-  quota_target     integer CHECK (quota_target > 0),
-  quota_period     text CHECK (quota_period IN ('day','week','month')),
-  -- time zone: null = floating (owner.current_tz at materialisation); else a fixed IANA zone
+  after_anchor     text NOT NULL DEFAULT 'completion' CHECK (after_anchor IN ('completion','due')),
+  -- goal mode ("3× a week", "150 min a week", "20 pages a day"): one occurrence per period, filled by progress
+  goal_period      text CHECK (goal_period IN ('day','week','month')),
+  preferred_days   text[],                      -- a planning hint, never the schedule
+  -- how an occurrence is completed, in any mode
+  measure          text NOT NULL DEFAULT 'check' CHECK (measure IN ('check','count','duration','quantity')),
+  target_amount    numeric CHECK (target_amount > 0),     -- count, minutes, or quantity in `unit`
+  stretch_amount   numeric CHECK (stretch_amount > 0),    -- "3, aim for 4"
+  unit             text,                                   -- quantity: 'glasses', 'pages', 'km'
+  -- time zone: null = floating (users.current_tz at materialisation); else a fixed IANA zone
   tz               text,
   created_at       timestamptz NOT NULL DEFAULT now(),
   CHECK (effective_until IS NULL OR effective_until > effective_from),
   CHECK (mode <> 'schedule'         OR freq IS NOT NULL),
   CHECK (mode <> 'after_completion' OR (after_interval IS NOT NULL AND after_unit IS NOT NULL)),
-  CHECK (mode <> 'quota'            OR (quota_target IS NOT NULL AND quota_period IS NOT NULL)),
+  CHECK (mode <> 'goal'             OR goal_period IS NOT NULL),
+  CHECK (measure = 'check'          OR target_amount IS NOT NULL),
+  CHECK (measure <> 'quantity'      OR unit IS NOT NULL),
+  CHECK (stretch_amount IS NULL     OR stretch_amount >= target_amount),
   CHECK (untimed_window <> 'flex'   OR (window_before_days IS NOT NULL AND window_after_days IS NOT NULL)),
   CHECK (layer = 'base' OR effective_until IS NOT NULL),           -- overrides are always temporary
   UNIQUE (routine_id, layer, effective_from)
@@ -301,6 +343,7 @@ CREATE INDEX routine_pauses_range ON routine_pauses (starts_on, ends_on);
 
 CREATE TABLE tasks (
   id                   bigserial PRIMARY KEY,
+  user_id              bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind                 text NOT NULL DEFAULT 'task' CHECK (kind IN ('task','milestone','occurrence')),
   title                text NOT NULL CHECK (length(title) BETWEEN 1 AND 500),
   description          text NOT NULL DEFAULT '',
@@ -308,6 +351,8 @@ CREATE TABLE tasks (
                        CHECK (status IN ('inbox','open','in_progress','waiting','someday',
                                          'done','skipped','canceled','missed')),
   priority             text NOT NULL DEFAULT 'normal' CHECK (priority IN ('urgent','high','normal','low')),
+  necessity            text CHECK (necessity IN ('must','optional')),   -- null = derived (see docs/product.md § Today)
+  channel              text CHECK (channel IN ('text','imessage','whatsapp','email','call','discord','other')),  -- a response owed
   parent_id            bigint REFERENCES tasks(id) ON DELETE CASCADE,
   project_id           bigint REFERENCES projects(id) ON DELETE SET NULL,
   section_id           bigint REFERENCES project_sections(id) ON DELETE SET NULL,
@@ -315,7 +360,7 @@ CREATE TABLE tasks (
   -- plan: when you intend to do it
   scheduled_date       date,
   scheduled_time       time,
-  scheduled_tz         text,                    -- null = floating (owner's current zone)
+  scheduled_tz         text,                    -- null = floating (the user's current zone)
   scheduled_at         timestamptz,             -- the resolved instant, when a time is set (kept in sync by the app)
   duration_min         integer CHECK (duration_min > 0),   -- a time block's length
   -- commitment: when it must be done
@@ -323,7 +368,11 @@ CREATE TABLE tasks (
   deadline_time        time,
   deadline_tz          text,
   deadline_at          timestamptz,             -- resolved instant (23:59:59 local when untimed, as Specular's 11:59 PM)
-  start_after          timestamptz,             -- deferred / snoozed until
+  -- availability: hidden from active views until then (defer / snooze)
+  available_date       date,
+  available_time       time,
+  available_tz         text,
+  available_at         timestamptz,             -- resolved instant (the logical-day start when untimed)
   estimate_min         integer CHECK (estimate_min >= 0),
   actual_min           integer CHECK (actual_min >= 0),    -- cache of time_entries, or entered at completion
   energy               text CHECK (energy IN ('low','medium','high')),
@@ -343,6 +392,13 @@ CREATE TABLE tasks (
   window_end           timestamptz,
   carried_into_id      bigint REFERENCES tasks(id) ON DELETE SET NULL,   -- carry_one: merged into this newer one
   missed_count         integer NOT NULL DEFAULT 0 CHECK (missed_count >= 0),
+  -- measured completion (routine goals, "read 30 min", "8 glasses"): done when progress ≥ target
+  measure              text NOT NULL DEFAULT 'check' CHECK (measure IN ('check','count','duration','quantity')),
+  target_amount        numeric CHECK (target_amount > 0),
+  stretch_amount       numeric,
+  progress_amount      numeric NOT NULL DEFAULT 0 CHECK (progress_amount >= 0),
+  unit                 text,
+  spawned_project_id   bigint REFERENCES projects(id) ON DELETE SET NULL,  -- a recurring project's occurrence
   -- completion
   completed_at         timestamptz,             -- set for done / skipped / canceled / missed
   outcome              text,
@@ -353,7 +409,7 @@ CREATE TABLE tasks (
                        CHECK (source IN ('manual','quick_add','api','share','email','ai','routine',
                                          'template','import','automation','calendar')),
   source_ref           text,
-  idempotency_key      uuid UNIQUE,             -- client-generated per create: offline retries never duplicate
+  idempotency_key      uuid,                    -- client-generated per create: offline retries never duplicate
   search               tsvector GENERATED ALWAYS AS (
                          setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
                          setweight(to_tsvector('english', coalesce(description, '')), 'B')) STORED,
@@ -367,18 +423,22 @@ CREATE TABLE tasks (
   CHECK (parent_id IS NULL OR parent_id <> id),
   CHECK (scheduled_time IS NULL OR scheduled_date IS NOT NULL),
   CHECK (deadline_time  IS NULL OR deadline_date  IS NOT NULL),
+  CHECK (available_time IS NULL OR available_date IS NOT NULL),
+  CHECK (measure = 'check' OR target_amount IS NOT NULL),
   CHECK (window_end IS NULL OR window_start IS NULL OR window_end > window_start),
   CHECK ((status IN ('done','skipped','canceled','missed')) = (completed_at IS NOT NULL)),
-  UNIQUE (routine_id, occurrence_key)           -- the idempotency guarantee for materialisation
+  UNIQUE (routine_id, occurrence_key),          -- the idempotency guarantee for materialisation
+  UNIQUE (user_id, idempotency_key)
 );
-CREATE INDEX tasks_live_by_date   ON tasks (scheduled_date) WHERE deleted_at IS NULL AND completed_at IS NULL;
-CREATE INDEX tasks_live_deadline  ON tasks (deadline_at)    WHERE deleted_at IS NULL AND completed_at IS NULL AND deadline_at IS NOT NULL;
-CREATE INDEX tasks_status         ON tasks (status)         WHERE deleted_at IS NULL AND completed_at IS NULL;
+CREATE INDEX tasks_live_by_date   ON tasks (user_id, scheduled_date) WHERE deleted_at IS NULL AND completed_at IS NULL;
+CREATE INDEX tasks_live_deadline  ON tasks (user_id, deadline_at) WHERE deleted_at IS NULL AND completed_at IS NULL AND deadline_at IS NOT NULL;
+CREATE INDEX tasks_status         ON tasks (user_id, status) WHERE deleted_at IS NULL AND completed_at IS NULL;
+CREATE INDEX tasks_responses      ON tasks (user_id, channel) WHERE channel IS NOT NULL AND completed_at IS NULL AND deleted_at IS NULL;
 CREATE INDEX tasks_project        ON tasks (project_id, section_id, rank) WHERE deleted_at IS NULL;
 CREATE INDEX tasks_area           ON tasks (area_id) WHERE deleted_at IS NULL;
 CREATE INDEX tasks_parent         ON tasks (parent_id) WHERE parent_id IS NOT NULL;
 CREATE INDEX tasks_open_windows   ON tasks (window_end) WHERE kind = 'occurrence' AND completed_at IS NULL;
-CREATE INDEX tasks_completed      ON tasks (completed_at) WHERE completed_at IS NOT NULL;
+CREATE INDEX tasks_completed      ON tasks (user_id, completed_at) WHERE completed_at IS NOT NULL;
 CREATE INDEX tasks_follow_up      ON tasks (next_follow_up_at) WHERE completed_at IS NULL AND next_follow_up_at IS NOT NULL;
 CREATE INDEX tasks_search         ON tasks USING gin (search);
 CREATE INDEX tasks_title_trgm     ON tasks USING gin (title gin_trgm_ops);
@@ -408,12 +468,13 @@ CREATE TRIGGER tasks_parent_cycle BEFORE INSERT OR UPDATE OF parent_id ON tasks
 CREATE TABLE task_people (
   task_id     bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   person_id   bigint NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-  role        text NOT NULL CHECK (role IN ('requester','responsible','involved','waiting_on')),
+  role        text NOT NULL CHECK (role IN ('requester','promised_to','responsible','involved','waiting_on')),
   created_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (task_id, person_id, role)
 );
 CREATE INDEX task_people_person ON task_people (person_id, role);
--- No 'responsible' row means the owner is responsible (keeps the common case row-free).
+-- No 'responsible' row means the user is responsible (keeps the common case row-free).
+-- requester = they asked me; promised_to = I offered. Both make it a commitment to that person.
 
 CREATE TABLE task_tags (
   task_id  bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -526,7 +587,7 @@ CREATE TABLE reminders (
   offset_min  integer NOT NULL DEFAULT 0,      -- negative = before the anchor
   at          timestamptz,                     -- absolute only
   channels    text[] NOT NULL DEFAULT '{bell,push}'
-              CHECK (channels <@ ARRAY['bell','push','email','discord']::text[]),
+              CHECK (channels <@ ARRAY['bell','push','discord','email']::text[]),
   created_at  timestamptz NOT NULL DEFAULT now(),
   CHECK (num_nonnulls(task_id, routine_id) = 1),
   CHECK ((anchor = 'absolute') = (at IS NOT NULL))
@@ -536,6 +597,7 @@ CREATE INDEX reminders_routine ON reminders (routine_id) WHERE routine_id IS NOT
 
 CREATE TABLE time_entries (
   id          bigserial PRIMARY KEY,
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   task_id     bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   started_at  timestamptz NOT NULL DEFAULT now(),
   ended_at    timestamptz,
@@ -543,13 +605,25 @@ CREATE TABLE time_entries (
   note        text NOT NULL DEFAULT '',
   CHECK (ended_at IS NULL OR ended_at >= started_at)
 );
-CREATE UNIQUE INDEX time_entries_one_running ON time_entries ((true)) WHERE ended_at IS NULL;   -- one timer at a time (Specular)
+CREATE UNIQUE INDEX time_entries_one_running ON time_entries (user_id) WHERE ended_at IS NULL;   -- one timer at a time (Specular)
 CREATE INDEX time_entries_task ON time_entries (task_id);
 CREATE INDEX time_entries_started ON time_entries (started_at);
+
+-- Progress toward a measured occurrence: +1 (count), minutes (duration, also fed by timers), or a quantity.
+CREATE TABLE progress_entries (
+  id          bigserial PRIMARY KEY,
+  task_id     bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  amount      numeric NOT NULL CHECK (amount <> 0),        -- negative corrects a mistake
+  at          timestamptz NOT NULL DEFAULT now(),
+  source      text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual','timer','check','import')),
+  note        text NOT NULL DEFAULT ''
+);
+CREATE INDEX progress_entries_task ON progress_entries (task_id, at);
 
 -- ── Calendar ───────────────────────────────────────────────────────────────
 
 CREATE TABLE calendar_accounts (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                    bigserial PRIMARY KEY,
   provider              text NOT NULL CHECK (provider IN ('google')),
   account_email         text NOT NULL,
@@ -563,11 +637,12 @@ CREATE TABLE calendar_accounts (
   last_error_at         timestamptz,
   created_at            timestamptz NOT NULL DEFAULT now(),
   updated_at            timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (provider, account_email)
+  UNIQUE (user_id, provider, account_email)
 );
 
 CREATE TABLE calendars (
   id                  bigserial PRIMARY KEY,
+  user_id             bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   account_id          bigint REFERENCES calendar_accounts(id) ON DELETE CASCADE,   -- null for local / ICS
   source              text NOT NULL CHECK (source IN ('google','local','ics')),
   external_id         text,                       -- Google calendar id
@@ -591,7 +666,7 @@ CREATE TABLE calendars (
   CHECK (source <> 'google' OR (account_id IS NOT NULL AND external_id IS NOT NULL)),
   CHECK (source <> 'ics' OR ics_url_sealed IS NOT NULL)
 );
-CREATE UNIQUE INDEX calendars_one_write_target ON calendars ((true)) WHERE is_write_target;
+CREATE UNIQUE INDEX calendars_one_write_target ON calendars (user_id) WHERE is_write_target;
 
 CREATE TABLE events (
   id                  bigserial PRIMARY KEY,
@@ -650,8 +725,11 @@ CREATE TABLE task_event_links (
   relation     text NOT NULL CHECK (relation IN ('prep','followup','during','block','related')),
   anchor       text NOT NULL DEFAULT 'start' CHECK (anchor IN ('start','end')),
   offset_min   integer,                          -- e.g. -720 = 12 h before the start; null = no relative timing
-  moves        text NOT NULL DEFAULT 'scheduled' CHECK (moves IN ('scheduled','deadline','both')),
-  follow_rule  text NOT NULL DEFAULT 'ask' CHECK (follow_rule IN ('auto','ask','never')),
+  moves        text[] NOT NULL DEFAULT '{scheduled}'
+               CHECK (moves <@ ARRAY['scheduled','deadline','available']::text[]),
+  on_move      text NOT NULL DEFAULT 'ask' CHECK (on_move IN ('auto','ask','never')),
+  on_cancel    text NOT NULL DEFAULT 'ask' CHECK (on_cancel IN ('ask','cancel','keep','unlink')),
+  pinned_at    timestamptz,                     -- set by a manual reschedule: sync never moves it again
   created_at   timestamptz NOT NULL DEFAULT now(),
   UNIQUE (task_id, event_id, relation)
 );
@@ -660,6 +738,7 @@ CREATE INDEX task_event_links_event ON task_event_links (event_id);
 -- ── Notifications ──────────────────────────────────────────────────────────
 
 CREATE TABLE push_subscriptions (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id               bigserial PRIMARY KEY,
   endpoint         text NOT NULL UNIQUE,
   p256dh           text NOT NULL,
@@ -675,8 +754,9 @@ CREATE TABLE push_subscriptions (
 -- (re)computed whenever its subject changes; the dispatcher claims due rows
 -- with FOR UPDATE SKIP LOCKED.
 CREATE TABLE notifications (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id            bigserial PRIMARY KEY,
-  dedupe_key    text NOT NULL UNIQUE,            -- 'rem:12:task:88:2026-12-01T22:00Z', 'follow:88:2026-12-03'
+  dedupe_key    text NOT NULL,                   -- 'rem:12:task:88:2026-12-01T22:00Z', 'follow:88:2026-12-03'
   category      text NOT NULL,                   -- reminders, routines, deadlines, waiting, calendar, system, suggestions
   priority      text NOT NULL DEFAULT 'reminder' CHECK (priority IN ('critical','important','info','reminder')),
   subject_type  text,
@@ -688,7 +768,8 @@ CREATE TABLE notifications (
   stale_after   timestamptz,                     -- not sent at all once this has passed
   state         text NOT NULL DEFAULT 'pending'
                 CHECK (state IN ('pending','held','sent','canceled','failed','stale')),
-  channels      text[] NOT NULL DEFAULT '{bell,push}',
+  channels      text[] NOT NULL DEFAULT '{bell,push}'
+                CHECK (channels <@ ARRAY['bell','push','discord','email']::text[]),
   attempts      integer NOT NULL DEFAULT 0,
   last_error    text,
   sent_at       timestamptz,
@@ -696,6 +777,7 @@ CREATE TABLE notifications (
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX notifications_dedupe ON notifications (user_id, dedupe_key);
 CREATE INDEX notifications_due ON notifications (fire_at) WHERE state = 'pending';
 CREATE INDEX notifications_subject ON notifications (subject_type, subject_id) WHERE state IN ('pending','held');
 CREATE INDEX notifications_bell ON notifications (sent_at DESC) WHERE state = 'sent';
@@ -704,6 +786,7 @@ CREATE TRIGGER notifications_touch BEFORE UPDATE ON notifications FOR EACH ROW E
 -- ── Views, templates, suggestions, automations, reviews ────────────────────
 
 CREATE TABLE saved_views (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id          bigserial PRIMARY KEY,
   name        text NOT NULL,
   icon        text,
@@ -718,17 +801,23 @@ CREATE TABLE saved_views (
 );
 
 CREATE TABLE templates (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id            bigserial PRIMARY KEY,
   name          text NOT NULL,
   kind          text NOT NULL CHECK (kind IN ('task','project','checklist','routine')),
-  payload       jsonb NOT NULL,                  -- the shape to create, with {{variables}}
+  payload       jsonb NOT NULL,                  -- the shape to create, with {{variables}} ({{date}}, {{month}}…)
+  link_defaults jsonb NOT NULL DEFAULT '{}',     -- appointment-relative defaults for tasks made from it
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now(),
   last_used_at  timestamptz
 );
 
+ALTER TABLE routines ADD CONSTRAINT routines_template_fk FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL;
+ALTER TABLE routines ADD CONSTRAINT routines_project_needs_template CHECK (creates = 'task' OR template_id IS NOT NULL);
+
 -- Raw text handed in for extraction (paste, email-in, share, Shortcut). Purged after a retention period.
 CREATE TABLE sources (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id            bigserial PRIMARY KEY,
   kind          text NOT NULL CHECK (kind IN ('paste','email','share','api','discord')),
   sender        text NOT NULL DEFAULT '',
@@ -740,6 +829,7 @@ CREATE TABLE sources (
 );
 
 CREATE TABLE suggestions (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id          bigserial PRIMARY KEY,
   origin      text NOT NULL CHECK (origin IN ('ai','calendar','rule','duplicate','reschedule','automation','birthday','follow_up')),
   source_id   bigint REFERENCES sources(id) ON DELETE SET NULL,
@@ -750,14 +840,16 @@ CREATE TABLE suggestions (
   reason      text NOT NULL DEFAULT '',
   confidence  real CHECK (confidence BETWEEN 0 AND 1),
   status      text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','dismissed','expired')),
-  dedupe_key  text UNIQUE,                       -- the same suggestion is never proposed twice
+  dedupe_key  text,                              -- the same suggestion is never proposed twice
   result      jsonb,                             -- what accepting created or changed
   created_at  timestamptz NOT NULL DEFAULT now(),
   decided_at  timestamptz
 );
-CREATE INDEX suggestions_pending ON suggestions (created_at) WHERE status = 'pending';
+CREATE UNIQUE INDEX suggestions_dedupe ON suggestions (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+CREATE INDEX suggestions_pending ON suggestions (user_id, created_at) WHERE status = 'pending';
 
 CREATE TABLE automations (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id           bigserial PRIMARY KEY,
   name         text NOT NULL,
   enabled      boolean NOT NULL DEFAULT true,
@@ -778,6 +870,7 @@ CREATE TABLE automation_runs (
 );
 
 CREATE TABLE reviews (
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id            bigserial PRIMARY KEY,
   kind          text NOT NULL CHECK (kind IN ('daily','weekly')),
   period_start  date NOT NULL,
@@ -785,7 +878,7 @@ CREATE TABLE reviews (
   completed_at  timestamptz,
   progress      jsonb NOT NULL DEFAULT '{}',     -- step → state, so a review can be resumed
   notes         text NOT NULL DEFAULT '',
-  UNIQUE (kind, period_start)
+  UNIQUE (user_id, kind, period_start)
 );
 
 -- ── History, undo, idempotency, jobs, backups ──────────────────────────────
@@ -793,6 +886,7 @@ CREATE TABLE reviews (
 -- Append-only. Undo replays `before` for every row of a batch, inside one transaction.
 CREATE TABLE activity_log (
   id         bigserial PRIMARY KEY,
+  user_id    bigint REFERENCES users(id) ON DELETE CASCADE,   -- null for system events
   at         timestamptz NOT NULL DEFAULT now(),
   actor      text NOT NULL CHECK (actor IN ('me','job','sync','ai','api','automation','system')),
   batch_id   uuid NOT NULL,                      -- one user action (a bulk edit) = one batch = one Undo
@@ -801,7 +895,9 @@ CREATE TABLE activity_log (
   action     text NOT NULL,                      -- created, updated, completed, reopened, rescheduled, deleted, restored…
   before     jsonb,                              -- changed fields only
   after      jsonb,
-  undone_at  timestamptz
+  version_after integer,                         -- the entity's version once this change applied
+  undone_at  timestamptz,
+  undo_of    uuid                                -- set on the entries an undo wrote (they're undoable too)
 );
 CREATE INDEX activity_entity ON activity_log (entity, entity_id, at);
 CREATE INDEX activity_batch ON activity_log (batch_id);
@@ -810,6 +906,7 @@ CREATE INDEX activity_at ON activity_log (at);
 -- Replayed mutations from the offline outbox (and any retried POST) answer from here.
 CREATE TABLE request_keys (
   key         uuid PRIMARY KEY,
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   route       text NOT NULL,
   status      integer NOT NULL,
   response    jsonb NOT NULL DEFAULT '{}',
@@ -833,9 +930,13 @@ CREATE TABLE backups (
   id            bigserial PRIMARY KEY,
   created_at    timestamptz NOT NULL DEFAULT now(),
   reason        text NOT NULL CHECK (reason IN ('scheduled','startup','manual','before_restore','before_import','before_migration')),
-  sha256        bytea NOT NULL,                  -- unchanged data is never stored twice (Ash Health)
+  sha256        bytea NOT NULL,                  -- of the plaintext: unchanged data is never stored twice (Ash Health)
   size_bytes    integer NOT NULL,
-  data          bytea NOT NULL,                  -- gzip of the JSON export (docs/07 §7.6)
+  data          bytea NOT NULL,                  -- AES-256-GCM(gzip(JSON export)), key BACKUP_ENCRYPTION_KEY
+  key_id        text NOT NULL,                   -- which backup key sealed it (first 8 hex of its SHA-256)
+  offsite_key   text,                            -- object key once copied off-site
+  offsite_at    timestamptz,
+  offsite_error text,
   table_counts  jsonb NOT NULL DEFAULT '{}',
   schema_version text NOT NULL,
   pinned        boolean NOT NULL DEFAULT false,

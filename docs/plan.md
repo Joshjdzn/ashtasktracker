@@ -1,0 +1,282 @@
+# Ash Tasks: plan, decisions and acceptance criteria
+
+## 1. Decisions made
+
+| Topic | Decision | Where it lives |
+|---|---|---|
+| Name | **Ash Tasks** (wordmark `ash/tasks`) | everywhere |
+| Users | Single user; every root row carries `user_id` so more users are possible later | ARCHITECTURE.md §6–7 |
+| Repository | Private | your GitHub settings (see §2) |
+| Hosting | Railway, its own service and its own PostgreSQL | ARCHITECTURE.md §15 |
+| Time | America/New_York by default; logical day rolls over at **04:00** | recurrence.md §8 |
+| Google Calendar | Read selected calendars; write only to its own *Ash Tasks* calendar by default | ARCHITECTURE.md §11 |
+| Backups | Encrypted snapshots, plus a nightly encrypted copy in off-site object storage | ARCHITECTURE.md §13 |
+| Notifications | In-app bell, Web Push, Discord | ARCHITECTURE.md §12 |
+| AI | Every AI (and every other automated) change waits for approval | product.md §1 |
+| Front end | **React + Vite + Fastify**, following SCALE Media, evaluated on merit | ARCHITECTURE.md §2 |
+| Design | SCALE Media's tokens; Inter + Bricolage Grotesque, self-hosted | ARCHITECTURE.md §3 |
+| Second factor | TOTP is **mandatory** (an authenticator app). Passkeys can come later. | ARCHITECTURE.md §6 |
+
+## 2. What still needs you
+
+Nothing below blocks Phase 0 or Phase 1. Each item lists when it's needed.
+
+| # | Item | Needed by | Why it's yours |
+|---|---|---|---|
+| 1 | **Make the GitHub repository private.** The session's GitHub access can't change repository settings: Settings → General → Danger zone → *Change visibility*. On GitHub Free, private repositories get 2,000 Actions minutes a month; this project's CI uses roughly 6 minutes per push. | Now | Privacy; only you can |
+| 2 | **Object storage for off-site backups:** recommended **Cloudflare R2** (no egress fees; the first 10 GB a month are free). Create a bucket and an API token limited to it. Backblaze B2 or AWS S3 work the same way. | Before relying on the app day to day (Phase 1) | Cost, privacy and an account in your name |
+| 3 | **Keep `BACKUP_ENCRYPTION_KEY` in your password manager.** Off-site copies can't be decrypted without it, by design. | When you deploy | Only you should hold it |
+| 4 | **Domain:** e.g. `tasks.<your domain>`. Push subscriptions and Google sign-in are tied to the address, so changing it later means re-subscribing devices. | Phase 3 | Your DNS |
+| 5 | **Discord:** a private channel and its webhook URL (Channel → Integrations → Webhooks) | Phase 3 | Your Discord |
+| 6 | **Google Cloud project:** OAuth client, Calendar API, consent screen set to *In production* (instructions will be in Settings) | Phase 6 | Your Google account |
+| 7 | **Anthropic API key** (optional) | Phase 7 | Cost on your account |
+
+**Running costs, roughly:** a Railway service plus Postgres is about $5–10 a
+month at personal scale (usage-based), R2 is likely $0 at this size, and
+Anthropic usage is pay-per-use (only when you process text).
+
+## 3. Phases
+
+The **whole system** is delivered in nine phases. Phasing sets the order, not
+the scope: the schema, layout and navigation are designed for everything from
+Phase 0. Each phase ends usable, and from the end of Phase 2 you can live in it.
+
+```
+P0 Foundation → P1 Tasks, capture, offline → P2 Routines, Today, Communications → P3 Notifications & PWA
+                                                     ├→ P4 People & commitments
+                                                     └→ P5 Projects, templates, weekly review
+                                        P3 + P5 → P6 Calendar & Google → P7 Intelligence → P8 Insights & hardening
+```
+
+### Definition of done (every phase, every PR)
+
+- `npm run verify` passes (typecheck, zero-warning lint, tests, build). The API
+  suites also pass on Postgres 16, and Playwright passes at 390 px and 1280 px.
+- Every API route still refuses a stranger. All queries are scoped by `user_id`.
+- Phone first: every new screen is used at 390 px with no sideways scroll,
+  44 px touch targets and visible focus.
+- A What's new entry for anything you'd notice. ARCHITECTURE.md is updated
+  when where things live changes. Migrations are additive.
+- No placeholder screens: a section appears in the navigation only when it works.
+- An external integration is called working only after its real-world check has passed and been recorded.
+
+---
+
+### Phase 0: Foundation
+
+**Goal:** a deployable, secure, installable shell in the ecosystem's look that can't lose data.
+
+**Scope:** the project scaffold (SCALE's structure); config validation; the Db
+interface (pg + PGlite) and migrations; owner bootstrap; scrypt passwords;
+database sessions; mandatory TOTP with recovery codes; throttling; devices;
+API tokens; CSRF, CSP and security headers; the route guard; history with
+conflict-safe undo; the job runner; encrypted backups (snapshot, retention,
+download, restore, upload-restore, off-site uploader); `/healthz`; the client
+shell (tokens, fonts, sidebar, phone tab bar, sign-in, enrolment, Today home,
+Settings: profile and time, security, devices, tokens, backups, What's new);
+manifest, icons and an app-shell service worker; CI; Railway config.
+
+**Acceptance criteria**
+1. With only `DATABASE_URL`, `SESSION_SECRET`, `OWNER_EMAIL`, `OWNER_PASSWORD`
+   and `BACKUP_ENCRYPTION_KEY`, a fresh start migrates, creates the one
+   account, takes a startup snapshot and serves the app. `/healthz` → 200.
+   Starting again creates nothing new.
+2. The first sign-in requires enrolling TOTP before anything else is
+   reachable. A wrong or replayed code is refused. Each recovery code works exactly once.
+3. 10 failed attempts from one IP (or for one account) in 15 minutes → the
+   next is refused with a wait time, and this survives a restart.
+4. Settings → Devices lists sessions. Revoking one signs that browser out on
+   its next request. *Sign out everywhere else* keeps only the current one.
+5. Every API route except the public list answers 401 to a stranger, and 401 or
+   403 to a password-only (partial) session (automated over all registered routes).
+6. A cookie-authenticated POST without the CSRF header, or from another
+   origin → 403. Responses carry the CSP, `nosniff`, `frame-ancestors 'none'`
+   and `Referrer-Policy`.
+7. An API token with scope `read` works as a Bearer token for a read endpoint,
+   is refused for anything outside its scope, and stops working when revoked.
+8. **Conflict-safe undo:** changing your time zone and undoing restores it
+   exactly. Changing it twice, then undoing the first change, leaves the
+   second change in place and reports why.
+9. **Backups:** the startup snapshot is encrypted (no plaintext in the stored
+   bytes). Restoring a snapshot into a wiped database deep-equals the original.
+   A tampered file or the wrong key is refused. A restore first snapshots the
+   present. Retention keeps exactly the documented ladder (fake-clock test).
+10. **Off-site:** the S3 uploader's SigV4 signature matches an independently
+    generated vector (botocore). With the bucket variables unset, the nightly
+    job records *not configured* and does nothing. The real-bucket check is
+    recorded once you provide credentials (§2 #2).
+11. The job runner records one run per job and period. A second process asking
+    for the same period skips it (real Postgres test).
+12. **Design:** the core tokens equal SCALE's values. Inter and Bricolage load
+    from this site, and no request leaves for any other host (Playwright).
+13. **Phone:** sign-in, enrolment, Today and Settings at 390 px have no
+    sideways scroll and use the tab bar. Touch targets are ≥ 44 px.
+14. **PWA:** the manifest is valid and the service worker installs. With the
+    network off, a reload shows the app shell and a clear *offline* state.
+
+### Phase 1: Tasks, capture and offline
+
+**Goal:** capture, plan and finish one-off tasks from your phone, online or not.
+
+**Scope:** tasks with all core fields, including the **three dates**, necessity,
+channel, people roles (including **promised to**), subtasks, checklist,
+dependencies, tags, notes log, attachments, estimates and the timer · quick
+add with natural language · **bulk multiline capture** · Inbox · Today v1 (the
+five lanes for tasks) · Upcoming · All Tasks with filters and bulk actions ·
+task detail with progressive disclosure · areas and basic projects ·
+**saved views** and **customisable navigation** · search and the command
+palette · **offline outbox and field-level sync** · undo everywhere · Archive and Trash.
+
+**Acceptance criteria**
+1. A title-only quick add appears in < 100 ms (optimistic) and is confirmed in < 500 ms.
+2. The parser golden set (≥ 200 phrases) passes, including the three dates
+   (`after 3/1`, `tomorrow 3pm`, `by fri 5pm`), `for @Mom` (promise),
+   `from @Mom` (request), `ask @Sam to …`, `on whatsapp` (channel), `!must`.
+   No word is ever dropped (property test).
+3. **Bulk capture:** 12 pasted lines (with bullets, two indented lines and one
+   `Heading:`) preview as 12 rows with the right nesting. *Apply to all* tokens
+   apply to every row. Saving creates them in one batch, one Undo removes them
+   all, and replaying the save creates nothing more.
+4. A task scheduled yesterday without a deadline shows as *carried over*, not
+   overdue. One available from tomorrow is hidden from Today and visible in All Tasks.
+5. **Today lanes:** a fixture of 30 tasks lands each in exactly one lane, as
+   the rules in product.md §5.1 specify, and each Now item shows its reason.
+6. **Offline:** with the network off, create 3 tasks, complete 1 and edit 1.
+   Back online, exactly those changes exist, even after a forced double replay.
+7. **Conflicts:** an offline edit of a field that was changed meanwhile on
+   another device is not applied, and the field-level choice appears. An
+   offline edit of a different field merges silently.
+8. Bulk-editing 50 tasks undoes in one step. Undo never overwrites a later
+   change to the same field.
+9. Search finds `renew pasport` → *Renew passport*. `area:Home due:<7d -is:done`
+   equals the same saved view. Saved views can be pinned, and the navigation
+   can be rearranged, with both following you to another device.
+10. Phone: capture, complete, reschedule and open detail are reachable with
+    one thumb at 390 px. The ＋ button is always within reach.
+
+### Phase 2: Routines, Today and Communications
+
+**Goal:** routines run themselves, Today tells you what matters, and replies don't get lost.
+
+**Scope:** the recurrence engine ([recurrence.md](recurrence.md)) including
+**goals, count, duration and quantity measures**, the materialiser and missed
+policies, routine screens with presets, edit scopes, pauses, overrides,
+groups and vacation mode · Today with routines in all lanes · the
+**Communications** page · the **Overview** · the **End of day** review · Focus mode.
+
+**Acceptance criteria**
+1. Edge cases E1–E45 and the DST matrix (nine zones) pass. Property tests pass at 10,000 cases.
+2. The materialiser over 10 simulated days at minute granularity, each step
+   run twice, gives identical rows. A 3-day outage catches up with missed rows and no notifications.
+3. S3 end to end (fake clock): *Morning messages* appears at 10:00 on Today
+   and Communications with three ticks, completes when all are ticked, and is
+   missed at 13:00 if not. *Evening messages* appears at 22:00. After a week,
+   nothing has piled up.
+4. S9: *Exercise 3×/week* shows *1 of 3* after one ＋1. *Read 30 min* fills from
+   a 20-minute timer plus 10 typed minutes and completes. *8 glasses* counts up,
+   corrects with −1, and reopens below target. A short week is missed with its partial progress kept.
+5. Communications groups replies owed by channel. **Replied** completes the
+   task and logs a note on the person. Opening a check-in lists the replies owed for its channels.
+6. Must and optional: communication checks and bills land in *Must do*,
+   habits and goals in *Could do*, and a manual override wins.
+7. End of day: each leftover item is decided in one tap, the whole pass takes
+   under 2 minutes on a 15-item fixture, and Undo reverses it.
+8. Upcoming shows one line per routine by default. Overview first paint is < 1 s
+   on a mid-range phone profile, and empty sections hide themselves.
+
+### Phase 3: Notifications, PWA and capture from anywhere
+
+**Scope:** reminders, the outbox and dispatcher; **Web Push**, **Discord** and
+the bell; quiet hours, digest and cap; notification actions; the full PWA
+(offline read of the main screens, install prompt with iPhone instructions);
+the iOS Shortcut via API token; the share target.
+
+**Acceptance criteria**
+1. Rescheduling a task with 3 reminders leaves exactly 3 pending, at the new times. Completing it leaves 0.
+2. Dispatcher (fake clock): quiet hours defer, stale reminders are dropped, and
+   a crash mid-send retries without a visible duplicate (same tag).
+3. The Web Push crypto passes the RFC 8291 test vector. A Discord message
+   posts to a mock webhook with the documented format.
+4. **On real devices** (recorded): a reminder arrives within 60 s on desktop
+   Chrome, Android Chrome, an installed iPhone PWA and Discord. **Done** from
+   an Android notification completes the task.
+5. The iOS Shortcut adds a task from the share sheet. A revoked token is refused.
+6. A routine with *notify when due* sends one push when its window opens, and none if done early.
+
+### Phase 4: People, commitments and Waiting On
+
+**Scope:** person pages (*I owe them*, *They owe me*, history), the
+**commitments ledger** (requests and promises), Waiting On (derived),
+follow-up cadence, **Nudge** deep links, *keep in touch*, birthdays.
+
+**Acceptance criteria**
+1. S7 and S8 end to end (promise to Mom; delegate to Sam with a Wednesday follow-up, Nudge opening WhatsApp with a drafted message and logging a note on both).
+2. Delegated tasks appear in Waiting On without being marked *waiting*, exactly once.
+3. The commitments ledger lists every open request and promise across people, oldest first, and matches each person's *I owe them*.
+4. A 2/29 birthday produces 2/28 in 2027 and 2/29 in 2028, with its prep 7 days before.
+
+### Phase 5: Projects, templates and the weekly review
+
+**Scope:** sections, milestones, dependencies, progress, **Board** and
+**Timeline** views, *needs attention*, templates with variables, **recurring
+project templates**, custom fields, area pages, the **Weekly review**.
+
+**Acceptance criteria**
+1. A project from a template with `{{date}}` creates sections, milestones and a dependency chain with relative dates.
+2. *Monthly finances* (recurring project) creates exactly one project per month, even when the job runs twice, and its tasks are dated within the month.
+3. Board drag (with a keyboard alternative and screen-reader announcements) is one undoable step. Timeline drag warns about dependents and never shifts them silently.
+4. The five *needs attention* rules each fire on their fixture, and none fires on a healthy project.
+5. **Weekly review** takes ≤ 15 minutes on a realistic fixture, skips empty steps, and resumes on another device at the same step.
+
+### Phase 6: Calendar and Google
+
+**Scope:** calendar views, drag-to-block, local events, the Google spike and
+sync, the Ash Tasks write calendar, **configurable appointment-relative
+links** (which dates move; on move: auto, ask, leave; on cancel: ask, cancel,
+keep, unlink; pinning), conflicts, capacity, ICS feed and subscriptions.
+
+**Acceptance criteria**
+1. **The real-account checklist, all 8 items, recorded:** connect and choose calendars (counts match Google for 30 days) · Google edits arrive within 2 min with push / 10 min polling · moving one recurring instance moves only its links · *ask* gives exactly one suggestion per move · time blocks round-trip (create, move here, move in Google, delete in Google) · revoked access shows *needs reauth* within one cycle · 2 h of downtime catches up without duplicates · a forced 410 resyncs without losing links. Until then it's labelled *Beta*.
+2. S11: prep (*ask*, moves scheduled and available) and follow-up (*auto*, moves scheduled) behave as configured. A cancellation follows each link's *on cancel*. Completed, in-progress and hand-moved tasks never move.
+3. Nothing is ever written to a calendar other than *Ash Tasks* unless you've opted in.
+4. Re-running a sync over unchanged data writes nothing (fake Google in CI).
+
+### Phase 7: Intelligence
+
+**Scope:** the suggestions inbox; AI extraction from pasted text, email-in and
+shares (suggestions only, quoting their source); rescheduling suggestions;
+contextual suggestions; duplicate review; automations (outcome-based
+follow-ups, waiting triggers); built-in smart views; tunable attention weights;
+*Light day* mode.
+
+**Acceptance criteria**
+1. Across the whole extraction corpus, nothing is created without an explicit accept.
+2. The extraction eval (≥ 40 realistic messages, emails and notes) scores ≥ 90% precision, and each suggestion quotes its words.
+3. A prompt-injection fixture produces at most a harmless suggestion, never an action.
+4. Rescheduling suggestions never break a deadline, a dependency or a day's capacity (property test).
+5. An automation fires once per subject, even across undo and redo.
+
+### Phase 8: Insights, portability and hardening
+
+**Scope:** Insights (non-punitive, with tables and CSV); export (JSON, CSV,
+ICS); import (own JSON, CSV; Todoist, TickTick, Things and Apple Reminders if
+wanted); a system health page; a performance pass; an accessibility audit; a
+security review; runbooks.
+
+**Acceptance criteria**
+1. No chart shows a score, grade or streak-shaming copy. Every chart has a table and CSV.
+2. On the large seed (20 k tasks / 80 k occurrences): Today, Overview and All Tasks p95 < 150 ms; search p95 < 200 ms.
+3. axe finds no serious or critical issues. A keyboard-only walkthrough of S1–S17 passes.
+4. A restore from the off-site copy into a new database passes the deep-equal drill.
+5. The security checklist (ARCHITECTURE.md §5–6, §13) is reviewed item by item, with evidence linked.
+
+## 4. What's verified where
+
+| Kind | Where | Examples |
+|---|---|---|
+| Pure rules | `npm test` (unit) | recurrence, parser, lanes, attention, TOTP, zones, crypto, SigV4, retention |
+| Database behaviour | `npm test` on PGlite, and again on Postgres 16 in CI | migrations, constraints, auth flows, undo, jobs, backup round trips |
+| Concurrency | Postgres 16 only | one job run per period across processes, dependency-cycle race |
+| User flows | Playwright (phone and desktop) | the scenarios in product.md §2 |
+| Model quality | `npm run eval` (needs a key) | AI extraction precision |
+| Real external systems | manual, recorded in the PR | Google, push on real devices, Discord, R2, Railway deploy |

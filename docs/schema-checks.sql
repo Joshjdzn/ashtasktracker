@@ -1,101 +1,152 @@
--- Checks run against docs/schema-draft.sql on a fresh Postgres 16 database (results in docs/04 §4.9).
--- Run:  createdb ashtasks_schema_test && psql -d ashtasks_schema_test -f docs/schema-draft.sql
+-- Checks run against docs/schema.sql on a fresh Postgres 16 database.
+-- Run:  createdb ashtasks_schema_test && psql -d ashtasks_schema_test -f docs/schema.sql
 --       psql -v ON_ERROR_STOP=1 -q -At -d ashtasks_schema_test -f docs/schema-checks.sql
--- Every line printed starts with PASS; any failure stops with an error. These become the DB test suite.
+-- Every line printed starts with PASS; any failure stops with an error. As each
+-- phase moves tables into migrations, its checks move into the test suite.
 
 \set ON_ERROR_STOP 1
--- helper: expect a statement to fail
 CREATE OR REPLACE FUNCTION expect_fail(label text, stmt text) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
   BEGIN EXECUTE stmt; EXCEPTION WHEN others THEN RETURN 'PASS  ' || label || '  (' || SQLSTATE || ')'; END;
   RAISE EXCEPTION 'FAIL  % — statement succeeded but should have failed', label;
 END $$;
-
 CREATE OR REPLACE FUNCTION tsk(t text) RETURNS bigint LANGUAGE sql AS $$ SELECT id FROM tasks WHERE title = t ORDER BY id LIMIT 1 $$;
-CREATE OR REPLACE FUNCTION psn(n text) RETURNS bigint LANGUAGE sql AS $$ SELECT id FROM people WHERE name = n $$;
-INSERT INTO owner DEFAULT VALUES;
-SELECT expect_fail('only one owner row', $q$INSERT INTO owner (id) VALUES (2)$q$);
-INSERT INTO people (name, is_self) VALUES ('Me', true);
-SELECT expect_fail('only one self person', $q$INSERT INTO people (name, is_self) VALUES ('Also me', true)$q$);
-INSERT INTO people (name, relationship, preferred_channel) VALUES ('Sam', 'Friend', 'whatsapp');
+CREATE OR REPLACE FUNCTION psn(n text) RETURNS bigint LANGUAGE sql AS $$ SELECT id FROM people WHERE name = n ORDER BY id LIMIT 1 $$;
+CREATE OR REPLACE FUNCTION usr(e text) RETURNS bigint LANGUAGE sql AS $$ SELECT id FROM users WHERE email = e $$;
 
--- title-only task
-INSERT INTO tasks (title) VALUES ('Call dentist') RETURNING id, status, priority;
-SELECT expect_fail('empty title rejected', $q$INSERT INTO tasks (title) VALUES ('')$q$);
-SELECT expect_fail('time without date rejected', $q$INSERT INTO tasks (title, scheduled_time) VALUES ('x','10:00')$q$);
-SELECT expect_fail('done needs completed_at', $q$INSERT INTO tasks (title, status) VALUES ('x','done')$q$);
-SELECT expect_fail('completed_at needs terminal status', $q$INSERT INTO tasks (title, completed_at) VALUES ('x', now())$q$);
-SELECT expect_fail('missed only for occurrences', $q$INSERT INTO tasks (title, status, completed_at) VALUES ('x','missed', now())$q$);
+-- users: single user today, more possible later
+INSERT INTO users (email, password_hash) VALUES ('me@example.com', 'x'), ('other@example.com', 'x');
+SELECT expect_fail('email unique, case-insensitive', $q$INSERT INTO users (email, password_hash) VALUES ('ME@example.com','x')$q$);
+INSERT INTO people (user_id, name, is_self) VALUES (usr('me@example.com'), 'Me', true), (usr('other@example.com'), 'Other me', true);
+SELECT 'PASS  each user has their own self person';
+SELECT expect_fail('only one self person per user', $q$INSERT INTO people (user_id, name, is_self) VALUES (usr('me@example.com'), 'Also me', true)$q$);
+SELECT expect_fail('root rows need a user', $q$INSERT INTO tasks (title) VALUES ('orphan')$q$);
+INSERT INTO people (user_id, name, relationship, preferred_channel) VALUES (usr('me@example.com'), 'Sam', 'Friend', 'whatsapp'), (usr('me@example.com'), 'Mom', 'Mother', 'imessage');
 
--- routine + occurrences: materialisation is idempotent
-INSERT INTO routine_groups (name) VALUES ('Communication');
-INSERT INTO routines (title, group_id, preset, missed_policy, template)
-  VALUES ('Check messages', 1, 'communication', 'expire', '{"checklist":["Texts","WhatsApp","iMessage"]}');
+-- tasks: title only, three independent dates
+INSERT INTO tasks (user_id, title) VALUES (usr('me@example.com'), 'Call dentist') RETURNING 'PASS  title-only task: ' || status || ', ' || priority;
+SELECT expect_fail('empty title rejected', $q$INSERT INTO tasks (user_id, title) VALUES (usr('me@example.com'), '')$q$);
+SELECT expect_fail('scheduled time needs a date', $q$INSERT INTO tasks (user_id, title, scheduled_time) VALUES (usr('me@example.com'),'x','10:00')$q$);
+SELECT expect_fail('available time needs a date', $q$INSERT INTO tasks (user_id, title, available_time) VALUES (usr('me@example.com'),'x','10:00')$q$);
+INSERT INTO tasks (user_id, title, available_date, scheduled_date, deadline_date)
+  VALUES (usr('me@example.com'), 'Renew registration', '2027-03-01', '2027-03-03', '2027-03-31');
+SELECT 'PASS  available-from, scheduled and deadline stored independently';
+SELECT expect_fail('done needs completed_at', $q$INSERT INTO tasks (user_id, title, status) VALUES (usr('me@example.com'),'x','done')$q$);
+SELECT expect_fail('completed_at needs a terminal status', $q$INSERT INTO tasks (user_id, title, completed_at) VALUES (usr('me@example.com'),'x', now())$q$);
+SELECT expect_fail('missed only for occurrences', $q$INSERT INTO tasks (user_id, title, status, completed_at) VALUES (usr('me@example.com'),'x','missed', now())$q$);
+SELECT expect_fail('measured task needs a target', $q$INSERT INTO tasks (user_id, title, measure) VALUES (usr('me@example.com'),'x','duration')$q$);
+SELECT expect_fail('unknown channel', $q$INSERT INTO tasks (user_id, title, channel) VALUES (usr('me@example.com'),'x','fax')$q$);
+INSERT INTO tasks (user_id, title, channel, status) VALUES (usr('me@example.com'), 'Reply to Sam about Saturday', 'whatsapp', 'open');
+SELECT 'PASS  outstanding response: ' || channel FROM tasks WHERE title = 'Reply to Sam about Saturday';
+
+-- offline idempotency: per user
+INSERT INTO tasks (user_id, title, idempotency_key) VALUES (usr('me@example.com'), 'Offline 1', '00000000-0000-0000-0000-000000000001');
+SELECT expect_fail('same idempotency key twice for one user', $q$INSERT INTO tasks (user_id, title, idempotency_key) VALUES (usr('me@example.com'), 'Offline 1 again', '00000000-0000-0000-0000-000000000001')$q$);
+INSERT INTO tasks (user_id, title, idempotency_key) VALUES (usr('other@example.com'), 'Theirs', '00000000-0000-0000-0000-000000000001');
+SELECT 'PASS  idempotency keys are scoped per user';
+
+-- routines: groups, versions, goals and measures
+INSERT INTO routine_groups (user_id, name) VALUES (usr('me@example.com'), 'Communication');
+INSERT INTO routines (user_id, title, group_id, preset, missed_policy, channel, template)
+  VALUES (usr('me@example.com'), 'Check messages', (SELECT id FROM routine_groups WHERE name='Communication'), 'communication', 'expire', NULL,
+          '{"checklist":["Texts","WhatsApp","iMessage"]}');
 INSERT INTO routine_rules (routine_id, effective_from, freq, start_date, times)
-  VALUES (1, '2026-12-01', 'daily', '2026-12-01',
-          '[{"at":"10:00","label":"Morning messages","window_after_min":180},{"at":"22:00","label":"Evening messages","window_after_min":120}]');
-SELECT expect_fail('override rule must have an end', $q$INSERT INTO routine_rules (routine_id, layer, effective_from, freq, start_date) VALUES (1,'override','2026-12-20','daily','2026-12-20')$q$);
-SELECT expect_fail('schedule mode needs freq', $q$INSERT INTO routine_rules (routine_id, effective_from, start_date) VALUES (1,'2027-01-01','2027-01-01')$q$);
+  VALUES ((SELECT id FROM routines WHERE title='Check messages'), '2026-12-01', 'daily', '2026-12-01',
+          '[{"at":"10:00","label":"Morning messages","window_after_min":180},{"at":"22:00","label":"Evening messages"}]');
+SELECT expect_fail('override rule must have an end', $q$INSERT INTO routine_rules (routine_id, layer, effective_from, freq, start_date) VALUES ((SELECT id FROM routines WHERE title='Check messages'),'override','2026-12-20','daily','2026-12-20')$q$);
+SELECT expect_fail('schedule mode needs freq', $q$INSERT INTO routine_rules (routine_id, effective_from, start_date) VALUES ((SELECT id FROM routines WHERE title='Check messages'),'2027-01-01','2027-01-01')$q$);
+INSERT INTO routines (user_id, title, preset, necessity) VALUES (usr('me@example.com'), 'Exercise', 'habit', 'optional');
+INSERT INTO routine_rules (routine_id, effective_from, mode, goal_period, measure, target_amount, stretch_amount, start_date, preferred_days)
+  VALUES ((SELECT id FROM routines WHERE title='Exercise'), '2026-11-30', 'goal', 'week', 'count', 3, 4, '2026-11-30', '{MO,WE,FR}');
+SELECT 'PASS  flexible weekly goal: 3 a week, aim for 4';
+INSERT INTO routines (user_id, title, preset, necessity) VALUES (usr('me@example.com'), 'Read', 'habit', 'optional');
+INSERT INTO routine_rules (routine_id, effective_from, freq, measure, target_amount, start_date, times)
+  VALUES ((SELECT id FROM routines WHERE title='Read'), '2026-12-01', 'daily', 'duration', 30, '2026-12-01', '[{"at":"21:00"}]');
+SELECT 'PASS  duration-based routine: 30 min daily';
+INSERT INTO routines (user_id, title, preset, necessity) VALUES (usr('me@example.com'), 'Water', 'habit', 'optional');
+SELECT expect_fail('goal mode needs a period', $q$INSERT INTO routine_rules (routine_id, effective_from, mode, start_date) VALUES ((SELECT id FROM routines WHERE title='Water'),'2026-12-01','goal','2026-12-01')$q$);
+SELECT expect_fail('quantity needs a unit', $q$INSERT INTO routine_rules (routine_id, effective_from, freq, measure, target_amount, start_date) VALUES ((SELECT id FROM routines WHERE title='Water'),'2026-12-01','daily','quantity',8,'2026-12-01')$q$);
+SELECT expect_fail('stretch below target', $q$INSERT INTO routine_rules (routine_id, effective_from, mode, goal_period, measure, target_amount, stretch_amount, start_date) VALUES ((SELECT id FROM routines WHERE title='Water'),'2026-12-01','goal','day','count',8,6,'2026-12-01')$q$);
+INSERT INTO routine_rules (routine_id, effective_from, freq, measure, target_amount, unit, start_date)
+  VALUES ((SELECT id FROM routines WHERE title='Water'), '2026-12-01', 'daily', 'quantity', 8, 'glasses', '2026-12-01');
+SELECT 'PASS  quantity-based routine: 8 glasses daily';
+SELECT expect_fail('recurring project needs a template', $q$INSERT INTO routines (user_id, title, creates) VALUES (usr('me@example.com'),'Monthly close','project')$q$);
+INSERT INTO templates (user_id, name, kind, payload) VALUES (usr('me@example.com'), 'Monthly finances', 'project', '{"name":"Finances {{month}}"}');
+INSERT INTO routines (user_id, title, creates, template_id) VALUES (usr('me@example.com'), 'Monthly close', 'project', (SELECT id FROM templates WHERE name='Monthly finances'));
+SELECT 'PASS  recurring project template';
 
-INSERT INTO tasks (kind, title, status, routine_id, rule_id, occurrence_key, window_start, window_end)
-  VALUES ('occurrence','Morning messages','open',1,1,'2026-12-01T10:00','2026-12-01 15:00Z','2026-12-01 18:00Z')
+-- occurrences: materialisation is idempotent, measured progress
+INSERT INTO tasks (user_id, kind, title, status, routine_id, occurrence_key, window_start, window_end)
+  VALUES (usr('me@example.com'), 'occurrence','Morning messages','open',(SELECT id FROM routines WHERE title='Check messages'),'2026-12-01T10:00','2026-12-01 15:00Z','2026-12-01 18:00Z')
   ON CONFLICT (routine_id, occurrence_key) DO NOTHING;
-INSERT INTO tasks (kind, title, status, routine_id, rule_id, occurrence_key, window_start, window_end)
-  VALUES ('occurrence','Morning messages','open',1,1,'2026-12-01T10:00','2026-12-01 15:00Z','2026-12-01 18:00Z')
+INSERT INTO tasks (user_id, kind, title, status, routine_id, occurrence_key, window_start, window_end)
+  VALUES (usr('me@example.com'), 'occurrence','Morning messages','open',(SELECT id FROM routines WHERE title='Check messages'),'2026-12-01T10:00','2026-12-01 15:00Z','2026-12-01 18:00Z')
   ON CONFLICT (routine_id, occurrence_key) DO NOTHING;
 SELECT CASE WHEN count(*) = 1 THEN 'PASS  re-materialising the same slot is a no-op' ELSE 'FAIL  duplicate occurrence' END
-  FROM tasks WHERE routine_id = 1 AND occurrence_key = '2026-12-01T10:00';
-SELECT expect_fail('occurrence needs routine + key', $q$INSERT INTO tasks (kind, title) VALUES ('occurrence','x')$q$);
-SELECT expect_fail('plain task cannot carry routine_id', $q$INSERT INTO tasks (title, routine_id) VALUES ('x', 1)$q$);
--- expire: window passed → missed
-UPDATE tasks SET status = 'missed', completed_at = now() WHERE routine_id = 1 AND window_end < '2026-12-02Z' AND completed_at IS NULL;
-SELECT 'PASS  expire marks missed: ' || status FROM tasks WHERE routine_id = 1;
+  FROM tasks WHERE occurrence_key = '2026-12-01T10:00';
+SELECT expect_fail('occurrence needs routine + key', $q$INSERT INTO tasks (user_id, kind, title) VALUES (usr('me@example.com'),'occurrence','x')$q$);
+SELECT expect_fail('plain task cannot carry routine_id', $q$INSERT INTO tasks (user_id, title, routine_id) VALUES (usr('me@example.com'),'x', (SELECT id FROM routines WHERE title='Read'))$q$);
+UPDATE tasks SET status = 'missed', completed_at = now() WHERE occurrence_key = '2026-12-01T10:00' AND window_end < '2026-12-02Z' AND completed_at IS NULL;
+SELECT 'PASS  expire marks missed: ' || status FROM tasks WHERE occurrence_key = '2026-12-01T10:00';
+INSERT INTO tasks (user_id, kind, title, status, routine_id, occurrence_key, measure, target_amount, stretch_amount)
+  VALUES (usr('me@example.com'), 'occurrence', 'Exercise · this week', 'open', (SELECT id FROM routines WHERE title='Exercise'), 'g:2026-11-30', 'count', 3, 4);
+INSERT INTO progress_entries (task_id, amount, source) VALUES (tsk('Exercise · this week'), 1, 'check'), (tsk('Exercise · this week'), 1, 'check');
+SELECT expect_fail('zero progress entry', $q$INSERT INTO progress_entries (task_id, amount) VALUES (tsk('Exercise · this week'), 0)$q$);
+SELECT 'PASS  goal progress logged: ' || sum(amount) || ' of 3' FROM progress_entries WHERE task_id = tsk('Exercise · this week');
 
--- dependencies: no cycles
-INSERT INTO tasks (title) VALUES ('Sign lease'), ('Book movers'), ('Move');   -- ids 3, 4, 5
+-- dependencies and subtasks: no cycles
+INSERT INTO tasks (user_id, title) VALUES (usr('me@example.com'), 'Sign lease'), (usr('me@example.com'), 'Book movers'), (usr('me@example.com'), 'Move');
 INSERT INTO task_dependencies (task_id, depends_on_id) VALUES (tsk('Book movers'), tsk('Sign lease')), (tsk('Move'), tsk('Book movers'));
 SELECT expect_fail('self dependency', $q$INSERT INTO task_dependencies (task_id, depends_on_id) VALUES (tsk('Sign lease'), tsk('Sign lease'))$q$);
 SELECT expect_fail('2-step cycle', $q$INSERT INTO task_dependencies (task_id, depends_on_id) VALUES (tsk('Sign lease'), tsk('Book movers'))$q$);
 SELECT expect_fail('3-step cycle', $q$INSERT INTO task_dependencies (task_id, depends_on_id) VALUES (tsk('Sign lease'), tsk('Move'))$q$);
-
--- subtasks: no ancestry cycles
 UPDATE tasks SET parent_id = tsk('Sign lease') WHERE id = tsk('Book movers');
 UPDATE tasks SET parent_id = tsk('Book movers') WHERE id = tsk('Move');
 SELECT expect_fail('own parent', $q$UPDATE tasks SET parent_id = tsk('Sign lease') WHERE id = tsk('Sign lease')$q$);
 SELECT expect_fail('parent cycle', $q$UPDATE tasks SET parent_id = tsk('Move') WHERE id = tsk('Sign lease')$q$);
 
--- people roles
-INSERT INTO task_people VALUES (tsk('Book movers'), psn('Sam'), 'responsible'), (tsk('Book movers'), psn('Me'), 'requester');
+-- people: roles, commitments and promises
+INSERT INTO tasks (user_id, title) VALUES (usr('me@example.com'), 'Send Mom the recipe'), (usr('me@example.com'), 'Fix Mom''s printer');
+INSERT INTO task_people VALUES (tsk('Send Mom the recipe'), psn('Mom'), 'promised_to'), (tsk('Fix Mom''s printer'), psn('Mom'), 'requester'),
+                               (tsk('Book movers'), psn('Sam'), 'responsible');
+SELECT 'PASS  commitments to Mom: ' || count(*) FROM task_people WHERE person_id = psn('Mom') AND role IN ('requester','promised_to');
 SELECT expect_fail('unknown role', $q$INSERT INTO task_people VALUES (tsk('Book movers'), psn('Sam'), 'boss')$q$);
 
--- one running timer
-INSERT INTO time_entries (task_id) VALUES (tsk('Sign lease'));
-SELECT expect_fail('second running timer', $q$INSERT INTO time_entries (task_id) VALUES (tsk('Book movers'))$q$);
+-- one running timer per user
+INSERT INTO time_entries (user_id, task_id) VALUES (usr('me@example.com'), tsk('Sign lease'));
+SELECT expect_fail('second running timer for the same user', $q$INSERT INTO time_entries (user_id, task_id) VALUES (usr('me@example.com'), tsk('Book movers'))$q$);
+INSERT INTO time_entries (user_id, task_id) VALUES (usr('other@example.com'), tsk('Theirs'));
+SELECT 'PASS  another user can run their own timer';
 
--- reminders / notes / attachments shape rules
+-- reminders, notes, attachments
 SELECT expect_fail('absolute reminder needs at', $q$INSERT INTO reminders (task_id, anchor) VALUES (tsk('Sign lease'),'absolute')$q$);
-SELECT expect_fail('reminder needs exactly one owner', $q$INSERT INTO reminders (task_id, routine_id, anchor) VALUES (tsk('Sign lease'),1,'deadline')$q$);
+SELECT expect_fail('reminder needs exactly one owner', $q$INSERT INTO reminders (task_id, routine_id, anchor) VALUES (tsk('Sign lease'),(SELECT id FROM routines WHERE title='Read'),'deadline')$q$);
+SELECT expect_fail('unknown reminder channel', $q$INSERT INTO reminders (task_id, anchor, channels) VALUES (tsk('Sign lease'),'deadline','{sms}')$q$);
+INSERT INTO reminders (task_id, anchor, offset_min, channels) VALUES (tsk('Sign lease'), 'deadline', -60, '{push,discord}');
+SELECT 'PASS  Discord is a reminder channel';
 SELECT expect_fail('note needs a subject', $q$INSERT INTO notes (body) VALUES ('orphan')$q$);
-SELECT expect_fail('bad push channel', $q$INSERT INTO reminders (task_id, anchor, channels) VALUES (tsk('Sign lease'),'deadline','{sms}')$q$);
 
--- calendar
-INSERT INTO calendars (source, name, is_write_target) VALUES ('local', 'Local', true);
-SELECT expect_fail('one write-target calendar', $q$INSERT INTO calendars (source, name, is_write_target) VALUES ('local','Other', true)$q$);
-SELECT expect_fail('google calendar needs account', $q$INSERT INTO calendars (source, name) VALUES ('google','G')$q$);
-INSERT INTO events (calendar_id, external_id, title, start_at, end_at) VALUES ((SELECT id FROM calendars WHERE name='Local'), 'e1', 'Dentist', '2026-12-03 19:00Z', '2026-12-03 20:00Z');
-SELECT expect_fail('timed event needs times', $q$INSERT INTO events (calendar_id, title) VALUES ((SELECT id FROM calendars WHERE name='Local'),'x')$q$);
-INSERT INTO task_event_links (task_id, event_id, relation, offset_min, follow_rule) VALUES (tsk('Sign lease'), (SELECT id FROM events WHERE external_id='e1'), 'prep', -720, 'ask');
+-- calendar: one write target per user, appointment-relative behaviour
+INSERT INTO calendars (user_id, source, name, is_write_target) VALUES (usr('me@example.com'), 'local', 'Ash Tasks', true);
+SELECT expect_fail('one write-target calendar per user', $q$INSERT INTO calendars (user_id, source, name, is_write_target) VALUES (usr('me@example.com'),'local','Other', true)$q$);
+SELECT expect_fail('google calendar needs an account', $q$INSERT INTO calendars (user_id, source, name) VALUES (usr('me@example.com'),'google','G')$q$);
+INSERT INTO events (calendar_id, external_id, title, start_at, end_at) VALUES ((SELECT id FROM calendars WHERE name='Ash Tasks'), 'e1', 'Dentist', '2026-12-03 19:00Z', '2026-12-03 20:00Z');
+SELECT expect_fail('timed event needs times', $q$INSERT INTO events (calendar_id, title) VALUES ((SELECT id FROM calendars WHERE name='Ash Tasks'),'x')$q$);
+INSERT INTO task_event_links (task_id, event_id, relation, offset_min, moves, on_move, on_cancel)
+  VALUES (tsk('Sign lease'), (SELECT id FROM events WHERE external_id='e1'), 'prep', -720, '{scheduled,available}', 'auto', 'ask');
+SELECT 'PASS  appointment-relative link moves scheduled + available, asks on cancel';
+SELECT expect_fail('unknown link target', $q$INSERT INTO task_event_links (task_id, event_id, relation, moves) VALUES (tsk('Move'), (SELECT id FROM events WHERE external_id='e1'), 'followup', '{everything}')$q$);
 
--- search: full-text + trigram typo tolerance
-INSERT INTO tasks (title, description) VALUES ('Renew passport', 'Photos and form DS-82');
+-- search
+INSERT INTO tasks (user_id, title, description) VALUES (usr('me@example.com'), 'Renew passport', 'Photos and form DS-82');
 SELECT 'PASS  fts: ' || title FROM tasks WHERE search @@ websearch_to_tsquery('english', 'renewing passports');
-SELECT 'PASS  trigram typo: ' || title || ' (' || round(similarity(title, 'renew pasport')::numeric, 2) || ')'
-  FROM tasks WHERE title % 'renew pasport';
+SELECT 'PASS  trigram typo: ' || title || ' (' || round(similarity(title, 'renew pasport')::numeric, 2) || ')' FROM tasks WHERE title % 'renew pasport';
 
--- notifications dedupe
-INSERT INTO notifications (dedupe_key, category, title, fire_at) VALUES ('rem:1:task:3:2026-12-03T07:00Z','reminders','Dentist prep', '2026-12-03 07:00Z');
-SELECT expect_fail('duplicate notification key', $q$INSERT INTO notifications (dedupe_key, category, title, fire_at) VALUES ('rem:1:task:3:2026-12-03T07:00Z','reminders','again', now())$q$);
+-- notifications and suggestions: dedupe per user
+INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at) VALUES (usr('me@example.com'), 'rem:1:task:3:2026-12-03T07:00Z','reminders','Dentist prep', '2026-12-03 07:00Z');
+SELECT expect_fail('duplicate notification key', $q$INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at) VALUES (usr('me@example.com'), 'rem:1:task:3:2026-12-03T07:00Z','reminders','again', now())$q$);
+SELECT expect_fail('unknown notification channel', $q$INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at, channels) VALUES (usr('me@example.com'), 'k2','reminders','x', now(), '{fax}')$q$);
 
--- updated_at trigger
+-- history
 UPDATE tasks SET title = 'Call dentist re crown' WHERE id = tsk('Call dentist');
 SELECT CASE WHEN updated_at >= created_at THEN 'PASS  updated_at touched' ELSE 'FAIL' END FROM tasks WHERE title = 'Call dentist re crown';

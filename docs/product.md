@@ -1,0 +1,484 @@
+# Ash Tasks: product
+
+What Ash Tasks does, for whom, and how it should feel. The technical design is
+in [ARCHITECTURE.md](../ARCHITECTURE.md), the recurrence engine in
+[recurrence.md](recurrence.md), and the order of delivery and acceptance
+criteria in [plan.md](plan.md).
+
+## 1. Purpose and principles
+
+One place for every personal responsibility: one-off tasks, routines, chores,
+projects, appointments, communications, promises to people and requests from
+them, follow-ups, maintenance and long-term goals. It should be trusted enough
+to be the **only** place these live, for years.
+
+**This is a personal life system, not an enterprise project tool.** It is
+extremely powerful underneath and exceptionally simple to use every day.
+When the two pull against each other, everyday simplicity wins, and the power
+moves one level deeper.
+
+1. **Capture costs one line.** A title is the only required field anywhere.
+   A pasted list becomes many tasks at once.
+2. **Complexity lives underneath.** Every advanced capability has a sensible
+   default and stays out of sight until used. A field with a value shows; an
+   empty one waits behind *More*.
+3. **Show what needs you, hide what doesn't.** Future occurrences, completed
+   work and parked ideas don't take up space on active screens.
+4. **Missed is information, not guilt.** No scores, no streak-shaming, no red
+   walls of overdue routines. Insights describe; they never grade.
+5. **Never lose data, never lie.** Every change is recorded and can be undone
+   safely. Backups are automatic, encrypted and off-site. An integration shows
+   as connected only once it has actually synced.
+6. **Suggestions wait for you.** Anything AI, rules or calendar sync propose
+   that would change your plan waits for your approval (per-link *auto* is an
+   explicit opt-in).
+7. **Same ecosystem.** It looks and behaves like SCALE Media, Specular and Ash
+   Health (ARCHITECTURE.md § Design system), with its own data.
+
+## 2. Scenarios
+
+Each must be smooth end to end. Together they make the end-to-end test suite.
+
+| # | Scenario | What "smooth" means |
+|---|---|---|
+| S1 | **Morning glance** | Today shows, in order: *Now*, *Must do*, *Could do*, *Waiting on others*, and *Coming up*. It loads in under 1 s on a phone. |
+| S2 | **Quick capture on the phone** | "Call dentist about crown tomorrow 3pm" is saved before the keyboard closes, scheduled for tomorrow at 15:00. No form appears. |
+| S3 | **Message checks** | At 10:00, *Morning messages* appears on Today and on Communications, with Texts, WhatsApp and iMessage to tick. Undone by its window's end, it quietly becomes *missed*. *Evening messages* appears independently at 22:00. Nothing piles up. |
+| S4 | **Email once a day** | One check per logical day, done any time that day. A missed day disappears. |
+| S5 | **Outstanding responses** | "reply Sam on whatsapp re Saturday" lands under Communications → WhatsApp. During the evening check it's listed beside the checklist, and one tap opens WhatsApp to Sam. |
+| S6 | **Rent on the 1st** | Appears on the 1st, deadline the 5th. An unpaid month stays visible and overdue, and the next month's appears beside it. |
+| S7 | **Promise to a person** | "send Mom the recipe tomorrow for @Mom" records a promise to Mom. It's on Today tomorrow, and on Mom's page under *I owe Mom*. |
+| S8 | **Delegation** | "ask @Sam to book the venue by Friday" makes Sam responsible. It appears in Waiting On, a follow-up comes due Wednesday, and **Nudge** opens WhatsApp with a drafted message. |
+| S9 | **Weekly goal** | "Exercise 3 times a week" shows *1 of 3 this week* with a ＋1 button, on no fixed days. "Read 30 min a day" fills from a timer or a typed amount. "8 glasses of water" counts up. |
+| S10 | **Bulk capture** | Pasting twelve lines from a note gives a preview of twelve tasks (indented lines become subtasks). One tap saves them all, and one Undo removes them all. |
+| S11 | **Appointment with prep** | Dentist Thursday 2 PM: *bring insurance card* the evening before, *book follow-up* the day after. When Google moves the appointment, the links behave as configured: move automatically, ask, or stay put. |
+| S12 | **Monthly project** | "Monthly finances" creates a fresh project from its template on the 1st, with its checklist of steps dated within the month. |
+| S13 | **End of day** | A two-minute pass: decide what's left (tomorrow, a later date, someday, drop), glance at tomorrow, done. |
+| S14 | **Weekly review** | Fifteen minutes at most. Steps with nothing to review are skipped automatically. |
+| S15 | **Offline** | On the subway, capture three tasks and tick a routine. Back online, everything syncs once, with no duplicates and no lost changes. |
+| S16 | **Travel** | Floating routines (messages at 10/22) follow local time. A fixed New York call keeps its real time. One tap pauses *Household* for the week. |
+| S17 | **Recovery** | A bad import is undone by restoring yesterday's encrypted backup, after the app backs up the present. |
+
+## 3. Concepts
+
+| Term | Meaning |
+|---|---|
+| **Task** | Something to do. Everything else attaches to it. |
+| **Subtask / checklist item** | A subtask is a full task with a parent. A checklist item is a tick inside one task (no dates). *Promote* turns one into the other. |
+| **Routine** | The definition of something recurring: schedule, window, how it's completed, and what happens if it's missed. It is never itself completed. |
+| **Occurrence** | One instance of a routine. It's stored only once due, or once you act on it. Future ones are computed. |
+| **Goal** | A routine measured over a period ("3× a week", "150 min a week") instead of at fixed times. |
+| **Measure** | How an occurrence is completed: a **check**, a **count**, a **duration**, or a **quantity** with a unit. |
+| **Window** | When an occurrence counts as on time ("10:00–13:00", "any time today", "this week"). |
+| **Project / Area** | A project is a finite outcome that ends. An area is an ongoing sphere (Home, Health, Family) that doesn't. |
+| **Person** | Anyone involved. You exist as a person too. |
+| **Commitment** | A task you owe someone: they **asked** (requester) or you **promised** (promised to). |
+| **Response** | A task to reply to someone on a **channel** (text, iMessage, WhatsApp, email, call, Discord). |
+| **Event** | An appointment, from Google or local. It's linkable to tasks, but is never itself a task. |
+| **Logical day** | Your day runs from the 4 AM rollover to the next. A 1 AM tick counts toward the day you were finishing. |
+| **Suggestion** | A proposed change from AI, rules or sync, waiting for your approval. |
+| **View** | A saved filter, sort, grouping and layout. It can be pinned to the navigation. |
+
+## 4. The task
+
+### 4.1 Fields
+
+Only the **title** is required (≤ 500 characters). Everything else is optional
+and hidden until set.
+
+| Group | Fields |
+|---|---|
+| What | title, description (markdown), notes log (timestamped entries), checklist, subtasks, attachments and links |
+| When (three independent dates; §4.2) | **available from**, **scheduled** (date, optional time, optional duration = a time block), **deadline** (date, optional time) |
+| Importance | priority (urgent, high, normal, low); **necessity** (must, optional, or automatic, §5.2); estimate; actual (timer, or typed at completion) |
+| Where it belongs | project and section, area, tags (including `@contexts` like `@phone`, `@errands`), location, custom fields (e.g. *Amount*) |
+| People | any number of people per role: **requester** · **promised to** · **responsible** (default: you) · **involved** · **waiting on** |
+| Communication | **channel** (text, iMessage, WhatsApp, email, call, Discord, other): makes it a response owed (§6) |
+| Links | dependencies (with optional lag), appointment links (§11), reminders |
+| Measure | check (default), or count, duration or quantity toward a target, with progress (mostly on routine occurrences) |
+| History | created, edited, rescheduled (counted), completed, reopened, each with its source |
+
+### 4.2 Three independent dates
+
+| Date | Meaning | Effect |
+|---|---|---|
+| **Available from** | It can't or shouldn't be done before this ("can't renew before 3/1"). It's also how snooze works. | Hidden from active views until then (visible in All Tasks and the project). |
+| **Scheduled** | When you *plan* to do it | It appears on that day. Passing it isn't failure: it carries into Today as *carried over*. |
+| **Deadline** | When it *must* be done | Only deadlines make something **overdue**. A deadline today makes it *Must do*. |
+
+Each can carry a time. None is required, and each is validated independently.
+An unusual order (scheduled after the deadline, available after scheduled)
+shows a gentle warning, never an error. A routine occurrence or an appointment
+link can set any of the three.
+
+### 4.3 States
+
+**Stored lifecycle** (only these are saved): `inbox` · `open` · `in_progress` ·
+`waiting` · `someday` · terminal `done` · `skipped` · `canceled` ·
+`missed` (occurrences only, set by the engine).
+
+**Derived states** (computed, so they can never contradict the data):
+
+| State | Rule |
+|---|---|
+| Scheduled | not terminal, scheduled date in the future |
+| Not yet available | available-from in the future |
+| Blocked | an unfinished dependency, or a manual blocked note |
+| Overdue | deadline passed |
+| Carried over | scheduled date passed, no deadline breached |
+| Delegated | someone other than you is responsible |
+
+Any non-terminal state can move to any other. Terminal states can be reopened.
+Completing a task with open subtasks asks whether to complete them too.
+
+## 5. Today: the intelligent daily dashboard
+
+Today is the default page. It answers *what needs me?* in five seconds, and
+separates what matters from what's merely possible.
+
+### 5.1 The five lanes
+
+Every item visible today lands in exactly **one** lane:
+
+| Lane | What's in it | Shown as |
+|---|---|---|
+| **Now**: immediate | Routine windows open right now and not done; a scheduled time within the next 30 min or already passed today; a deadline within the next 3 h (or within twice its estimate); a follow-up due now; prep for an appointment starting within 2 h | Top, at most 5, each with *why* ("window closes 1 PM", "deadline in 2 h") |
+| **Must do**: mandatory | Overdue; deadline today; commitments to people due today; *must* routine occurrences due today (communication checks, bills); tasks marked *must* and scheduled today | Grouped; a count; sorted by attention score |
+| **Could do**: optional | Scheduled today without a deadline and not *must*; carried over; optional routines and goals (*Exercise 1 of 3*); *quick wins* that fit free time | Collapsible, with capacity left shown ("2 h 10 m free") |
+| **Waiting on others**: delegated | Delegated tasks and waiting items with a follow-up due today or overdue (the rest stay in Waiting On) | Who, since when, and **Nudge** |
+| **Coming up**: future | The next 3 days' deadlines and appointments, plus each routine's *next* occurrence. Never every future occurrence. | Collapsed one-liners |
+
+Below them: **Done today** (collapsed), and the day's timeline (events, time
+blocks and timed occurrences) as a toggle (List or Timeline).
+
+### 5.2 Necessity: must or optional
+
+Mandatory against optional is **derived by default** and can be overridden on
+any task or routine:
+
+- **Must** when: a deadline today or overdue · a commitment to a person
+  (requester or promised to) · a routine whose necessity is *must* (presets:
+  communication checks, bills and chores are *must*; habits and goals are
+  *optional*) · urgent priority · manually marked *must*.
+- **Optional** otherwise.
+
+### 5.3 Attention score and "why"
+
+Within lanes, items rank by an explainable score. Every ranked item shows its
+top reason as a chip.
+
+| Signal | Weight | Chip |
+|---|---|---|
+| Deadline passed | +100 | *overdue 2 d* |
+| Deadline within twice the remaining estimate | +60 | *due in 2 h · ~45m* |
+| Routine window closes within 60 min | +50 | *window closes 1 PM* |
+| Scheduled time reached | +40 | *scheduled 9:00* |
+| Commitment to a person | +30 | *for Mom* |
+| Follow-up due | +35 | *waiting 6 d* |
+| Unblocks others | +10 each (≤ 30) | *unblocks 3* |
+| Priority urgent / high / low | +30 / +15 / −10 | *urgent* |
+| Carried over 3+ times | +10 | *carried 3×* |
+
+The weights sit in one table and can be tuned in Settings.
+
+### 5.4 Overview
+
+The **Overview** is the wider picture, one level up from Today: lane counts
+as the ecosystem's stat cards (**Overdue** salmon · **Must do today** yellow
+· **Waiting, nudge due** panel · **Routines due now** elevated), the
+Communications summary, appointments in the next 48 h with their prep status,
+projects needing attention, waiting-ons, and the week's load against capacity.
+Every empty section hides itself. A clear day shows one calm line: *"Nothing
+needs you right now. Next: Evening messages at 10 PM."*
+
+## 6. Communications dashboard
+
+One page for staying on top of messages, because outstanding replies are
+easy to lose and expensive to forget.
+
+| Section | Contents |
+|---|---|
+| **Check-ins** | Today's communication routine occurrences (*Morning messages*, *Evening messages*, *Check email*) with their per-channel checklist and window. Ticking all items completes the check. |
+| **Replies I owe** | Every open task with a channel, grouped by channel (WhatsApp, iMessage, Text, Email, Call, Discord). Each shows person, age, deadline, and **Open** (a deep link to that person on that channel) and **Replied** (completes it and logs a note on the person). |
+| **Waiting for replies** | Waiting items on a channel: who, since when, **Nudge** |
+| **Keep in touch** | People whose *keep in touch every N days* has lapsed, with **Message** |
+
+**During a check-in:** opening *Evening messages* lists the replies owed on
+each channel beside its checkbox. The check is where replies get done.
+
+**Capture shortcuts:** `reply Sam on whatsapp`, `email Dana re invoice`,
+`call mom back`, or `>whatsapp` as a token. These set the channel and the
+person. The communication preset makes the morning and evening check, the
+email check and their channel checklists in one step.
+
+## 7. Capture
+
+- **CAP-1 Quick add everywhere:** `q`, the ＋ button (thumb reach on phones), or
+  ⌘K → *Add*. Enter saves with only a title, optimistically (it shows before
+  the server answers).
+- **CAP-2 Natural language** with live chips you can remove before saving:
+  `tomorrow 3pm` (scheduled) · `by fri 5pm` / `due 12/5` (deadline) ·
+  `after 3/1` / `from mar 1` (available from) · `every weekday at 10am and 10pm`
+  (→ routine) · `3x a week` (→ goal) · `#tag` · `@person` · `for @Mom`
+  (promised to) · `from @Mom` (requester) · `ask @Sam to …` (Sam responsible)
+  · `waiting on @Sam` · `+Project` · `^Area` · `!urgent` · `!must` / `!optional`
+  · `~30m` (estimate) · `for 1h` (block) · `on whatsapp` / `>email` (channel) ·
+  `remind me 1h before`.
+- **CAP-3 No word is ever dropped.** Anything unrecognised stays in the title.
+- **CAP-4 Bulk multiline capture:** paste or type several lines (up to 200).
+  Each line is parsed on its own and previewed as a row you can edit or drop.
+  - Bullets and numbering are stripped (`-`, `*`, `•`, `1.`, `[ ]`).
+  - An indented line becomes a subtask of the line above.
+  - A line ending in `:` becomes a heading: its children go into a new
+    section (inside a project) or become subtasks of it (elsewhere).
+  - Tokens typed in the *Apply to all* field (`+Move ^Home by fri`) apply to every line.
+  - Duplicates of open tasks are flagged.
+  - Saving creates everything in one batch (one Undo), with an idempotency key per line.
+- **CAP-5 Duplicate check:** a similar open title (similarity ≥ 0.6) asks *Open it* / *Add anyway*.
+- **CAP-6 From outside:** an iOS Shortcut (share sheet and Siri) and any HTTP
+  client via a scoped API token; the PWA share target on Android and desktop;
+  an email-in address (Phase 7).
+- **CAP-7 Offline:** captures and edits are queued on the device and sent when
+  back online, exactly once (ARCHITECTURE.md § Offline and sync).
+- **CAP-8 Inbox rule:** a capture without a project, area, date or person goes
+  to the Inbox. One that names any of those skips it (changeable in Settings).
+
+## 8. Routines
+
+Everything that repeats is a routine; tasks never repeat by themselves (one
+engine, see [recurrence.md](recurrence.md)). Supported:
+
+- Times of day, several per day, each independently completable.
+- Daily, weekly, monthly and yearly; specific weekdays; nth weekday; last day; intervals ("every 3 weeks").
+- **Goals over a period** ("3 times a week, any days", "150 minutes a week",
+  "2 calls to friends a month"), with an optional stretch ("3, aim for 4") and preferred days as a hint.
+- **Measured completion** at any schedule: count ("8 glasses"), duration
+  ("read 30 min", fed by the timer), quantity with a unit ("20 pages"). Partial
+  progress is kept, and shown as "20 of 30 min".
+- **After completion** ("replace the filter 90 days after the last time").
+- **Flexible windows** ("around the 15th, any time 10th–20th").
+- Start and end dates, a count, skipping one, moving one, editing *this / this and future / all*.
+- Pause and resume (a routine, a group, or everything), temporary exceptions, vacation mode.
+- **Per-routine missed policy:** *expire* (message checks), *carry one*
+  (chores), *carry each* (payments), *ask*.
+- Necessity (*must* / *optional*), channel (for communication routines), groups.
+- **Recurring project templates:** a routine can create a whole project from a
+  template on each occurrence (Monthly finances, Quarterly taxes, Seasonal
+  home maintenance), with dates inside it relative to the occurrence.
+- Presets set sensible defaults: **Communication check**, **Chore**, **Bill**,
+  **Maintenance**, **Habit / goal**, **Anniversary**, **Recurring project**.
+
+Each routine shows a plain-English summary ("Every day at 10 AM and 10 PM"), the
+next occurrences while editing, and a neutral history strip. Skips and pauses
+never count against you.
+
+## 9. People, commitments and delegation
+
+- **Profile:** name, relationship, contact methods, preferred channel, birthday,
+  notes, optional *keep in touch every N days*.
+- **Roles** (several people per role): requester · promised to · responsible ·
+  involved · waiting on.
+- **A person's page:** **I owe them** (requests and promises, oldest first) ·
+  **They owe me** (delegated and waiting) · *Involved* · appointments ·
+  history (completed items, notes, past events) · notes.
+- **Commitments ledger:** everything you owe anyone, across people, in one
+  list. It's a step in the weekly review.
+- **Waiting On** is derived: status *waiting*, plus every open task whose
+  responsible person isn't you. There's no double entry. Each item shows its
+  age, expected-by date and last nudge. A follow-up cadence surfaces nudges.
+  Resolving asks *done* / *back to me* / *still waiting*.
+- **Nudge:** one tap opens the person's channel with a drafted message
+  (`sms:`, `wa.me`, `mailto:`) and logs a follow-up note.
+- **Birthdays** become yearly occurrences automatically, with optional prep ("buy a gift", 7 days before).
+
+## 10. Projects, areas and templates
+
+- **Projects:** outcome (completion criteria), area, status (planning, active,
+  on hold, done, archived), start, target and deadline dates, sections,
+  milestones, dependencies, progress (by count or estimate), notes, files.
+  Views: **List**, **Board** (by section or status), **Timeline**, **Calendar**.
+- **Needs attention:** no next action, stalled (no activity in 14 days), deadline at risk, overdue milestone, blocked chain.
+- **Areas:** name, colour, standard ("what good looks like"), projects,
+  routines, tasks, waiting-ons, and an optional review cadence.
+- **Templates:** task, checklist, project or routine, with variables
+  (`{{date}}`, `{{month}}`, `{{destination}}`) and default appointment-link
+  behaviour. Seed templates cover common life events (moving, travel packing,
+  doctor visit, tax season, hosting).
+- **Scale guard:** no resource levelling, no Gantt baselines, no portfolio
+  dashboards. Projects stay personal-sized.
+
+## 11. Calendar and appointment-relative tasks
+
+- Day, week and month views of events, time blocks, timed tasks, deadlines and
+  routine occurrences, each layer switchable. Drag an unscheduled task onto the
+  grid to block time, and drag or resize to change it.
+- **Google Calendar:** reads the calendars you select. Writes only to its own
+  **Ash Tasks** calendar (time blocks), by default. Editing real appointments
+  is a separate opt-in.
+- **Appointment-relative tasks:** link a task to an event as *prep*,
+  *follow-up*, *during* or *related*, with an offset ("12 h before", "the evening
+  before at 8 PM", "1 day after"). Each link has its own behaviour:
+
+| Setting | Choices | Default |
+|---|---|---|
+| Which dates follow the appointment | any of scheduled · deadline · available from | scheduled |
+| When it moves | **move automatically** · **ask me** · **leave it** | ask me |
+| When it's cancelled | **ask me** · **cancel the task** · **keep the task** · **unlink** | ask me |
+| Completed, in progress, or rescheduled by hand | never moved (a manual reschedule pins it) | fixed |
+
+  Defaults are set in Settings, can come from a template ("Doctor visit"),
+  and can be changed per link.
+- **Conflicts and workload:** blocks overlapping busy events, blocks outside
+  working hours, and days over capacity are flagged, never blocked.
+- **ICS:** an export feed for Apple or Google Calendar, and read-only ICS subscriptions.
+
+## 12. Reviews
+
+**End of day** (two minutes; optional; the evening prompt can be switched off):
+
+1. **What's left:** each unfinished Must and Could item, with one-tap
+   *Tomorrow* · *Pick a day* · *Someday* · *Drop*. Optional items can be swept
+   to tomorrow together.
+2. **Tomorrow at a glance:** appointments, deadlines, the load against
+   capacity, and a warning if it's over.
+3. **Done:** turns the logical day over early (as Specular's End my day did). Undo is available.
+
+**Weekly** (fifteen minutes at most; resumable on any device; a step is
+skipped when there's nothing in it):
+
+1. Inbox to zero
+2. Overdue and carried over: reschedule, someday or drop
+3. Commitments ledger: anything you owe that's slipping
+4. Waiting On: nudges due
+5. Projects: each active one has a next action
+6. Areas due for review
+7. Next week: appointments, deadlines, load against capacity
+8. Suggestions waiting
+9. *"Anything on your mind that isn't here?"* (bulk capture)
+
+## 13. Navigation, views and search
+
+**Sidebar** (desktop): the daily items on top, then *Library*, *Pinned*,
+*Review*, and Settings at the bottom (it can't be hidden):
+
+```
+Today · Overview · Inbox · Upcoming · Calendar · Communications · Waiting On
+LIBRARY   All Tasks · Routines · Projects · Areas · People
+PINNED    your views, projects, areas, people
+REVIEW    Insights · Archive
+⚙ Settings
+```
+
+- **Customisable** (*Arrange*, as in SCALE Media): reorder, hide and pin.
+  Stored on the server, so it follows you across devices.
+- **Phone (≤ 760 px):** a bottom tab bar with four of your choice (default
+  Today · Inbox · Communications · Calendar) plus **More**, and a floating ＋
+  for capture. A top bar holds the page title, search and the bell. Every
+  phase's work is checked at 390 px.
+- **Saved views:** any filter, sort, grouping and layout (list, board,
+  calendar), with a name and icon, pinnable. Built-in: *Quick wins ≤ 15 min*,
+  *Errands*, *Calls*, *Replies owed*, *Stale*, *No date*, *Bills this month*,
+  *Frequently postponed*, *Promises*.
+- **Search** (`/` or ⌘K) covers tasks, notes, projects, people, routines and
+  events. It tolerates typos and accepts operators
+  (`is:waiting area:Home due:<7d @Sam #bills -is:done`), the same language as
+  saved views. ⌘K also runs commands (*New project*, *Go to Mom*, *Pause
+  Household*, *Start focus*).
+- **Keyboard:** `q` add · `/` search · `g t` / `g o` / `g i` / `g u` / `g c` /
+  `g m` / `g w` to go to Today, Overview, Inbox, Upcoming, Calendar,
+  Communications, Waiting · `j` / `k` move · `x` select · `c` complete ·
+  `t` / `w` / `d` tomorrow, next week, date · `s` someday · `e` edit ·
+  `f` focus · `⌘Z` undo · `[` sidebar · `?` help.
+
+## 14. Notifications
+
+- **Channels:** in-app bell (always), **Web Push** (installed PWA; on iPhone,
+  only once added to the Home Screen) and **Discord** (a webhook to your private
+  channel). Each category chooses its channels.
+- **Kinds:** reminders (absolute, or relative to scheduled time, deadline,
+  window, availability or an appointment) · routine window opening (opt-in per
+  routine) · deadlines · follow-ups due · calendar changes to linked tasks ·
+  suggestions (daily digest) · system (sync failing, backup failed: always on).
+- **Calm by design:** overdue notifies **once**. Quiet hours (default 22:30–07:30,
+  with exceptions you choose), a daily cap with overflow to a digest, and
+  stale reminders (more than 2 h late after downtime) are never sent.
+- **Actions** where the platform allows: **Done** and **Snooze 1 h** from the notification.
+
+## 15. Insights (never a grade)
+
+Completion history · routine and goal adherence (done ÷ (done + missed); skips
+and pauses excluded; partial progress shown) · time by area and project ·
+estimated against actual · frequently postponed (with a prompt: *break it
+down, delegate or drop?*) · overdue load over time · commitments outstanding ·
+delegated aging · weekly workload against capacity. Every chart has a table
+and a CSV.
+
+## 16. History, undo and archive
+
+- Every change is recorded with its source (you, a job, sync, AI, the API).
+- **Undo** (toast for 10 s, or ⌘Z) reverses a whole action: a bulk edit, a
+  bulk capture, a completion.
+- **Conflict-safe undo:** undo never overwrites a change made after it on
+  another device or by sync. Fields changed since are left alone, and the toast
+  says what couldn't be undone and why.
+- **Edits from two devices:** a stale save of the same field is refused with a
+  side-by-side choice. Changes to different fields merge automatically.
+- **Archive:** completed, skipped, canceled and missed items (searchable),
+  archived projects and areas, and **Trash** (restorable for 30 days).
+
+## 17. Settings
+
+Profile and time (current and home zone, 4 AM rollover, week start, working
+hours, capacity) · Navigation · Defaults (estimates, reminders, collapse of
+completed items, follow-up cadence, appointment-link behaviour, necessity by
+preset) · Notifications (channels, categories, quiet hours, cap, test) ·
+Integrations (Google Calendar, Anthropic, Discord, email-in) · API tokens ·
+Security (password, two-factor and recovery codes, signed-in devices) · Data
+(export, import, backups and off-site status, Trash) · Templates · Tags and
+fields · What's new.
+
+## 18. Experience rules
+
+- **Progressive disclosure:** creating needs only a title. Detail shows set
+  fields only, and the rest sits behind **＋ More**. Routine editing starts from
+  presets, with *Advanced* (set positions, overflow, zone mode) folded away.
+- **Copy:** plain, short, second person. Say what happened and what to do next.
+  *"Morning messages done · next at 10 PM. Undo"*. A miss is *"Not done in its
+  window (10:00–13:00)"*, never *Failed*.
+- **Speed:** quick-add feedback within 100 ms. Today's first paint within 1 s
+  on a mid-range phone. Interactions never wait on the network (optimistic,
+  then confirmed).
+- **Accessibility:** WCAG 2.2 AA, full keyboard use, visible focus, keyboard
+  alternatives for every drag, 44 px touch targets, reduced motion respected.
+
+## 19. Non-functional requirements
+
+| Area | Requirement |
+|---|---|
+| Performance | API p95 < 150 ms for Today, Overview and All Tasks at 20 k tasks / 80 k occurrences. Search p95 < 200 ms. |
+| Durability | Postgres is the source of truth. The device holds caches and the outbox only. Encrypted backups every 3 h (if changed) and an off-site copy nightly. Restore is tested in CI. |
+| Correctness | The recurrence engine is deterministic and DST-tested in nine zones. Every background job is idempotent. |
+| Security | Password plus TOTP; database sessions per device; CSRF protection; a strict CSP; sealed secrets; encrypted backups; rate limits. Every API route requires sign-in (tested). |
+| Privacy | No trackers. Fonts are self-hosted. AI receives only the text you choose to process. |
+| Data isolation | Its own Railway service, database and secrets. Nothing shared with the other sites. |
+
+## 20. Requirements challenged, and what isn't built
+
+| As first briefed | Resolution |
+|---|---|
+| Recurrence as a task field | **One engine:** adding a repeat turns the task into a routine. Specular's two separate systems show the cost of the alternative. |
+| Nine stored states | Lifecycle is stored; scheduled, blocked, overdue and delegated are derived (§4.3). |
+| Fourteen equal navigation items | Grouped, customisable, with a phone tab bar (§13). |
+| Waiting On as a manual list | Derived from roles and status (§9). |
+| *Responsible* on every task | No responsible person means you. |
+| Priority as the main signal | The attention score ranks; priority is one input (§5.3). |
+| Actual duration at every completion | Asked only when a timer ran, or per area by choice. |
+| Only AI changes need approval | **All** plan-changing automation goes through suggestions. |
+| Time blocks in the main calendar | A dedicated Ash Tasks calendar (§11). |
+| "Conditional tasks" | Bounded to dependencies, outcome-based follow-ups and waiting triggers. No scripting engine. |
+
+**Not built, on purpose:** multi-user collaboration (the data model allows it
+later), chat, gamification, invoicing, journaling, enterprise project
+features (resource levelling, portfolios), location-triggered reminders (PWAs
+can't do background location), and reading iMessage, WhatsApp or SMS (no API
+exists; capture is by share sheet, Shortcut, paste or forward).

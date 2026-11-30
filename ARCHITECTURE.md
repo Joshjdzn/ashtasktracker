@@ -1,73 +1,377 @@
-# Architecture
+# Ash Tasks: architecture
 
-> **Status: planned.** No application code exists yet. This file describes the
-> layout Phase 0 creates and later phases fill in. It follows Specular's
-> `ARCHITECTURE.md` conventions on purpose (see
-> [docs/01](docs/01-ecosystem-audit.md)). Keep it current as code lands.
+How the code is put together, where things belong, and the rules that keep it
+working. What the product does is in [docs/product.md](docs/product.md); the
+recurrence engine is in [docs/recurrence.md](docs/recurrence.md); delivery
+order and acceptance criteria are in [docs/plan.md](docs/plan.md). Keep this
+file current as code lands.
 
-## What it is
+## 1. What it is
 
-One Node 22 process (TypeScript, ESM) runs:
+- **Client:** a React 19 single-page app (react-router 7, TanStack Query 5),
+  built with Vite and installable as a PWA. It works offline for reading and
+  for capture and edits.
+- **Server:** Fastify 5 on Node 22. It serves a JSON API under `/api/` and the
+  built client. Background jobs run in the same process, each under a Postgres
+  advisory lock.
+- **Database:** PostgreSQL 16 in production (Railway, its own instance).
+  Locally and in tests it can use **PGlite** (an embedded Postgres) with the
+  same SQL and migrations. CI runs the suites on both.
+- **Shared:** `shared/` holds the domain rules both sides use (time, the
+  recurrence engine, the capture parser, task-state derivation, validation
+  schemas, API types). It imports nothing from `server/` or `client/`.
 
-- **The site:** server-rendered pages (Fastify, template strings), enhanced
-  by small typed browser modules (`src/client/`, compiled by `tsc` to native
-  ES modules: no framework, no bundler).
-- **Background jobs:** routine materialisation and missed policies, the
-  notification dispatcher, calendar sync and link propagation, backups, the
-  trash purge. Each one runs under a Postgres advisory lock and is idempotent.
+This is the **SCALE Media** (`joshjrath/Managingscriptwriters`) architecture,
+the newest and most refined in the ecosystem, adapted for one person's private data.
 
-Postgres 16 holds everything, including attachments and backups. Railway runs it.
+## 2. Decision: React SPA, not server-rendered pages
 
-## Where things live (planned)
+The first plan recommended Specular's server-rendered template strings. That
+was re-evaluated against what Ash Tasks must do over several years, not
+against which sibling uses what.
+
+| Criterion (weight) | Server-rendered + vanilla modules (Specular) | React + Vite + Fastify API (SCALE Media) |
+|---|---|---|
+| Drag-and-drop calendar, board, timeline (high) | Hand-written Pointer Events per view; state duplicated between HTML and scripts | Mature, accessible libraries (dnd-kit) and component state |
+| Dynamic task editor, inline editing, palette, keyboard navigation (high) | Each interaction is hand-wired DOM code that grows brittle | Components and hooks; the same editor reused everywhere |
+| **Offline capture, edits and reading (high)** | Server HTML can't render offline beyond cached snapshots, and edits can't be queued meaningfully | The cache persists in IndexedDB, an outbox replays mutations, and the UI works on cached data |
+| Customisable dashboards and views (medium) | Possible, but each layout is server code | Data-driven layouts from saved view definitions |
+| Shared domain logic (high: recurrence, parser) | Needs a separate browser build of shared modules | Vite bundles `shared/` for the browser natively |
+| Testability (high) | HTML string assertions + E2E | Unit tests for logic, component tests, typed API contracts, E2E |
+| Ecosystem fit (medium) | Specular and Ash Health | SCALE Media: the newest site, same author conventions |
+| First paint and simplicity (medium) | Better: no JS needed to read | Needs JS; mitigated by an app-shell cache (instant repeat loads), code splitting and a small initial bundle |
+| Security (high) | `esc()` discipline on every string | React escapes by default; the API is JSON-only with CSRF header checks |
+| Maintenance burden (high) | No build step for pages | A build step (Vite, esbuild), more dependencies to update |
+
+**Decision: React + Vite + Fastify,** following SCALE Media's structure and
+conventions. Offline support is decisive by itself (product.md S15), and the
+interaction-heavy views would otherwise each become a bespoke mini-framework.
+The costs accepted are a build step, more dependencies (kept to well-known
+ones, with Dependabot-style updates reviewed monthly), and a first load that
+needs JavaScript (mitigated by the PWA shell cache).
+
+## 3. Design system
+
+The ecosystem has two generations of one visual language:
+
+| | Specular / Ash Health | SCALE Media (newest) | **Ash Tasks** |
+|---|---|---|---|
+| UI font | Archivo, Google Fonts CDN | **Inter Variable**, self-hosted (`@fontsource-variable`) | Inter Variable, self-hosted |
+| Display font | Bricolage Grotesque, CDN | **Bricolage Grotesque Variable**, self-hosted | Bricolage Grotesque Variable, self-hosted |
+| Tokens | `--shell --rail --card --ink…` (one generation) | Named surfaces (`--bg --sidebar --panel --panel-2 --row…`), text levels with contrast notes, accents with fixed semantics, spacing and type scales, radii, motion | **SCALE's tokens, verbatim values** |
+| Accents | salmon `#F2A79C`, yellow `#F3E96C`, late `#F2685E`, ok `#56C990` | salmon `#F2A599`, yellow `#F4ED70`, red `#F16C63`, mint `#60D1BE`, plus cyan, lavender, pink, neutral | SCALE |
+| Radii | 26 px everywhere | sidebar 32 · panel 28 · card 24 · row 16 · input 14 · pill 999 | SCALE |
+| Shell | rail 250 px, salmon active pill | inset rail panel, salmon active item, wordmark with a salmon span | SCALE's shell; wordmark `ash/tasks` |
+| Phone | pill strip (Specular), drawer (SCALE) | drawer | **bottom tab bar + floating ＋**: capture is daily and thumb-driven |
+
+Self-hosting the fonts also means they work offline, and that no request
+leaves for Google (the CSP allows only `'self'`).
+
+**Accent semantics** (SCALE's rules, mapped to Ash Tasks):
+
+| Token | SCALE | Ash Tasks |
+|---|---|---|
+| salmon | active navigation, featured, focus | active navigation, focus, the *Overdue* stat card |
+| yellow | due today, primary action | **must do today**, the primary button |
+| red | overdue, errors, blockers | overdue, errors, blocked |
+| cyan | in progress, tentative | in progress, scheduled time blocks, informational |
+| lavender | review | **waiting / delegated** |
+| mint | approved, delivered | done, goal reached |
+| pink | revisions requested | **communications** (replies owed) |
+| neutral | not started | inbox, someday, optional |
+
+Colour is always paired with a label or icon. `client/src/styles/tokens.css`
+is a copy of SCALE's tokens (minus its thumbnail-studio extras), and a test
+checks the core values.
+
+## 4. Where things live
 
 ```
-src/
-  start.ts            entrypoint: preflight → migrate → snapshot → jobs → listen
-  preflight.ts        checkConfig() + guardProcess(), imported first (Specular's pattern)
-  config.ts           environment, read once; keys that Settings can change are read at call time
-  time/               civil.ts (date arithmetic on strings), zone.ts (DST-safe resolve), logicalday.ts
-  recurrence/         rule, expand, window, keys, policy, describe, parse, rrule: pure, no I/O (docs/05)
-  capture/            the quick-add parser, duplicate check
-  domain/             task state derivation and transitions, attention score, the view-filter AST compiler,
-                      project progress and attention flags, capacity: business rules, pure where possible
-  auth/               password (scrypt), totp, sessions, throttle, api tokens
-  db/                 pool.ts (inTransaction), migrate.ts, migrations/NNN_name.sql, secrets.ts (seal/unseal),
-                      one file of SQL per area: tasks.ts, routines.ts, people.ts, projects.ts, calendar.ts, …
-  jobs/               runner.ts (lock + job_runs), materialize.ts, dispatch.ts, calendar-sync.ts,
-                      links.ts, backup.ts, purge.ts
-  notify/             compute.ts (intended notifications for a subject), service.ts (prefs, digest),
-                      webpush.ts (RFC 8291/8292, from Ash Health), channels/
-  calendar/           google/ (oauth, client, sync, writer), ics.ts (feed + import), capacity.ts
-  ai/                 claude.ts (askClaude, modelFor), extract.ts (→ suggestions only)
-  backup/             snapshot.ts, restore.ts, offsite.ts
-  web/
-    server.ts         buildApp(): hooks (origin check, auth gate, headers, CSP), routes, error page
-    html.ts http.ts   esc/safeUrl/jsonForScript; localPath/safeDate/formText/toCsv (from Specular)
-    shell.ts          what every page needs: nav counts, owner prefs, the logical day
-    routes/           one module per area: registerX(app)
-    pages/            one module per page: renderX(shell, data) → HTML
-    components/       rows, tiles, chips, pickers, the task detail panel, timeline, board
-    styles/           tokens.ts (copied verbatim from the ecosystem), one file per component
-  client/             quickadd, palette, keys, dnd, outbox, undo, timer, push: browser ES modules
-public/               sw.js, manifest.webmanifest, icons/, js/ (compiled client modules)
-test/                 unit/, db/, e2e/, fixtures/, eval/
-docs/                 the planning set (start at docs/02)
+shared/                 domain rules for both sides (no imports from server/ or client/)
+  time/                 civil.ts, zone.ts (DST-safe resolve), logicalday.ts
+  recurrence/           the engine (docs/recurrence.md)                         [Phase 2]
+  capture/              the natural-language and multiline parser               [Phase 1]
+  tasks/                state derivation, lanes, attention score                [Phase 1–2]
+  api.ts                request and response types, the CSRF header name
+  changelog.ts          What's new entries
+server/
+  index.ts              start: config → db → migrate → owner bootstrap → startup backup → jobs → listen
+  app.ts                buildApp(): hooks (headers, CSP, CSRF, auth), routes, static client, errors
+  config.ts             loadConfig(): every environment variable, validated (see .env.example)
+  http.ts               HttpError, parse() with zod, request helpers
+  db/                   db.ts (Db interface: pg or PGlite, tx, advisory locks), migrate.ts, migrations/
+  auth/                 password.ts (scrypt), sessions.ts, totp.ts, throttle.ts, tokens.ts, guard.ts
+  crypto/               seal.ts (AES-256-GCM for stored secrets), backup-key.ts
+  activity/             record.ts (history with batches), undo.ts (conflict-safe)
+  jobs/                 runner.ts (cron + advisory lock + job_runs), and one file per job
+  backup/               snapshot.ts (export, gzip, encrypt), restore.ts, retention.ts, offsite.ts (S3 SigV4)
+  routes/               one module per area: auth, settings, tokens, backups, health…
+client/
+  index.html, public/   manifest, icons, the service worker
+  src/main.tsx          routes, providers
+  src/api.ts            fetch wrapper (CSRF header, errors), queryClient, useSave
+  src/components/       Shell (sidebar, phone tab bar), ui (Button, Panel, Field, Dialog, Toast, StatCard…)
+  src/pages/            one module per page
+  src/styles/           tokens.css (SCALE), app.css (components; every value from tokens)
+test/                   vitest: unit (shared, server pure code) and API suites (PGlite or TEST_DATABASE_URL)
+e2e/                    Playwright: phone and desktop widths against a production build
+docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
-## Layer rules (Specular's, kept)
+### Layer rules
 
 | Layer | Holds | Must not |
 |---|---|---|
-| `db/` | SQL and row ↔ object mapping | know about HTTP or HTML |
-| `time/`, `recurrence/`, `capture/`, `domain/` | business rules, pure where possible | import from `web/` or `db/` |
-| `web/routes/` | reading the request, validating, calling db and logic, choosing a page or redirect | build HTML by hand, hold rules a job also needs |
-| `web/pages/`, `components/` | turning data into HTML | query the database |
-| `jobs/` | scheduling and running background work | duplicate logic a route runs (share a function) |
-| `client/` | progressive enhancement of server-rendered pages | be required to read or capture: pages work without it |
+| `shared/` | pure rules and types | do I/O, import from server or client |
+| `server/db` and the SQL in each module | queries, every one parameterised and **scoped by `user_id`** | build SQL from request text |
+| `server/routes` | validate (zod via `parse`), authorise (`requireUser`), call logic, shape JSON | hold business rules that jobs also need |
+| `server/jobs` | scheduling, locks, `job_runs` | duplicate logic a route runs |
+| `client/` | presentation and interaction; server calls via `api()` / `useSave()` | treat local state as the source of truth |
 
-## Decisions
+## 5. A request, start to finish
 
-The trade-offs (rendering, relational schema, occurrences as rows, the
-in-house recurrence engine, single tenant, sessions, jobs, attachments,
-search, tests) are recorded in
-[docs/07 §7.4](docs/07-constraints-credentials-decisions.md#74-architectural-decisions-and-trade-offs).
+1. **Hooks, in order:** security headers (CSP `default-src 'self'`, no inline
+   scripts, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy
+   same-origin`, HSTS in production) → **CSRF:** every non-GET `/api/` request
+   with a session cookie must carry `x-ash-tasks: 1` (a custom header a
+   cross-site form can't send), and any `Origin` must match → **auth:** the
+   session cookie, or `Authorization: Bearer` for API tokens.
+2. **Route:** `requireUser(req)` (or `requireToken(req, scope)`), then
+   `parse(schema, body)`, then logic, then JSON. Errors are `HttpError` →
+   `{ error: { message, fields?, code? } }`.
+3. **Every query** filters by `ctx.userId`. There is one user today; the rule
+   is what makes more users possible later without an audit of every query.
+4. **Unknown `/api/` routes** → 404 JSON. Anything else → the client app (`index.html`).
+5. A test asks every registered route as a stranger, and fails if any answers
+   with anything but 401 (except the explicit public list: sign-in endpoints,
+   `/healthz`, and later the calendar feed and the Google webhook, each
+   verified by its own secret).
+
+## 6. Authentication and access
+
+| Piece | Design |
+|---|---|
+| Account | `users` (one row today, `role='owner'`). Created on first start from `OWNER_EMAIL` + `OWNER_PASSWORD`. Sign-up doesn't exist. |
+| Password | scrypt (N=2¹⁵) with a random salt, compared in constant time. Changed in Settings (needs the current password and a TOTP code). |
+| Second factor | **TOTP** (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step), **mandatory**: the first sign-in enrols it. Replay is refused (the last accepted step is stored). 10 single-use recovery codes, stored as SHA-256 hashes (they're high-entropy). |
+| Sessions | A random 256-bit token in an `httpOnly`, `SameSite=Lax`, `Secure` (production) cookie `ash_tasks_session`; only its SHA-256 is stored. A session is *partial* (password only) until the second factor passes, and a partial session can only reach `/api/auth/*`. 30-day sliding expiry. Settings lists devices, revokes one, or signs out everywhere else. |
+| Re-authentication | Downloading or restoring a backup, changing the password, creating an API token and (later) connecting Google need a TOTP code from the last 10 minutes (`sessions.mfa_at`). |
+| Throttling | Failed passwords or codes: 10 per IP and 10 per account in 15 minutes, 200 overall. Counted from `login_attempts`, so restarts don't reset it. |
+| API tokens | `at_` + 32 random bytes, shown once, stored hashed, scoped (`capture`, `read`, `write`, `backup`), revocable, with last-used time. Bearer only (no cookies, so no CSRF exposure). |
+| Recovery | `OWNER_PASSWORD_RESET=1` resets the password to `OWNER_PASSWORD` and clears the second factor at the next start, logged loudly. Remove it afterwards. Anyone with Railway access controls the app anyway. |
+| Secrets at rest | Google tokens, the Discord webhook and the Anthropic key are **sealed**: AES-256-GCM with a key derived by HKDF from `SESSION_SECRET`. |
+
+## 7. Data
+
+The full target model is [docs/schema.sql](docs/schema.sql): 47 tables,
+validated by [docs/schema-checks.sql](docs/schema-checks.sql) (57 checks, all
+passing on Postgres 16) plus a two-session race showing dependency cycles are
+refused even under concurrency. Each phase moves its tables into
+`server/db/migrations/`. The migrations are the truth for what exists.
+
+**Key decisions**
+
+| Decision | Why |
+|---|---|
+| **`user_id` on every root table**; children inherit through their parent | Single user now, more possible later, with no rewrite (your decision). Uniqueness rules are per user (one self person, one running timer, one write calendar, idempotency keys). |
+| **Routine occurrences are `tasks` rows, created lazily** (`kind='occurrence'`, `UNIQUE (routine_id, occurrence_key)`) | One completion path, timer, checklist and dependency model. No unbounded generation. Idempotent materialisation. |
+| **Lifecycle stored, the rest derived** (scheduled, blocked, overdue, carried over, delegated, lane, necessity when unset) | Derived states can't contradict the data |
+| **Three independent dates**, each a civil date + optional time + optional zone, plus a resolved instant | "Plan", "must" and "can't before" are different questions (product.md §4.2). Floating times follow you when you travel. |
+| **People roles** `requester · promised_to · responsible · involved · waiting_on`; no responsible row means you | Commitments, promises and delegation without extra entry |
+| **`channel` on tasks** | A task with a channel is a reply owed (the Communications page) |
+| **Measures on occurrences** (`measure`, `target_amount`, `progress_amount`, `progress_entries`) | Count, duration and quantity goals, with partial progress kept |
+| **Versioned rules with an override layer** | "This and future" without rewriting history; temporary exceptions end by themselves |
+| **Recurring projects** (`routines.creates='project'`, `template_id`, `tasks.spawned_project_id`) | Monthly or quarterly projects from templates, idempotently |
+| **Appointment links** with `moves[]`, `on_move`, `on_cancel`, `pinned_at` | Configurable relative behaviour (product.md §11) |
+| **Integrity in the database**: cycle triggers (serialised by advisory locks), shape CHECKs, partial unique indexes | Holds whichever code path writes |
+| **Fractional-index `rank` keys** | Reorder by writing one row |
+| **Full-text search + `pg_trgm`** | Typo-tolerant search and duplicate detection without another service |
+| **Attachments in Postgres** (deduplicated, 25 MB cap) | Backups are complete by construction. Object storage later if needed (past ~1 GB). |
+
+**Idempotency, everywhere it matters:** task `idempotency_key` (per user) ·
+`request_keys` (any replayed POST answers with its first response) ·
+occurrence keys · notification and suggestion dedupe keys ·
+`automation_runs (automation, subject)` · `job_runs (job, run_key)` ·
+`event_changes.processed_at` · one running timer.
+
+## 8. Offline and sync
+
+The device never holds the only copy of anything. The server is the source of
+truth; the client keeps a **cache** and an **outbox**.
+
+- **Cache:** TanStack Query, persisted to IndexedDB, so the last-seen Today,
+  Overview, Inbox, Communications and task details open instantly, online or not.
+- **Outbox:** every mutation (create, update, complete, progress entry,
+  reorder) is recorded in IndexedDB *before* it's sent, with a UUID
+  idempotency key and, for edits, the **base values** of the fields it changes.
+  It's applied to the cache optimistically, then sent in order when online
+  (immediately, on reconnect, on app start, and by Background Sync where the
+  browser supports it).
+- **Server rules:** a replayed key returns the stored first response
+  (`request_keys`), so nothing is ever applied twice. An edit is applied
+  **field by field**: a field whose current value still equals the base value
+  (or already equals the new value) is written; a field someone else changed
+  since is **not overwritten**. The server returns it as a conflict, and the
+  client shows *keep mine / keep theirs* for just that field. Changes to
+  different fields merge silently.
+- **Creation offline** uses client-generated keys. The task gets its server id
+  on sync, and the cache is re-keyed.
+- **Visibility:** an offline dot and *"3 changes waiting"*. Nothing is reported
+  as saved until the server has confirmed it (SCALE's rule).
+- **Service worker:** precaches the app shell (HTML, JS, CSS, fonts, icons)
+  from the build manifest, serves navigations offline, and later handles push
+  and notification actions. API responses are never cached by the SW: the
+  cache layer above owns data.
+
+## 9. History and conflict-safe undo
+
+- `activity_log` records every change: actor (you, a job, sync, AI, the API),
+  entity, action, the **changed fields' before and after values**, and a
+  `batch_id` (one user action = one batch, however many rows it touched).
+- **Undo** replays a batch backwards in one transaction:
+  - An **update** reverts each field only if its current value still equals
+    that entry's *after* value. A field changed since (on another device, by
+    sync, by a later action) is left alone and reported: *"Couldn't undo
+    the time zone: it was changed again at 9:12 PM."*
+  - A **creation** is soft-deleted only if the row is unchanged since.
+    Otherwise it's reported.
+  - A **deletion** is restored.
+  - The undo itself is a new batch (`undo_of`), so it can be undone too.
+- The same field-level rule protects offline replays and two-device edits (§8).
+
+## 10. Background jobs
+
+All in-process (`node-cron`), each under `pg_try_advisory_lock(job)` and
+recorded in `job_runs (job, run_key)`. A second process, or a re-run of the
+same period, finds the row and skips it.
+
+| Job | When | Phase |
+|---|---|---|
+| Backup snapshot (if anything changed) | every 3 h, and at startup | 0 |
+| Off-site backup copy | nightly, 03:17 ET | 0 |
+| Expired sessions, old login attempts and request keys pruned | daily | 0 |
+| Materialise routines, apply missed policies, spawn recurring projects | every minute | 2 |
+| Notification dispatcher (Web Push, Discord, bell) | every minute | 3 |
+| Google Calendar sync, link propagation, channel renewal | push-triggered + every 10 min + daily | 6 |
+| Trash purge (30 days) | daily | 1 |
+
+## 11. Calendar (Phase 6)
+
+- **Google:** OAuth web flow (offline access), scopes requested
+  incrementally: **read** (`calendar.calendarlist.readonly`,
+  `calendar.events.readonly`) for the calendars you select; **write only to
+  its own "Ash Tasks" calendar** (`calendar.app.created`). Editing real
+  appointments is a separate opt-in (`calendar.events`). Scope names are
+  confirmed against Google's current list in the Phase 6 spike. The consent
+  screen must be **In production**: Google's *Testing* status expires refresh
+  tokens after 7 days.
+- **Sync:** incremental with sync tokens (`singleEvents=true`; a `410` causes a
+  full resync), push channels to `/hooks/google/calendar` (verified by channel
+  token), polling every 10 minutes as the fallback, and an event mirror kept
+  from 90 days back to 400 days ahead. The spike confirms sync-token behaviour
+  with endless series before committing to this, with windowed polling as Plan B.
+- **Changes:** an event's start, end or status change is written to
+  `event_changes` in the same transaction. The link propagator applies each
+  link's `on_move` / `on_cancel` once (`processed_at`). It never moves
+  completed, in-progress or pinned tasks. *Ask* creates a suggestion.
+- **Time blocks:** written to the Ash Tasks calendar with
+  `extendedProperties.private.ashTaskId`. Updates use `If-Match` etags, a
+  move in Google moves the task, and our own writes are ignored on the way back.
+- **Done means tested:** Google integration is labelled *Beta* until the
+  8-item real-account checklist in plan.md passes.
+
+## 12. Notifications (Phase 3)
+
+- **An outbox table** (`notifications`), recomputed whenever a subject changes
+  (cancel pending rows that no longer apply, then upsert by `dedupe_key`).
+- **The dispatcher** claims due rows (`FOR UPDATE SKIP LOCKED`, with a 2-minute
+  lease), applies preferences (category off, digest, quiet hours, daily cap,
+  stale after 2 h), and sends to:
+  - **Bell:** in-app, always.
+  - **Web Push:** RFC 8291/8292, ported from Ash Health with no dependency.
+    VAPID keys are generated on first start and sealed. iPhone and iPad
+    require the installed PWA. Every push carries `tag = dedupe_key`, so a
+    retry replaces rather than duplicates.
+  - **Discord:** a webhook to your private channel (sealed URL), with short
+    plain messages and a link back.
+- Actions (**Done**, **Snooze 1 h**) are signed single-use tokens, handled by the service worker.
+
+## 13. Backups and disaster recovery
+
+| Layer | What | When |
+|---|---|---|
+| Snapshots in the database | A JSON export of all user data (not sessions, tokens or sealed secrets, so a rollback can't lock you out), gzipped, **encrypted** with AES-256-GCM using `BACKUP_ENCRYPTION_KEY`, de-duplicated by plaintext hash | Every 3 h if changed, at every start (so before migrations), before every restore or import, and on demand |
+| **Off-site object storage** (your decision) | The same encrypted file, uploaded to an S3-compatible bucket (Cloudflare R2 recommended) with AWS SigV4 signing | Nightly. Settings shows the last copy, and warns after 48 h without one. |
+| Railway's own Postgres backups | If your plan includes them | A third layer, not relied on |
+
+- **Retention:** everything from the last 2 days, then the newest per day for 30
+  days, then the newest per week for 6 months, plus up to 30 pinned. Off-site
+  retention is set by a bucket lifecycle rule (90 days suggested).
+- **The backup key is separate from `SESSION_SECRET`,** so rotating sessions
+  doesn't orphan backups, and a leaked database dump stays unreadable.
+  **Keep a copy of `BACKUP_ENCRYPTION_KEY` in your password manager:** without
+  it, the off-site copies can't be read. Each file records the key's ID, and a
+  restore with the wrong key fails clearly.
+- **Restore:** a stored snapshot or an uploaded file → TOTP re-auth → the
+  present is snapshotted first → decrypt and verify (a tampered file is
+  refused) → one transaction replaces the data, in foreign-key order → counts
+  are verified → logged. **A restore drill runs in CI** (seed → snapshot → wipe →
+  restore → deep-equal).
+
+## 14. Configuration
+
+Every variable is read in `server/config.ts`, validated at start (a bad value
+stops the process with a clear message), and listed in `.env.example`. A test
+fails if the code reads one that isn't listed.
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `DATABASE_URL` | production | Postgres. Unset locally, PGlite in `DATA_DIR` is used. |
+| `SESSION_SECRET` | production | ≥ 32 chars; signs nothing directly, but derives the sealing key |
+| `OWNER_EMAIL`, `OWNER_PASSWORD` | first start | Create the one account |
+| `BACKUP_ENCRYPTION_KEY` | production | 32 bytes, base64 (`openssl rand -base64 32`) |
+| `PUBLIC_URL` | production | OAuth redirects, push, links in notifications |
+| `BACKUP_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_PREFIX` | for off-site | S3-compatible storage |
+| `OWNER_PASSWORD_RESET` | recovery only | See §6 |
+| `DEFAULT_TZ` | no | `America/New_York` |
+| `PORT`, `HOST`, `DATA_DIR`, `NODE_ENV` | no | Runtime |
+
+Later phases add the Google client, the Anthropic key and Discord, each
+settable in Settings, where they're stored sealed.
+
+## 15. Testing, CI and deploy
+
+- `npm run verify` = typecheck (strict, `noUncheckedIndexedAccess`) + lint (zero
+  warnings) + tests + build. CI runs it, then the API suites again on Postgres 16
+  (`TEST_DATABASE_URL`), then Playwright against the production build at
+  390 px and 1280 px.
+- **Unit:** shared rules and pure server code (TOTP vectors, zone and DST,
+  sealing, backup crypto, SigV4 against a botocore-generated vector, retention).
+- **API suites:** every route through `app.inject()` on a fresh database per
+  file: auth flows, guards, CSRF, headers, undo, jobs, backup round trips.
+- **Concurrency** (real Postgres only): two processes, one job run per key.
+- **E2E:** sign-in, TOTP enrolment, settings, phone layout, design tokens, no
+  external requests, PWA shell offline.
+- **Deploy:** Railway (`railway.json`): `npm ci && npm run build`, then
+  `npm start`. Migrations and the startup backup run before listening, and
+  `/healthz` gates traffic.
+
+## 16. Decisions log
+
+| # | Decision | Status |
+|---|---|---|
+| D1 | React + Vite + Fastify (§2) | Decided |
+| D2 | SCALE design tokens, self-hosted Inter + Bricolage (§3) | Decided |
+| D3 | Postgres, raw parameterised SQL, append-only migrations | Decided |
+| D4 | Occurrences as lazily created task rows | Decided |
+| D5 | In-house recurrence engine with RRULE interop | Decided |
+| D6 | Single user; `user_id` scoping for future expansion | Decided (yours) |
+| D7 | Database sessions + mandatory TOTP | Decided |
+| D8 | In-process jobs + advisory locks | Decided |
+| D9 | Attachments in Postgres until ~1 GB | Decided |
+| D10 | vitest + PGlite + Postgres 16 in CI + Playwright | Decided |
+| D11 | Dark only (the ecosystem has no light theme) | Decided |
+| D12 | All plan-changing automation goes through suggestions | Decided (yours) |
+| D13 | Encrypted snapshots + nightly off-site copy, separate backup key | Decided (yours) |
+| D14 | Notifications: bell + Web Push + Discord | Decided (yours) |
+| D15 | Google: read selected calendars, write only to its own | Decided (yours) |
