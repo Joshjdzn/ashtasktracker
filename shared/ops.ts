@@ -11,6 +11,8 @@ import { z } from 'zod';
 import { CHANNELS, GROUP_BYS, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs } from './tasks/model';
 
 const uuid = z.uuid();
+/** when the change was made on the device (offline changes arrive later); the server keeps it within reason */
+const base = { id: uuid, at: z.iso.datetime().optional() };
 const ref = TaskFields.shape.parentId.unwrap().unwrap();
 
 const ProjectFields = z.object({
@@ -29,33 +31,33 @@ const ChecklistFields = z.object({ text: z.string().trim().min(1).max(500), done
 const NavSchema = z.object({ order: z.array(z.string().max(80)).max(60), hidden: z.array(z.string().max(80)).max(60), tabs: z.array(z.string().max(80)).max(4) });
 
 export const OpSchema = z.discriminatedUnion('type', [
-  z.object({ id: uuid, type: z.literal('task.create'), key: uuid, fields: TaskFields }),
-  z.object({ id: uuid, type: z.literal('task.update'), ref, changes: TaskFields, base: z.record(z.string(), z.unknown()), completeSubtasks: z.boolean().optional() }),
-  z.object({ id: uuid, type: z.literal('task.bulkCreate'), items: z.array(z.object({ key: uuid, parentKey: uuid.nullable(), fields: TaskFields })).min(1).max(200) }),
-  z.object({ id: uuid, type: z.literal('task.bulkUpdate'), refs: z.array(ref).min(1).max(500), changes: TaskFields, bases: z.record(z.string(), z.record(z.string(), z.unknown())) }),
-  z.object({ id: uuid, type: z.literal('task.delete'), refs: z.array(ref).min(1).max(500) }),
-  z.object({ id: uuid, type: z.literal('task.restore'), refs: z.array(ref).min(1).max(500) }),
-  z.object({ id: uuid, type: z.literal('checklist.add'), taskRef: ref, key: uuid, text: z.string().trim().min(1).max(500), rank: z.string().min(1).max(64) }),
-  z.object({ id: uuid, type: z.literal('checklist.update'), taskRef: ref, ref, changes: ChecklistFields, base: z.record(z.string(), z.unknown()) }),
-  z.object({ id: uuid, type: z.literal('checklist.delete'), taskRef: ref, ref }),
-  z.object({ id: uuid, type: z.literal('dependency.add'), taskRef: ref, dependsOnRef: ref }),
-  z.object({ id: uuid, type: z.literal('dependency.remove'), taskRef: ref, dependsOnRef: ref }),
-  z.object({ id: uuid, type: z.literal('project.create'), key: uuid, fields: ProjectFields }),
-  z.object({ id: uuid, type: z.literal('project.update'), ref, changes: ProjectFields, base: z.record(z.string(), z.unknown()) }),
-  z.object({ id: uuid, type: z.literal('project.delete'), ref }),
-  z.object({ id: uuid, type: z.literal('section.create'), projectRef: ref, key: uuid, fields: SectionFields }),
-  z.object({ id: uuid, type: z.literal('section.update'), projectRef: ref, ref, changes: SectionFields }),
-  z.object({ id: uuid, type: z.literal('section.delete'), projectRef: ref, ref }),
-  z.object({ id: uuid, type: z.literal('area.create'), key: uuid, fields: AreaFields }),
-  z.object({ id: uuid, type: z.literal('area.update'), ref, changes: AreaFields, base: z.record(z.string(), z.unknown()) }),
-  z.object({ id: uuid, type: z.literal('area.delete'), ref }),
-  z.object({ id: uuid, type: z.literal('person.create'), key: uuid, fields: PersonFields }),
-  z.object({ id: uuid, type: z.literal('person.update'), ref, changes: PersonFields, base: z.record(z.string(), z.unknown()) }),
-  z.object({ id: uuid, type: z.literal('view.create'), key: uuid, fields: ViewFields }),
-  z.object({ id: uuid, type: z.literal('view.update'), ref, changes: ViewFields }),
-  z.object({ id: uuid, type: z.literal('view.delete'), ref }),
-  z.object({ id: uuid, type: z.literal('nav.set'), nav: NavSchema }),
-  z.object({ id: uuid, type: z.literal('undo'), batchId: uuid }),
+  z.object({ ...base, type: z.literal('task.create'), key: uuid, fields: TaskFields }),
+  z.object({ ...base, type: z.literal('task.update'), ref, changes: TaskFields, base: z.record(z.string(), z.unknown()), completeSubtasks: z.boolean().optional() }),
+  z.object({ ...base, type: z.literal('task.bulkCreate'), items: z.array(z.object({ key: uuid, parentKey: uuid.nullable(), fields: TaskFields })).min(1).max(200) }),
+  z.object({ ...base, type: z.literal('task.bulkUpdate'), refs: z.array(ref).min(1).max(500), changes: TaskFields, bases: z.record(z.string(), z.record(z.string(), z.unknown())) }),
+  z.object({ ...base, type: z.literal('task.delete'), refs: z.array(ref).min(1).max(500) }),
+  z.object({ ...base, type: z.literal('task.restore'), refs: z.array(ref).min(1).max(500) }),
+  z.object({ ...base, type: z.literal('checklist.add'), taskRef: ref, key: uuid, text: z.string().trim().min(1).max(500), rank: z.string().min(1).max(64) }),
+  z.object({ ...base, type: z.literal('checklist.update'), taskRef: ref, ref, changes: ChecklistFields, base: z.record(z.string(), z.unknown()) }),
+  z.object({ ...base, type: z.literal('checklist.delete'), taskRef: ref, ref }),
+  z.object({ ...base, type: z.literal('dependency.add'), taskRef: ref, dependsOnRef: ref }),
+  z.object({ ...base, type: z.literal('dependency.remove'), taskRef: ref, dependsOnRef: ref }),
+  z.object({ ...base, type: z.literal('project.create'), key: uuid, fields: ProjectFields }),
+  z.object({ ...base, type: z.literal('project.update'), ref, changes: ProjectFields, base: z.record(z.string(), z.unknown()) }),
+  z.object({ ...base, type: z.literal('project.delete'), ref }),
+  z.object({ ...base, type: z.literal('section.create'), projectRef: ref, key: uuid, fields: SectionFields }),
+  z.object({ ...base, type: z.literal('section.update'), projectRef: ref, ref, changes: SectionFields }),
+  z.object({ ...base, type: z.literal('section.delete'), projectRef: ref, ref }),
+  z.object({ ...base, type: z.literal('area.create'), key: uuid, fields: AreaFields }),
+  z.object({ ...base, type: z.literal('area.update'), ref, changes: AreaFields, base: z.record(z.string(), z.unknown()) }),
+  z.object({ ...base, type: z.literal('area.delete'), ref }),
+  z.object({ ...base, type: z.literal('person.create'), key: uuid, fields: PersonFields }),
+  z.object({ ...base, type: z.literal('person.update'), ref, changes: PersonFields, base: z.record(z.string(), z.unknown()) }),
+  z.object({ ...base, type: z.literal('view.create'), key: uuid, fields: ViewFields }),
+  z.object({ ...base, type: z.literal('view.update'), ref, changes: ViewFields }),
+  z.object({ ...base, type: z.literal('view.delete'), ref }),
+  z.object({ ...base, type: z.literal('nav.set'), nav: NavSchema }),
+  z.object({ ...base, type: z.literal('undo'), batchId: uuid }),
 ]);
 export type Op = z.infer<typeof OpSchema>;
 export type OpType = Op['type'];

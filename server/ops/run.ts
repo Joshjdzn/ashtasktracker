@@ -29,7 +29,7 @@ export async function runOps(db: Db, userId: number, raw: unknown[], o: { now: (
     if (stored) { results.push(stored.response); continue; }
     try {
       const result = await db.tx(async (t) => {
-        const ctx: OpCtx = { db: t, userId, batchId: op.id, actor: o.actor ?? 'me', now: o.now() };
+        const ctx: OpCtx = { db: t, userId, batchId: op.id, actor: o.actor ?? 'me', now: when(op.at, o.now()) };
         const handler = HANDLERS[op.type] as (c: OpCtx, op: Op) => Promise<Omit<OpResult, 'id' | 'ok'>>;
         const out: OpResult = { id: op.id, ok: true, batchId: op.id, ...(await handler(ctx, op)) };
         await t.query(`INSERT INTO request_keys (key, user_id, route, status, response) VALUES ($1, $2, $3, 200, $4)`, [op.id, userId, `op:${op.type}`, JSON.stringify(out)]);
@@ -53,4 +53,14 @@ export async function runOps(db: Db, userId: number, raw: unknown[], o: { now: (
     }
   }
   return results;
+}
+
+/** MAX_OFFLINE_DAYS: how far back a device's own time for a change is believed. */
+export const MAX_OFFLINE_DAYS = 30;
+/** The time a change was made: the device's, if it's plausible (not in the future, not too old), else now. */
+function when(at: string | undefined, now: Date): Date {
+  if (!at) return now;
+  const t = Date.parse(at);
+  if (Number.isNaN(t) || t > now.getTime() || t < now.getTime() - MAX_OFFLINE_DAYS * 86_400_000) return now;
+  return new Date(t);
 }

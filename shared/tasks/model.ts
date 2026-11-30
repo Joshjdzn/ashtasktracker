@@ -32,11 +32,13 @@ export const ROLE_LABEL: Record<Role, string> = {
 export type Ref = number | `k:${string}`;
 export const isLocalRef = (r: Ref | string | null | undefined): r is `k:${string}` => typeof r === 'string' && r.startsWith('k:');
 
-export interface ChecklistItem { id: Ref; text: string; done: boolean; rank: string }
+export interface ChecklistItem { id: Ref; key: string | null; text: string; done: boolean; rank: string }
 export interface TaskPerson { personId: Ref; role: Role }
 
 export interface Task {
   id: Ref;
+  /** the key the device that created it chose (a uuid), so it can match its own copy */
+  key: string | null;
   title: string;
   description: string;
   status: Status;
@@ -70,14 +72,14 @@ export interface Task {
   version: number;
 }
 
-export interface Area { id: Ref; name: string; color: string; rank: string; archivedAt: string | null; deletedAt: string | null; updatedAt: string }
+export interface Area { id: Ref; key: string | null; name: string; color: string; rank: string; archivedAt: string | null; deletedAt: string | null; updatedAt: string }
 export interface Project {
-  id: Ref; name: string; areaId: Ref | null; status: 'planning' | 'active' | 'on_hold' | 'done' | 'archived'; outcome: string;
+  id: Ref; key: string | null; name: string; areaId: Ref | null; status: 'planning' | 'active' | 'on_hold' | 'done' | 'archived'; outcome: string;
   deadlineDate: string | null; rank: string; sections: Section[]; completedAt: string | null; deletedAt: string | null; updatedAt: string;
 }
-export interface Section { id: Ref; name: string; rank: string }
-export interface Person { id: Ref; name: string; isSelf: boolean; relationship: string; preferredChannel: Channel | null; archivedAt: string | null; deletedAt: string | null; updatedAt: string }
-export interface SavedView { id: Ref; name: string; query: string; groupBy: GroupBy; sort: SortBy; pinned: boolean; rank: string; deletedAt: string | null; updatedAt: string }
+export interface Section { id: Ref; key: string | null; name: string; rank: string }
+export interface Person { id: Ref; key: string | null; name: string; isSelf: boolean; relationship: string; preferredChannel: Channel | null; archivedAt: string | null; deletedAt: string | null; updatedAt: string }
+export interface SavedView { id: Ref; key: string | null; name: string; query: string; groupBy: GroupBy; sort: SortBy; pinned: boolean; rank: string; deletedAt: string | null; updatedAt: string }
 export const GROUP_BYS = ['none', 'area', 'project', 'day', 'priority', 'status', 'tag'] as const;
 export type GroupBy = (typeof GROUP_BYS)[number];
 export const SORT_BYS = ['smart', 'due', 'scheduled', 'created', 'title', 'priority'] as const;

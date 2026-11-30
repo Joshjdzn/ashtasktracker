@@ -23,6 +23,7 @@ import '../tasks/specs';
 const KEEP_DONE_DAYS = 14;
 /** Deltas overlap by this much, so a slow transaction that committed late is never missed. */
 const OVERLAP_SECONDS = 60;
+const ARCHIVE_PAGE = 60;
 
 export function registerData(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/ops', { bodyLimit: 4 * 1024 * 1024 }, async (req) => {
@@ -86,14 +87,23 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
 
   app.get('/api/archive', async (req) => {
     const { userId } = requireScope(req, 'read');
-    const q = parse(z.object({ view: z.enum(['done', 'trash']).default('done'), before: z.iso.datetime().optional() }), req.query);
-    const tasks = q.view === 'done'
-      ? await loadTasks(ctx.db, userId, `deleted_at IS NULL AND completed_at IS NOT NULL AND completed_at < coalesce($2::timestamptz, 'infinity')`, [q.before ?? null])
-      : await loadTasks(ctx.db, userId, `deleted_at IS NOT NULL AND deleted_at < coalesce($2::timestamptz, 'infinity')`, [q.before ?? null]);
-    const key = (t: (typeof tasks)[number]) => (q.view === 'done' ? t.completedAt! : t.deletedAt!);
-    tasks.sort((a, b) => key(b).localeCompare(key(a)));
-    const page = tasks.slice(0, 60);
-    return { tasks: page, next: tasks.length > 60 ? key(page[page.length - 1]!) : null };
+    const q = parse(z.object({ view: z.enum(['done', 'trash']).default('done'), before: z.string().regex(/^[^~]{10,40}~\d{1,18}$/, 'That page link is out of date.').optional() }), req.query);
+    // newest first, a page at a time; the cursor is (time, id), because things
+    // finished together share a time. The ids come first, so only one page is
+    // loaded with its children.
+    const col = q.view === 'done' ? 'completed_at' : 'deleted_at';
+    const [beforeAt, beforeId] = q.before ? q.before.split('~') : [null, null];
+    if (beforeAt && Number.isNaN(Date.parse(beforeAt))) throw badRequest('That page link is out of date.');
+    const ids = await ctx.db.query<{ id: number }>(
+      `SELECT id FROM tasks WHERE user_id = $1 AND ${q.view === 'done' ? 'deleted_at IS NULL AND completed_at IS NOT NULL' : 'deleted_at IS NOT NULL'}
+          AND ($2::timestamptz IS NULL OR (${col}, id) < ($2::timestamptz, $3::bigint))
+        ORDER BY ${col} DESC, id DESC LIMIT ${ARCHIVE_PAGE + 1}`, [userId, beforeAt, beforeId]);
+    const page = ids.slice(0, ARCHIVE_PAGE).map((r) => r.id);
+    const tasks = page.length ? await loadTasks(ctx.db, userId, 'id = ANY($2::bigint[])', [page]) : [];
+    const order = new Map(page.map((id, i) => [id, i]));
+    tasks.sort((a, b) => order.get(Number(a.id))! - order.get(Number(b.id))!);
+    const last = tasks[tasks.length - 1];
+    return { tasks, next: ids.length > ARCHIVE_PAGE && last ? `${q.view === 'done' ? last.completedAt : last.deletedAt}~${String(last.id)}` : null };
   });
 
   // Capture from outside the app: { text } parsed exactly as quick add does.

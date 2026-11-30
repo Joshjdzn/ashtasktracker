@@ -165,6 +165,45 @@ describe('completing, undoing and history', () => {
   });
 });
 
+describe('offline changes keep their own time', () => {
+  it('records a completion at the time it happened on the device, within reason', async () => {
+    const task = taskOf(await one({ type: 'task.create', key: id(), fields: { title: 'Take out the recycling' } }));
+    const earlier = new Date(t.clock.now().getTime() - 2 * 3_600_000).toISOString();
+    const done = await one({ type: 'task.update', ref: task.id, changes: { status: 'done' }, base: { status: 'inbox' }, at: earlier });
+    expect(taskOf(done).completedAt).toBe(earlier);
+    // a device clock in the future (or far in the past) isn't believed
+    const other = taskOf(await one({ type: 'task.create', key: id(), fields: { title: 'Fold laundry' } }));
+    const future = await one({ type: 'task.update', ref: other.id, changes: { status: 'done' }, base: { status: 'inbox' }, at: '2099-01-01T00:00:00.000Z' });
+    expect(taskOf(future).completedAt).toBe(t.clock.now().toISOString());
+  });
+  it('gives every record the key its device made it with', async () => {
+    const key = id();
+    const task = taskOf(await one({ type: 'task.create', key, fields: { title: 'Hang the mirror' } }));
+    expect(task.key).toBe(key);
+  });
+});
+
+describe('the archive', () => {
+  it('pages through things finished at the same moment without skipping or repeating any', async () => {
+    const parent = id();
+    const made = await one({ type: 'task.bulkCreate', items: [{ key: parent, parentKey: null, fields: { title: 'Unpack every box' } },
+      ...Array.from({ length: 70 }, (_, i) => ({ key: id(), parentKey: parent, fields: { title: `Box ${i + 1}` } }))] });
+    const top = made.tasks!.find((x) => x.title === 'Unpack every box')!;
+    await one({ type: 'task.update', ref: top.id, changes: { status: 'done' }, base: { status: 'inbox' }, completeSubtasks: true });
+    const seen: string[] = [];
+    let before: string | null = null;
+    for (let page = 0; page < 10; page++) {
+      const r = await call(t.app, { url: `/api/archive?view=done${before ? `&before=${encodeURIComponent(before)}` : ''}`, cookie });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      seen.push(...(r.json.tasks as Task[]).map((x) => String(x.id)));
+      before = r.json.next as string | null;
+      if (!before) break;
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    for (const x of made.tasks!) expect(seen).toContain(String(x.id));
+  });
+});
+
 describe('dates are stored as you said them, and resolved in your zone', () => {
   it('ends an untimed deadline at 23:59:59 local, and starts available-from at the day rollover', async () => {
     const task = taskOf(await one({ type: 'task.create', key: id(), fields: { title: 'Renew registration', deadlineDate: '2026-12-31', availableDate: '2026-12-20' } }));

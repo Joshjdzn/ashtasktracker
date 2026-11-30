@@ -11,7 +11,7 @@ type Row = Record<string, unknown>;
 const hhmm = (v: unknown) => (typeof v === 'string' ? v.slice(0, 5) : null);
 const str = (v: unknown) => (v == null ? null : String(v));
 
-export const TASK_COLUMNS = `id, title, description, status, priority, necessity, channel, parent_id, project_id, section_id, area_id,
+export const TASK_COLUMNS = `id, idempotency_key, title, description, status, priority, necessity, channel, parent_id, project_id, section_id, area_id,
   scheduled_date, scheduled_time, duration_min, deadline_date, deadline_time, available_date, available_time, estimate_min,
   waiting_for, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version`;
 
@@ -21,7 +21,7 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
   if (!rows.length) return [];
   const ids = rows.map((r) => Number(r.id));
   const [checklist, people, tags, deps] = await Promise.all([
-    db.query<Row>(`SELECT id, task_id, text, done_at, rank FROM checklist_items WHERE task_id = ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY rank, id`, [ids]),
+    db.query<Row>(`SELECT id, client_key, task_id, text, done_at, rank FROM checklist_items WHERE task_id = ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY rank, id`, [ids]),
     db.query<Row>(`SELECT task_id, person_id, role FROM task_people WHERE task_id = ANY($1::bigint[]) ORDER BY created_at`, [ids]),
     db.query<Row>(`SELECT tt.task_id, t.name FROM task_tags tt JOIN tags t ON t.id = tt.tag_id WHERE tt.task_id = ANY($1::bigint[]) ORDER BY lower(t.name)`, [ids]),
     db.query<Row>(`SELECT task_id, depends_on_id FROM task_dependencies WHERE task_id = ANY($1::bigint[]) ORDER BY created_at`, [ids]),
@@ -35,14 +35,14 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
     }
     return m;
   };
-  const cl = group<ChecklistItem>(checklist, 'task_id', (r) => ({ id: Number(r.id), text: String(r.text), done: r.done_at != null, rank: String(r.rank) }));
+  const cl = group<ChecklistItem>(checklist, 'task_id', (r) => ({ id: Number(r.id), key: str(r.client_key), text: String(r.text), done: r.done_at != null, rank: String(r.rank) }));
   const pp = group<TaskPerson>(people, 'task_id', (r) => ({ personId: Number(r.person_id), role: r.role as Role }));
   const tg = group<string>(tags, 'task_id', (r) => String(r.name));
   const dp = group<Ref>(deps, 'task_id', (r) => Number(r.depends_on_id));
   return rows.map((r) => {
     const id = Number(r.id);
     return {
-      id, title: String(r.title), description: String(r.description), status: r.status as Task['status'], priority: r.priority as Task['priority'],
+      id, key: str(r.idempotency_key), title: String(r.title), description: String(r.description), status: r.status as Task['status'], priority: r.priority as Task['priority'],
       necessity: (r.necessity as Task['necessity']) ?? null, channel: (r.channel as Task['channel']) ?? null,
       parentId: r.parent_id == null ? null : Number(r.parent_id), projectId: r.project_id == null ? null : Number(r.project_id),
       sectionId: r.section_id == null ? null : Number(r.section_id), areaId: r.area_id == null ? null : Number(r.area_id),
@@ -64,39 +64,39 @@ export async function loadTask(db: Db, userId: number, id: number): Promise<Task
 
 export async function loadProjects(db: Db, userId: number, where = 'true', params: unknown[] = []): Promise<Project[]> {
   const rows = await db.query<Row>(
-    `SELECT id, name, area_id, status, outcome, deadline_date, rank, completed_at, deleted_at, updated_at FROM projects
+    `SELECT id, client_key, name, area_id, status, outcome, deadline_date, rank, completed_at, deleted_at, updated_at FROM projects
       WHERE user_id = $1 AND (${where}) ORDER BY rank, id`, [userId, ...params]);
   if (!rows.length) return [];
   const sections = await db.query<Row>(
-    `SELECT id, project_id, name, rank FROM project_sections WHERE project_id = ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY rank, id`,
+    `SELECT id, client_key, project_id, name, rank FROM project_sections WHERE project_id = ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY rank, id`,
     [rows.map((r) => Number(r.id))]);
   return rows.map((r) => ({
-    id: Number(r.id), name: String(r.name), areaId: r.area_id == null ? null : Number(r.area_id), status: r.status as Project['status'],
+    id: Number(r.id), key: str(r.client_key), name: String(r.name), areaId: r.area_id == null ? null : Number(r.area_id), status: r.status as Project['status'],
     outcome: String(r.outcome), deadlineDate: str(r.deadline_date), rank: String(r.rank), completedAt: str(r.completed_at),
     deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at),
-    sections: sections.filter((s) => Number(s.project_id) === Number(r.id)).map((s) => ({ id: Number(s.id), name: String(s.name), rank: String(s.rank) })),
+    sections: sections.filter((s) => Number(s.project_id) === Number(r.id)).map((s) => ({ id: Number(s.id), key: str(s.client_key), name: String(s.name), rank: String(s.rank) })),
   }));
 }
 
 export async function loadAreas(db: Db, userId: number, where = 'true', params: unknown[] = []): Promise<Area[]> {
-  const rows = await db.query<Row>(`SELECT id, name, color, rank, archived_at, deleted_at, updated_at FROM areas WHERE user_id = $1 AND (${where}) ORDER BY rank, id`, [userId, ...params]);
-  return rows.map((r) => ({ id: Number(r.id), name: String(r.name), color: String(r.color), rank: String(r.rank), archivedAt: str(r.archived_at), deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at) }));
+  const rows = await db.query<Row>(`SELECT id, client_key, name, color, rank, archived_at, deleted_at, updated_at FROM areas WHERE user_id = $1 AND (${where}) ORDER BY rank, id`, [userId, ...params]);
+  return rows.map((r) => ({ id: Number(r.id), key: str(r.client_key), name: String(r.name), color: String(r.color), rank: String(r.rank), archivedAt: str(r.archived_at), deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at) }));
 }
 
 export async function loadPeople(db: Db, userId: number, where = 'true', params: unknown[] = []): Promise<Person[]> {
   const rows = await db.query<Row>(
-    `SELECT id, name, is_self, relationship, preferred_channel, archived_at, deleted_at, updated_at FROM people WHERE user_id = $1 AND (${where}) ORDER BY is_self DESC, lower(name)`,
+    `SELECT id, client_key, name, is_self, relationship, preferred_channel, archived_at, deleted_at, updated_at FROM people WHERE user_id = $1 AND (${where}) ORDER BY is_self DESC, lower(name)`,
     [userId, ...params]);
   return rows.map((r) => ({
-    id: Number(r.id), name: String(r.name), isSelf: Boolean(r.is_self), relationship: String(r.relationship),
+    id: Number(r.id), key: str(r.client_key), name: String(r.name), isSelf: Boolean(r.is_self), relationship: String(r.relationship),
     preferredChannel: (r.preferred_channel as Person['preferredChannel']) ?? null, archivedAt: str(r.archived_at), deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at),
   }));
 }
 
 export async function loadViews(db: Db, userId: number, where = 'true', params: unknown[] = []): Promise<SavedView[]> {
-  const rows = await db.query<Row>(`SELECT id, name, query, group_by, sort, pinned, rank, deleted_at, updated_at FROM saved_views WHERE user_id = $1 AND (${where}) ORDER BY rank, id`, [userId, ...params]);
+  const rows = await db.query<Row>(`SELECT id, client_key, name, query, group_by, sort, pinned, rank, deleted_at, updated_at FROM saved_views WHERE user_id = $1 AND (${where}) ORDER BY rank, id`, [userId, ...params]);
   return rows.map((r) => ({
-    id: Number(r.id), name: String(r.name), query: String(r.query), groupBy: r.group_by as SavedView['groupBy'], sort: r.sort as SavedView['sort'],
+    id: Number(r.id), key: str(r.client_key), name: String(r.name), query: String(r.query), groupBy: r.group_by as SavedView['groupBy'], sort: r.sort as SavedView['sort'],
     pinned: Boolean(r.pinned), rank: String(r.rank), deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at),
   }));
 }
