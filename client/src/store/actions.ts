@@ -1,0 +1,322 @@
+// Everything you can do, as one function each. Every action is one op (so one
+// Undo reverses it), says what happened in plain words, and offers Undo.
+// Edits carry the values you saw (`base`), so a field changed meanwhile on
+// another device is never silently overwritten.
+
+import { useMemo } from 'react';
+import type { Op } from '../../../shared/ops';
+import type { NavPrefs, Project, Ref, Role, SavedView, Task, TaskChanges, TaskPerson, Area, Person } from '../../../shared/tasks/model';
+import type { ParsedCapture } from '../../../shared/capture/parse';
+import type { BulkItem } from '../../../shared/capture/bulk';
+import { fieldsFromCapture } from '../../../shared/capture/fields';
+import { ranksBetween } from '../../../shared/rank';
+import { useToast } from '../components/ui';
+import { type Data, find, previewUndo, sameRef } from './local';
+import { useStore } from './react';
+import { type ConflictNote, type Store, uuid } from './store';
+
+type NewOp = Op extends infer O ? (O extends { id: string } ? Omit<O, 'id' | 'at'> : never) : never;
+type Toast = ReturnType<typeof useToast>;
+
+const quote = (s: string) => `“${s.length > 48 ? `${s.slice(0, 46)}…` : s}”`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+export function useActions() {
+  const store = useStore();
+  const toast = useToast();
+  return useMemo(() => actions(store, toast), [store, toast]);
+}
+
+export type Actions = ReturnType<typeof actions>;
+
+function actions(store: Store, toast: Toast) {
+  const data = () => store.view;
+
+  /** Send an op; with a label, say so and offer Undo. */
+  function run(op: NewOp, label?: string, opts: { quiet?: boolean } = {}): string {
+    const full = { id: uuid(), ...op } as Op;
+    const preview = label ? previewUndo(store.view, full) : undefined;
+    store.dispatch(full);
+    if (label) {
+      store.remember({ opId: full.id, label, preview });
+      if (!opts.quiet) toast({ kind: 'ok', message: label, action: { label: 'Undo', run: () => undo(full.id) } });
+    }
+    return full.id;
+  }
+
+  /** Undo any past action from a task's history. */
+  function undoBatch(batchId: string) {
+    store.dispatch({ id: uuid(), type: 'undo', batchId });
+    toast({ kind: 'ok', message: 'Undoing that change…' });
+  }
+
+  function undo(opId?: string) {
+    const label = store.undo(opId);
+    if (label) toast({ kind: 'ok', message: `Undone: ${label.charAt(0).toLowerCase()}${label.slice(1)}` });
+    else toast({ kind: 'ok', message: 'Nothing to undo.' });
+  }
+
+  const base = (t: Task, changes: TaskChanges) => Object.fromEntries(Object.keys(changes).map((k) => [k, (t as unknown as Record<string, unknown>)[k]]));
+
+  function openSubtasks(d: Data, t: Task) {
+    return [...d.tasks.values()].filter((s) => sameRef(d, s.parentId, t.id) && !s.deletedAt && !s.completedAt).length;
+  }
+
+  // ── tasks ───────────────────────────────────────────────────────────────
+
+  /** `seen`: what you saw when you started editing (text fields), so a change made meanwhile elsewhere comes back as a conflict. */
+  function update(t: Task, changes: TaskChanges, label?: string, seen?: Record<string, unknown>) {
+    return run({ type: 'task.update', ref: t.id, changes, base: seen ?? base(t, changes) }, label);
+  }
+
+  function updateMany(tasks: Task[], changes: TaskChanges, label: string) {
+    if (tasks.length === 1) return update(tasks[0]!, changes, label);
+    return run({ type: 'task.bulkUpdate', refs: tasks.map((t) => t.id), changes, bases: Object.fromEntries(tasks.map((t) => [String(t.id), base(t, changes)])) }, label);
+  }
+
+  function complete(t: Task) {
+    const subs = openSubtasks(data(), t);
+    return run({ type: 'task.update', ref: t.id, changes: { status: 'done' }, base: { status: t.status }, completeSubtasks: subs > 0 },
+      subs ? `Done: ${quote(t.title)} and ${plural(subs, 'subtask')}` : `Done: ${quote(t.title)}`);
+  }
+
+  function reopen(t: Task) {
+    const status = t.scheduledDate || t.deadlineDate || t.projectId || t.areaId || t.parentId ? 'open' : 'inbox';
+    return update(t, { status }, `Back on your list: ${quote(t.title)}`);
+  }
+
+  function toggle(t: Task) {
+    return t.status === 'done' ? reopen(t) : complete(t);
+  }
+
+  function completeMany(tasks: Task[]) {
+    const open = tasks.filter((t) => t.status !== 'done');
+    if (open.length === 1) complete(open[0]!);
+    else if (open.length) updateMany(open, { status: 'done' }, `Done: ${plural(open.length, 'task')}`);
+  }
+
+  function schedule(tasks: Task[], date: string | null, time: string | null = null, what = date ? 'Scheduled' : 'Unscheduled') {
+    const changes: TaskChanges = { scheduledDate: date, ...(date ? { scheduledTime: time } : {}) };
+    // a dated task has left the Inbox
+    const fromInbox = date ? tasks.filter((t) => t.status === 'inbox') : [];
+    const label = `${what}: ${tasks.length === 1 ? quote(tasks[0]!.title) : plural(tasks.length, 'task')}`;
+    if (fromInbox.length === tasks.length) return updateMany(tasks, { ...changes, status: 'open' }, label);
+    return updateMany(tasks, changes, label);
+  }
+
+  function setStatus(tasks: Task[], status: NonNullable<TaskChanges['status']>, label: string) {
+    return updateMany(tasks, { status }, label);
+  }
+
+  function move(tasks: Task[], to: { projectId?: Ref | null; sectionId?: Ref | null; areaId?: Ref | null; parentId?: Ref | null }, where: string) {
+    const changes: TaskChanges = { ...to };
+    const fromInbox = tasks.every((t) => t.status === 'inbox') && (to.projectId || to.areaId || to.parentId);
+    return updateMany(tasks, fromInbox ? { ...changes, status: 'open' } : changes, `${tasks.length === 1 ? `Moved ${quote(tasks[0]!.title)}` : `Moved ${plural(tasks.length, 'task')}`} to ${where}`);
+  }
+
+  function remove(tasks: Task[]) {
+    if (!tasks.length) return;
+    const d = data();
+    const subs = tasks.reduce((n, t) => n + [...d.tasks.values()].filter((s) => sameRef(d, s.parentId, t.id) && !s.deletedAt).length, 0);
+    const what = tasks.length === 1 ? quote(tasks[0]!.title) : plural(tasks.length, 'task');
+    return run({ type: 'task.delete', refs: tasks.map((t) => t.id) }, `Moved ${what}${subs ? ` and ${plural(subs, 'subtask')}` : ''} to the trash`);
+  }
+
+  function restore(refs: Ref[], label = 'Restored from the trash') {
+    return run({ type: 'task.restore', refs }, label);
+  }
+
+  /** A new task; returns its reference. */
+  function create(fields: TaskChanges, label?: string): Ref {
+    const key = uuid();
+    run({ type: 'task.create', key, fields }, label, { quiet: !label });
+    return `k:${key}`;
+  }
+
+  function addSubtask(parent: Task, title: string) {
+    return create({ title, parentId: parent.id, projectId: parent.projectId, areaId: parent.projectId ? null : parent.areaId, status: 'open' });
+  }
+
+  // ── capture ─────────────────────────────────────────────────────────────
+
+  /** References for what a line names, making the projects, areas and people that don't exist yet. */
+  function refsFor(p: ParsedCapture, made: Map<string, Ref>): { project: Ref | null; area: Ref | null; people: TaskPerson[] } {
+    const make = (kind: 'project' | 'area' | 'person', name: string): Ref => {
+      const k = `${kind}:${name.toLowerCase()}`;
+      const have = made.get(k);
+      if (have) return have;
+      const key = uuid();
+      if (kind === 'project') run({ type: 'project.create', key, fields: { name } });
+      else if (kind === 'area') run({ type: 'area.create', key, fields: { name } });
+      else run({ type: 'person.create', key, fields: { name } });
+      made.set(k, `k:${key}`);
+      return `k:${key}`;
+    };
+    return {
+      project: p.project ? p.project.id ?? make('project', p.project.name) : null,
+      area: p.area ? p.area.id ?? make('area', p.area.name) : null,
+      people: p.people.map((x) => ({ personId: x.id ?? make('person', x.name), role: x.role })),
+    };
+  }
+
+  /** Quick add: one parsed line → one task (plus anything new it names). Returns the op id, for Undo. */
+  function capture(p: ParsedCapture, defaults: TaskChanges): { ref: Ref; opId: string } {
+    const refs = refsFor(p, new Map());
+    const key = uuid();
+    const opId = run({ type: 'task.create', key, fields: fieldsFromCapture(p, refs, defaults) }, `Added ${quote(p.title)}`, { quiet: true });
+    return { ref: `k:${key}`, opId };
+  }
+
+  /**
+   * Bulk capture: many lines at once, nested as typed. A heading becomes a
+   * section when the tasks go to a project (where you are, or one named in
+   * "apply to all"), otherwise a task with the lines under it as subtasks.
+   * One Undo removes the tasks.
+   */
+  function captureMany(items: BulkItem[], scopeDefaults: TaskChanges, shared?: ParsedCapture): { count: number; opId: string } {
+    const made = new Map<string, Ref>();
+    let defaults = scopeDefaults;
+    if (defaults.projectId == null && shared?.project) {
+      // the shared project exists (or is made) once, before its sections
+      defaults = { ...defaults, projectId: refsFor({ ...shared, area: undefined, people: [] }, made).project };
+    }
+    const keys = items.map(() => uuid());
+    const sectionFor = new Map<number, Ref>(); // heading line → its section
+    const sectionOf = new Map<number, Ref>(); // task line → the section it's in
+    const inProject = defaults.projectId != null;
+    const list: { key: string; parentKey: string | null; fields: TaskChanges }[] = [];
+    items.forEach((item, i) => {
+      if (inProject && item.line.heading) {
+        const key = uuid();
+        run({ type: 'section.create', projectRef: defaults.projectId!, key, fields: { name: item.parsed.title || item.line.text } });
+        sectionFor.set(i, `k:${key}`);
+        return;
+      }
+      const refs = refsFor(item.parsed, made);
+      const parentIsSection = item.parent !== null && sectionFor.has(item.parent);
+      // a subtask sits in its parent's section, so it shows under its parent
+      const section = item.parent !== null ? sectionFor.get(item.parent) ?? sectionOf.get(item.parent) : undefined;
+      if (section) sectionOf.set(i, section);
+      const p = item.parsed;
+      const own = p.scheduled || p.deadline || p.available || p.someday;
+      const { scheduledDate, ...rest } = defaults;
+      const base = own || scheduledDate === undefined ? rest : { ...rest, scheduledDate };
+      const fields = fieldsFromCapture(p, refs, { ...base, ...(section ? { sectionId: section } : {}) });
+      list.push({ key: keys[i]!, parentKey: item.parent !== null && !parentIsSection ? keys[item.parent]! : null, fields });
+    });
+    if (!list.length) return { count: 0, opId: '' };
+    const opId = run({ type: 'task.bulkCreate', items: list }, `Added ${plural(list.length, 'task')}`);
+    return { count: list.length, opId };
+  }
+
+  // ── checklist and dependencies ──────────────────────────────────────────
+
+  const checklist = {
+    /** Add one item, or several pasted at once (in order). */
+    add(t: Task, texts: string[]) {
+      const last = t.checklist[t.checklist.length - 1]?.rank ?? null;
+      const ranks = ranksBetween(last, null, texts.length);
+      texts.forEach((text, i) => run({ type: 'checklist.add', taskRef: t.id, key: uuid(), text, rank: ranks[i]! }));
+    },
+    toggle(t: Task, item: Task['checklist'][number]) {
+      run({ type: 'checklist.update', taskRef: t.id, ref: item.id, changes: { done: !item.done }, base: { done: item.done } });
+    },
+    rename(t: Task, item: Task['checklist'][number], text: string) {
+      if (text.trim() && text !== item.text) run({ type: 'checklist.update', taskRef: t.id, ref: item.id, changes: { text }, base: { text: item.text } });
+    },
+    remove(t: Task, item: Task['checklist'][number]) {
+      run({ type: 'checklist.delete', taskRef: t.id, ref: item.id }, `Removed ${quote(item.text)} from the checklist`);
+    },
+    toTask(t: Task, item: Task['checklist'][number]) {
+      create({ title: item.text, parentId: t.id, projectId: t.projectId, status: 'open' });
+      run({ type: 'checklist.delete', taskRef: t.id, ref: item.id });
+    },
+  };
+
+  const depend = {
+    add(t: Task, on: Task) { run({ type: 'dependency.add', taskRef: t.id, dependsOnRef: on.id }, `${quote(t.title)} now waits for ${quote(on.title)}`); },
+    remove(t: Task, on: Ref) { run({ type: 'dependency.remove', taskRef: t.id, dependsOnRef: on }); },
+  };
+
+  // ── the library ─────────────────────────────────────────────────────────
+
+  const project = {
+    create(fields: { name: string; areaId?: Ref | null; deadlineDate?: string | null; outcome?: string }): Ref {
+      const key = uuid();
+      run({ type: 'project.create', key, fields }, `Made the project ${quote(fields.name)}`, { quiet: true });
+      return `k:${key}`;
+    },
+    update(p: Project, changes: Partial<Pick<Project, 'name' | 'areaId' | 'status' | 'outcome' | 'deadlineDate' | 'rank'>>, label?: string) {
+      const b = Object.fromEntries(Object.keys(changes).map((k) => [k, (p as unknown as Record<string, unknown>)[k]]));
+      run({ type: 'project.update', ref: p.id, changes, base: b }, label);
+    },
+    remove(p: Project) { run({ type: 'project.delete', ref: p.id }, `Moved the project ${quote(p.name)} and its tasks to the trash`); },
+    addSection(p: Project, name: string): Ref {
+      const key = uuid();
+      run({ type: 'section.create', projectRef: p.id, key, fields: { name } });
+      return `k:${key}`;
+    },
+    renameSection(p: Project, sectionId: Ref, name: string) { run({ type: 'section.update', projectRef: p.id, ref: sectionId, changes: { name } }); },
+    removeSection(p: Project, sectionId: Ref, name: string) { run({ type: 'section.delete', projectRef: p.id, ref: sectionId }, `Removed the section ${quote(name)} (its tasks stay in the project)`); },
+  };
+
+  const area = {
+    create(name: string, color?: string): Ref {
+      const key = uuid();
+      run({ type: 'area.create', key, fields: { name, ...(color ? { color } : {}) } });
+      return `k:${key}`;
+    },
+    update(a: Area, changes: { name?: string; color?: string; archived?: boolean }, label?: string) { run({ type: 'area.update', ref: a.id, changes, base: {} }, label); },
+    remove(a: Area) { run({ type: 'area.delete', ref: a.id }, `Removed the area ${quote(a.name)}`); },
+  };
+
+  const person = {
+    create(name: string): Ref {
+      const key = uuid();
+      run({ type: 'person.create', key, fields: { name } });
+      return `k:${key}`;
+    },
+    update(p: Person, changes: { name?: string; relationship?: string; preferredChannel?: Person['preferredChannel'] }) {
+      const b = Object.fromEntries(Object.keys(changes).map((k) => [k, (p as unknown as Record<string, unknown>)[k]]));
+      run({ type: 'person.update', ref: p.id, changes, base: b });
+    },
+  };
+
+  const view = {
+    create(fields: Pick<SavedView, 'name' | 'query' | 'groupBy' | 'sort'>): Ref {
+      const key = uuid();
+      run({ type: 'view.create', key, fields: { ...fields, pinned: true } }, `Saved the view ${quote(fields.name)}`);
+      return `k:${key}`;
+    },
+    update(v: SavedView, changes: Partial<Pick<SavedView, 'name' | 'query' | 'groupBy' | 'sort' | 'pinned' | 'rank'>>, label?: string) { run({ type: 'view.update', ref: v.id, changes }, label); },
+    remove(v: SavedView) { run({ type: 'view.delete', ref: v.id }, `Removed the view ${quote(v.name)}`); },
+  };
+
+  function setNav(nav: NavPrefs) { run({ type: 'nav.set', nav }, 'Navigation updated'); }
+
+  // ── conflicts ───────────────────────────────────────────────────────────
+
+  function resolveConflict(c: ConflictNote, keep: 'mine' | 'theirs') {
+    store.dismissConflict(c.id);
+    if (keep === 'theirs') return;
+    if (c.entity === 'task') {
+      const t = find(data(), data().tasks, c.ref);
+      if (t) run({ type: 'task.update', ref: t.id, changes: { [c.field]: c.mine } as TaskChanges, base: { [c.field]: c.theirs } }, `Kept your change to ${quote(t.title)}`);
+    } else {
+      const p = find(data(), data().projects, c.ref);
+      if (p) run({ type: 'project.update', ref: p.id, changes: { [c.field]: c.mine }, base: { [c.field]: c.theirs } }, `Kept your change to ${quote(p.name)}`);
+    }
+  }
+
+  /** The roles a person can have on a task, as you'd say them. */
+  function setPersonRole(t: Task, personId: Ref, role: Role | null) {
+    const rest = t.people.filter((p) => String(p.personId) !== String(personId));
+    update(t, { people: role ? [...rest, { personId, role }] : rest });
+  }
+
+  return {
+    undo, undoBatch, update, updateMany, complete, completeMany, reopen, toggle, schedule, setStatus, move, remove, restore, create, addSubtask,
+    capture, captureMany, checklist, depend, project, area, person, view, setNav, resolveConflict, setPersonRole,
+    canUndo: () => store.canUndo(),
+  };
+}
