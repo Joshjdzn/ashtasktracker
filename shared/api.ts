@@ -1,0 +1,87 @@
+// What the client and server agree on: header names, limits and the JSON shapes
+// of the API. Imported by both sides; imports nothing from either.
+
+/**
+ * Every state-changing request made with the session cookie must carry this
+ * header. A form on another site can't send a custom header, so its absence
+ * marks a cross-site request (with SameSite=Lax and the Origin check).
+ */
+export const CSRF_HEADER = 'x-ash-tasks';
+
+/** A request's idempotency key: a replayed request answers with its first response. */
+export const IDEMPOTENCY_HEADER = 'idempotency-key';
+
+export const SESSION_COOKIE = 'ash_tasks_session';
+
+export const TOKEN_SCOPES = ['capture', 'read', 'write', 'backup'] as const;
+export type TokenScope = (typeof TOKEN_SCOPES)[number];
+
+export type AuthStage = 'signed_out' | 'needs_code' | 'needs_enrolment' | 'signed_in';
+
+export interface AuthStatus {
+  stage: AuthStage;
+  email?: string;
+}
+
+export interface Me {
+  id: number;
+  email: string;
+  displayName: string;
+  homeTz: string;
+  currentTz: string;
+  dayRollover: string; // 'HH:MM'
+  weekStart: number; // 0 = Sunday
+  totpEnabled: boolean;
+  recoveryCodesLeft: number;
+}
+
+export interface Bootstrap {
+  me: Me;
+  /** the logical date right now, in the person's current zone */
+  today: string;
+  serverTime: string;
+  version: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  current: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  userAgent: string;
+  ip: string;
+}
+
+export interface ApiTokenInfo {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: TokenScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface BackupInfo {
+  id: number;
+  createdAt: string;
+  reason: string;
+  sizeBytes: number;
+  pinned: boolean;
+  keyId: string;
+  offsiteAt: string | null;
+  offsiteError: string | null;
+}
+
+export interface BackupStatus {
+  backups: BackupInfo[];
+  offsite: { configured: boolean; lastCopyAt: string | null; lastError: string | null; stale: boolean };
+}
+
+export interface UndoResult {
+  undone: number;
+  skipped: { entity: string; field: string; reason: string }[];
+}
+
+export interface ApiErrorBody {
+  error: { message: string; fields?: Record<string, string>; code?: string };
+}

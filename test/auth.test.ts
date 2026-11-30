@@ -1,0 +1,173 @@
+// Phase 0 acceptance 1–4: the account, sign-in with mandatory two-step
+// verification, throttling that survives a restart, and devices.
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../server/app';
+import { ensureOwner } from '../server/owner';
+import { Clock, OWNER, call, codeAt, freshDb, nextCode, signInFully, testApp, testConfig } from './helpers';
+import type { Db } from '../server/db/db';
+
+describe('the account', () => {
+  let db: Db;
+  beforeAll(async () => { db = await freshDb(); });
+  afterAll(async () => { await db.close(); });
+
+  it('is created once from OWNER_EMAIL / OWNER_PASSWORD, and a second start creates nothing', async () => {
+    const config = testConfig();
+    expect(await ensureOwner(db, config)).toEqual({ created: true, reset: false });
+    expect(await ensureOwner(db, config)).toEqual({ created: false, reset: false });
+    expect((await db.one<{ n: number }>(`SELECT count(*)::int8 AS n FROM users`))?.n).toBe(1);
+  });
+  it('refuses to start in production with no account and no owner variables', async () => {
+    const empty = await freshDb();
+    const config = { ...testConfig(), ownerEmail: null, ownerPassword: null };
+    await expect(ensureOwner(empty, config)).rejects.toThrow(/OWNER_EMAIL and OWNER_PASSWORD/);
+    await empty.close();
+  });
+});
+
+describe('signing in', () => {
+  let t: Awaited<ReturnType<typeof testApp>>;
+  beforeAll(async () => { t = await testApp(); });
+  afterAll(async () => { await t.app.close(); await t.db.close(); });
+
+  it('refuses a wrong password without saying whether the email exists', async () => {
+    const wrong = await call(t.app, { url: '/api/auth/login', body: { email: OWNER.email, password: 'nope nope nope' } });
+    const unknown = await call(t.app, { url: '/api/auth/login', body: { email: 'who@example.com', password: 'nope nope nope' } });
+    expect(wrong.status).toBe(401);
+    expect(unknown.status).toBe(401);
+    expect(wrong.json).toEqual(unknown.json);
+  });
+
+  it('requires enrolling two-step verification before anything else is reachable', async () => {
+    const login = await call(t.app, { url: '/api/auth/login', body: OWNER });
+    expect(login.json.stage).toBe('needs_enrolment');
+    const cookie = login.cookie!;
+    expect((await call(t.app, { url: '/api/auth/status', cookie })).json.stage).toBe('needs_enrolment');
+    const boot = await call(t.app, { url: '/api/bootstrap', cookie });
+    expect(boot.status).toBe(401);
+    expect(boot.json).toMatchObject({ error: { code: 'needs_enrolment' } });
+
+    const start = await call(t.app, { url: '/api/auth/enrol/start', body: {}, cookie });
+    expect(start.json.uri).toMatch(/^otpauth:\/\/totp\/Ash%20Tasks%3Aowner%40example\.com\?secret=/);
+    expect(String(start.json.qrSvg)).toContain('<svg');
+    const secret = String(start.json.secret);
+    const bad = await call(t.app, { url: '/api/auth/enrol/confirm', body: { code: '000000' }, cookie });
+    expect(bad.status).toBe(400);
+    const ok = await call(t.app, { url: '/api/auth/enrol/confirm', body: { code: codeAt(secret, t.clock.t) }, cookie });
+    expect(ok.status).toBe(200);
+    expect(ok.json.recoveryCodes).toHaveLength(10);
+    expect((await call(t.app, { url: '/api/bootstrap', cookie })).status).toBe(200);
+  });
+
+  it('asks for a code on the next sign-in, refuses a replayed code, and accepts each recovery code once', async () => {
+    const t2 = await testApp();
+    const { secret, recoveryCodes } = await signInFully(t2);
+    const used = codeAt(secret, t2.clock.t); // the code enrolment just consumed
+
+    const login = await call(t2.app, { url: '/api/auth/login', body: OWNER });
+    expect(login.json.stage).toBe('needs_code');
+    const cookie = login.cookie!;
+    expect((await call(t2.app, { url: '/api/auth/verify', body: { code: used }, cookie })).status).toBe(400); // replay
+    expect((await call(t2.app, { url: '/api/auth/verify', body: { code: nextCode(t2, secret) }, cookie })).status).toBe(200);
+
+    const again = (await call(t2.app, { url: '/api/auth/login', body: OWNER })).cookie!;
+    const rc = recoveryCodes[3]!;
+    const first = await call(t2.app, { url: '/api/auth/verify', body: { code: rc.toUpperCase() }, cookie: again });
+    expect(first.status).toBe(200);
+    expect(first.json.usedRecoveryCode).toBe(true);
+    const third = (await call(t2.app, { url: '/api/auth/login', body: OWNER })).cookie!;
+    expect((await call(t2.app, { url: '/api/auth/verify', body: { code: rc }, cookie: third })).status).toBe(400);
+    const boot = await call(t2.app, { url: '/api/bootstrap', cookie: again });
+    expect(boot.json.me).toMatchObject({ recoveryCodesLeft: 9, totpEnabled: true });
+    await t2.app.close(); await t2.db.close();
+  });
+});
+
+describe('throttling', () => {
+  it('blocks the 11th wrong password from one address for 15 minutes, and survives a restart', async () => {
+    const t = await testApp();
+    for (let i = 0; i < 10; i++) {
+      expect((await call(t.app, { url: '/api/auth/login', body: { email: OWNER.email, password: `wrong-${i}-wrong` } })).status).toBe(401);
+    }
+    const blocked = await call(t.app, { url: '/api/auth/login', body: OWNER });
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(800);
+    expect(String((blocked.json.error as { message: string }).message)).toMatch(/Wait 15 minutes/);
+
+    // a restart: a new app on the same database still refuses
+    await t.app.close();
+    const restarted = await buildApp({ db: t.db, config: testConfig(), now: new Clock().now });
+    expect((await call(restarted, { url: '/api/auth/login', body: OWNER })).status).toBe(429);
+    // after the window, the right password works again
+    await t.db.query(`UPDATE login_attempts SET at = at - interval '16 minutes'`);
+    expect((await call(restarted, { url: '/api/auth/login', body: OWNER })).status).toBe(200);
+    await restarted.close(); await t.db.close();
+  });
+
+  it('counts wrong codes too, per account', async () => {
+    const t = await testApp();
+    const { secret } = await signInFully(t);
+    const login = (await call(t.app, { url: '/api/auth/login', body: OWNER })).cookie!;
+    // ten wrong codes, each from a different address, so only the per-account limit can trip
+    for (let i = 0; i < 10; i++) await call(t.app, { url: '/api/auth/verify', body: { code: '000000' }, cookie: login, headers: { 'x-forwarded-for': `10.0.0.${i}` } });
+    // even the right code is refused while the account waits
+    const blocked = await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, secret) }, cookie: login, headers: { 'x-forwarded-for': '10.9.9.9' } });
+    expect(blocked.status).toBe(429);
+    await t.app.close(); await t.db.close();
+  });
+});
+
+describe('devices', () => {
+  it('lists sessions, revokes one (that browser is signed out), and signs out everywhere else', async () => {
+    const t = await testApp();
+    const a = await signInFully(t);
+    const b = (await call(t.app, { url: '/api/auth/login', body: OWNER, headers: { 'user-agent': 'Phone Safari' } })).cookie!;
+    await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, a.secret) }, cookie: b });
+    const c = (await call(t.app, { url: '/api/auth/login', body: OWNER, headers: { 'user-agent': 'Laptop Firefox' } })).cookie!;
+    await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, a.secret) }, cookie: c });
+
+    const list = await call(t.app, { url: '/api/sessions', cookie: a.cookie });
+    const sessions = list.json.sessions as { id: string; current: boolean; userAgent: string }[];
+    expect(sessions).toHaveLength(3);
+    expect(sessions.filter((s) => s.current)).toHaveLength(1);
+
+    const phone = sessions.find((s) => s.userAgent === 'Phone Safari')!;
+    expect((await call(t.app, { method: 'DELETE', url: `/api/sessions/${phone.id}`, cookie: a.cookie })).status).toBe(200);
+    expect((await call(t.app, { url: '/api/bootstrap', cookie: b })).status).toBe(401);
+
+    expect((await call(t.app, { url: '/api/sessions/revoke-others', body: {}, cookie: a.cookie })).json.signedOut).toBe(1);
+    expect((await call(t.app, { url: '/api/bootstrap', cookie: c })).status).toBe(401);
+    expect((await call(t.app, { url: '/api/bootstrap', cookie: a.cookie })).status).toBe(200);
+
+    expect((await call(t.app, { url: '/api/auth/logout', body: {}, cookie: a.cookie })).status).toBe(200);
+    expect((await call(t.app, { url: '/api/bootstrap', cookie: a.cookie })).status).toBe(401);
+    await t.app.close(); await t.db.close();
+  });
+});
+
+describe('password and recovery', () => {
+  it('changes the password with the current one and a code, signing other devices out', async () => {
+    const t = await testApp();
+    const a = await signInFully(t);
+    const other = (await call(t.app, { url: '/api/auth/login', body: OWNER })).cookie!;
+    const weak = await call(t.app, { url: '/api/me/password', body: { current: OWNER.password, next: 'short', code: nextCode(t, a.secret) }, cookie: a.cookie });
+    expect(weak.status).toBe(400);
+    const ok = await call(t.app, { url: '/api/me/password', body: { current: OWNER.password, next: 'a new long passphrase', code: nextCode(t, a.secret) }, cookie: a.cookie });
+    expect(ok.status).toBe(200);
+    expect((await call(t.app, { url: '/api/auth/status', cookie: other })).json.stage).toBe('signed_out');
+    expect((await call(t.app, { url: '/api/auth/login', body: OWNER })).status).toBe(401);
+    expect((await call(t.app, { url: '/api/auth/login', body: { email: OWNER.email, password: 'a new long passphrase' } })).status).toBe(200);
+    await t.app.close(); await t.db.close();
+  });
+
+  it('OWNER_PASSWORD_RESET restores the env password and clears two-step verification', async () => {
+    const t = await testApp();
+    await signInFully(t);
+    const reset = await ensureOwner(t.db, testConfig({ OWNER_PASSWORD_RESET: '1', OWNER_PASSWORD: 'the recovery passphrase' }));
+    expect(reset.reset).toBe(true);
+    const login = await call(t.app, { url: '/api/auth/login', body: { email: OWNER.email, password: 'the recovery passphrase' } });
+    expect(login.json.stage).toBe('needs_enrolment');
+    await t.app.close(); await t.db.close();
+  });
+});

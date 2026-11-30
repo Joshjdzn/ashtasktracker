@@ -1,0 +1,131 @@
+// Every environment variable the server reads, validated once at start. A bad
+// value stops the process with a message saying what to fix. Server code reads
+// settings from here, never from process.env (a test checks), and every name
+// below is documented in .env.example (another test checks).
+
+import { createHash, hkdfSync } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
+import { isValidZone } from '../shared/time/zone';
+
+export const ENV_VARS = [
+  'NODE_ENV', 'PORT', 'HOST', 'DATABASE_URL', 'PGSSL', 'DATA_DIR', 'STATIC_DIR', 'PUBLIC_URL',
+  'SESSION_SECRET', 'OWNER_EMAIL', 'OWNER_PASSWORD', 'OWNER_PASSWORD_RESET',
+  'BACKUP_ENCRYPTION_KEY', 'DEFAULT_TZ', 'JOBS',
+  'BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_REGION', 'BACKUP_S3_ACCESS_KEY_ID',
+  'BACKUP_S3_SECRET_ACCESS_KEY', 'BACKUP_S3_PREFIX',
+  'RAILWAY_GIT_COMMIT_SHA',
+] as const;
+
+export interface OffsiteConfig {
+  endpoint: string; // https://<account>.r2.cloudflarestorage.com
+  bucket: string;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  prefix: string;
+}
+
+export interface Config {
+  production: boolean;
+  port: number;
+  host: string;
+  databaseUrl: string | null;
+  pgSsl: boolean;
+  dataDir: string;
+  staticDir: string | null;
+  publicUrl: string | null;
+  sessionSecret: string;
+  ownerEmail: string | null;
+  ownerPassword: string | null;
+  ownerPasswordReset: boolean;
+  backupKey: Buffer;
+  backupKeyId: string;
+  defaultTz: string;
+  jobs: boolean;
+  offsite: OffsiteConfig | null;
+  version: string;
+  warnings: string[];
+}
+
+export class ConfigError extends Error {}
+
+const DEV_SECRET = 'ash-tasks-local-development-secret-not-for-production';
+const flag = (v: string | undefined) => ['1', 'true', 'yes', 'on'].includes((v ?? '').trim().toLowerCase());
+
+export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+  const production = env.NODE_ENV === 'production';
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  const get = (k: (typeof ENV_VARS)[number]) => {
+    const v = env[k]?.trim();
+    return v ? v : undefined;
+  };
+
+  const port = Number(get('PORT') ?? 8787);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) problems.push('PORT must be a port number.');
+
+  const databaseUrl = get('DATABASE_URL') ?? null;
+  if (production && !databaseUrl) problems.push('DATABASE_URL is required in production (its own Railway PostgreSQL).');
+
+  let sessionSecret = get('SESSION_SECRET');
+  if (!sessionSecret) {
+    if (production) problems.push('SESSION_SECRET is required in production (64 random characters).');
+    else warnings.push('SESSION_SECRET is not set: using a fixed development secret.');
+    sessionSecret = DEV_SECRET;
+  } else if (sessionSecret.length < 32) problems.push('SESSION_SECRET must be at least 32 characters.');
+
+  let backupKey: Buffer;
+  const rawKey = get('BACKUP_ENCRYPTION_KEY');
+  if (rawKey) {
+    backupKey = Buffer.from(rawKey, 'base64');
+    if (backupKey.length !== 32) problems.push('BACKUP_ENCRYPTION_KEY must be 32 bytes, base64-encoded (openssl rand -base64 32).');
+  } else {
+    if (production) problems.push('BACKUP_ENCRYPTION_KEY is required in production (openssl rand -base64 32). Keep a copy in your password manager.');
+    else warnings.push('BACKUP_ENCRYPTION_KEY is not set: backups use a key derived from the development secret.');
+    backupKey = Buffer.from(hkdfSync('sha256', sessionSecret, 'ash-tasks', 'dev-backup-key', 32));
+  }
+  const backupKeyId = createHash('sha256').update(backupKey).digest('hex').slice(0, 8);
+
+  const publicUrl = get('PUBLIC_URL') ?? null;
+  if (publicUrl && !/^https?:\/\/[^\s/]+/.test(publicUrl)) problems.push('PUBLIC_URL must be a full URL, like https://tasks.example.com.');
+  if (production && !publicUrl) problems.push('PUBLIC_URL is required in production.');
+
+  const defaultTz = get('DEFAULT_TZ') ?? 'America/New_York';
+  if (!isValidZone(defaultTz)) problems.push(`DEFAULT_TZ "${defaultTz}" isn't a time zone (use a name like America/New_York).`);
+
+  const ownerEmail = get('OWNER_EMAIL') ?? (production ? null : 'owner@example.com');
+  const ownerPassword = get('OWNER_PASSWORD') ?? (production ? null : 'change-me-locally');
+  if (ownerEmail && !/^[^\s@]+@[^\s@]+$/.test(ownerEmail)) problems.push('OWNER_EMAIL must be an email address.');
+  if (ownerPassword && production && ownerPassword.length < 12) problems.push('OWNER_PASSWORD must be at least 12 characters.');
+
+  const s3 = {
+    endpoint: get('BACKUP_S3_ENDPOINT'), bucket: get('BACKUP_S3_BUCKET'), accessKeyId: get('BACKUP_S3_ACCESS_KEY_ID'),
+    secretAccessKey: get('BACKUP_S3_SECRET_ACCESS_KEY'),
+  };
+  const s3Set = Object.values(s3).filter(Boolean).length;
+  let offsite: OffsiteConfig | null = null;
+  if (s3Set === 4) {
+    if (!/^https:\/\//.test(s3.endpoint!)) problems.push('BACKUP_S3_ENDPOINT must be an https URL.');
+    offsite = {
+      endpoint: s3.endpoint!.replace(/\/+$/, ''), bucket: s3.bucket!, accessKeyId: s3.accessKeyId!, secretAccessKey: s3.secretAccessKey!,
+      region: get('BACKUP_S3_REGION') ?? 'auto', prefix: (get('BACKUP_S3_PREFIX') ?? 'ash-tasks').replace(/^\/+|\/+$/g, ''),
+    };
+  } else if (s3Set > 0) {
+    problems.push('Off-site backups need all of BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY.');
+  }
+
+  const staticSetting = env.STATIC_DIR;
+  const defaultStatic = resolvePath('dist/client');
+  const staticDir = staticSetting === '' ? null : staticSetting ? resolvePath(staticSetting) : existsSync(defaultStatic) ? defaultStatic : null;
+
+  if (problems.length) throw new ConfigError(`Configuration problems:\n  · ${problems.join('\n  · ')}`);
+
+  return {
+    production, port, host: get('HOST') ?? (production ? '0.0.0.0' : '127.0.0.1'),
+    databaseUrl, pgSsl: flag(get('PGSSL')), dataDir: get('DATA_DIR') ?? 'data/pglite', staticDir, publicUrl,
+    sessionSecret, ownerEmail, ownerPassword, ownerPasswordReset: flag(get('OWNER_PASSWORD_RESET')),
+    backupKey, backupKeyId, defaultTz, jobs: get('JOBS') !== 'off', offsite,
+    version: get('RAILWAY_GIT_COMMIT_SHA')?.slice(0, 7) ?? 'dev', warnings,
+  };
+}

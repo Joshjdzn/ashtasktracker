@@ -1,0 +1,110 @@
+// You: the bootstrap the app opens with, profile and time settings (undoable),
+// password, recovery codes, signed-in devices, and Undo.
+
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { Bootstrap, Me } from '../../shared/api';
+import { isWallTime } from '../../shared/time/civil';
+import { isValidZone } from '../../shared/time/zone';
+import { logicalDate } from '../../shared/time/logicalday';
+import type { AppCtx } from '../app';
+import { badRequest, notFound, parse } from '../http';
+import { requireRecentMfa, requireUser } from '../auth/guard';
+import { hashPassword, passwordProblem, verifyPassword } from '../auth/password';
+import { listSessions, revokeOtherSessions, revokeSession, type UserRow } from '../auth/sessions';
+import { hashRecoveryCode, newRecoveryCodes } from '../auth/totp';
+import { checkSecondFactor } from './auth';
+import { diff, newBatch, record } from '../activity/record';
+import { undoBatch } from '../activity/undo';
+
+export function toMe(u: UserRow): Me {
+  return {
+    id: u.id, email: u.email, displayName: u.display_name, homeTz: u.home_tz, currentTz: u.current_tz,
+    dayRollover: u.day_rollover, weekStart: u.week_start, totpEnabled: !!u.totp_enabled_at,
+    recoveryCodesLeft: Array.isArray(u.recovery_codes) ? u.recovery_codes.length : 0,
+  };
+}
+
+const Profile = z.object({
+  displayName: z.string().trim().max(80).optional(),
+  currentTz: z.string().refine(isValidZone, 'Choose a time zone from the list.').optional(),
+  homeTz: z.string().refine(isValidZone, 'Choose a time zone from the list.').optional(),
+  dayRollover: z.string().refine(isWallTime, 'Use a time like 04:00.').refine((t) => t <= '06:00', 'Choose a time between midnight and 6 AM.').optional(),
+  weekStart: z.number().int().min(0).max(6).optional(),
+}).strict();
+
+const Password = z.object({ current: z.string().min(1, 'Enter your current password.').max(200), next: z.string().max(200), code: z.string().trim().min(1, 'Enter a code.').max(40) });
+
+export function registerMe(app: FastifyInstance, ctx: AppCtx) {
+  app.get('/api/bootstrap', async (req) => {
+    const { user } = requireUser(req);
+    const now = ctx.now();
+    return { me: toMe(user), today: logicalDate(now, user.current_tz, user.day_rollover), serverTime: now.toISOString(), version: ctx.config.version } satisfies Bootstrap;
+  });
+
+  app.patch('/api/me/profile', async (req) => {
+    const { user } = requireUser(req);
+    const body = parse(Profile, req.body);
+    const current = { display_name: user.display_name, current_tz: user.current_tz, home_tz: user.home_tz, day_rollover: user.day_rollover, week_start: user.week_start };
+    const change = diff(current, {
+      display_name: body.displayName, current_tz: body.currentTz, home_tz: body.homeTz, day_rollover: body.dayRollover, week_start: body.weekStart,
+    });
+    if (!change) return { me: toMe(user), batchId: null };
+    const batchId = newBatch();
+    const names = Object.keys(change.after);
+    await ctx.db.tx(async (t) => {
+      await t.query(`UPDATE users SET ${names.map((n, i) => `${n} = $${i + 2}`).join(', ')} WHERE id = $1`, [user.id, ...names.map((n) => change.after[n])]);
+      await record(t, { userId: user.id, actor: 'me', batchId, entity: 'profile', entityId: user.id, action: 'updated', before: change.before, after: change.after });
+    });
+    const fresh = { ...user, ...change.after } as UserRow;
+    return { me: toMe(fresh), batchId };
+  });
+
+  app.post('/api/undo/:batchId', async (req) => {
+    const { user } = requireUser(req);
+    const { batchId } = parse(z.object({ batchId: z.uuid() }), req.params);
+    return undoBatch(ctx.db, user.id, batchId);
+  });
+
+  app.post('/api/me/password', async (req) => {
+    const { user, session } = requireUser(req);
+    const body = parse(Password, req.body);
+    const problem = passwordProblem(body.next);
+    if (problem) throw badRequest(problem, { next: problem });
+    if (!(await verifyPassword(body.current, user.password_hash))) throw badRequest('Your current password isn’t right.', { current: 'That isn’t your current password.' });
+    if (!(await checkSecondFactor(ctx, user, body.code))) throw badRequest('That code didn’t work.', { code: 'That code didn’t work.' });
+    const hash = await hashPassword(body.next);
+    let signedOut = 0;
+    await ctx.db.tx(async (t) => {
+      await t.query(`UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1`, [user.id, hash]);
+      signedOut = await revokeOtherSessions(t, user.id, session.id);
+      await record(t, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'account', entityId: user.id, action: 'password_changed' });
+    });
+    return { ok: true, signedOut };
+  });
+
+  app.post('/api/me/recovery-codes', async (req) => {
+    const { user } = requireRecentMfa(req);
+    const codes = newRecoveryCodes();
+    await ctx.db.query(`UPDATE users SET recovery_codes = $2 WHERE id = $1`, [user.id, JSON.stringify(codes.map(hashRecoveryCode))]);
+    await record(ctx.db, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'account', entityId: user.id, action: 'recovery_codes_replaced' });
+    return { recoveryCodes: codes };
+  });
+
+  app.get('/api/sessions', async (req) => {
+    const { user, session } = requireUser(req);
+    return { sessions: await listSessions(ctx.db, user.id, session.id) };
+  });
+
+  app.delete('/api/sessions/:id', async (req) => {
+    const { user } = requireUser(req);
+    const { id } = parse(z.object({ id: z.uuid() }), req.params);
+    if (!(await revokeSession(ctx.db, user.id, id))) throw notFound('That device');
+    return { ok: true };
+  });
+
+  app.post('/api/sessions/revoke-others', async (req) => {
+    const { user, session } = requireUser(req);
+    return { signedOut: await revokeOtherSessions(ctx.db, user.id, session.id) };
+  });
+}

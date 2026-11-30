@@ -1,0 +1,30 @@
+// Append-only migrations. Never edit one that has shipped: add the next file
+// and list it below. Each runs once, in its own transaction, under a lock so
+// two processes starting together take turns.
+
+import type { Db } from './db';
+import m001 from './migrations/001_foundation';
+
+export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
+  { version: 1, name: 'foundation', sql: m001 },
+];
+
+/** The newest migration this code knows: recorded in every backup. */
+export const SCHEMA_VERSION = String(MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0);
+
+export async function migrate(db: Db): Promise<{ applied: string[] }> {
+  await db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version integer PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
+  const applied: string[] = [];
+  for (const m of MIGRATIONS) {
+    const did = await db.tx(async (t) => {
+      await t.query(`SELECT pg_advisory_xact_lock(hashtextextended('migrations', 0))`);
+      if (await t.one(`SELECT 1 FROM schema_migrations WHERE version = $1`, [m.version])) return false;
+      await t.exec(m.sql);
+      await t.query(`INSERT INTO schema_migrations (version, name) VALUES ($1, $2)`, [m.version, m.name]);
+      return true;
+    });
+    if (did) applied.push(`${String(m.version).padStart(3, '0')}_${m.name}`);
+  }
+  return { applied };
+}

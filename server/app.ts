@@ -1,0 +1,168 @@
+// buildApp(): the Fastify app with its guards, every route, and (in production)
+// the built client. No listening and no jobs here, so tests can build an app on
+// a fresh database and call it with app.inject().
+//
+// Hooks, in order, for every request:
+//   1. security headers (onSend) on every answer
+//   2. CSRF: a state-changing /api/ request made with the session cookie must
+//      carry the x-ash-tasks header, and any Origin must be this site
+//   3. auth: the session cookie, or a Bearer API token → req.auth
+// Every route then calls a guard (server/auth/guard.ts), except PUBLIC_ROUTES.
+
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import cookie from '@fastify/cookie';
+import fastifyStatic from '@fastify/static';
+import { CSRF_HEADER, SESSION_COOKIE } from '../shared/api';
+import type { Config } from './config';
+import type { Db } from './db/db';
+import { HttpError } from './http';
+import { lookupSession } from './auth/sessions';
+import { verifyToken } from './auth/tokens';
+import { sealer, type Sealer } from './crypto/seal';
+import { registerAuth } from './routes/auth';
+import { registerMe } from './routes/me';
+import { registerTokens } from './routes/tokens';
+import { registerBackups } from './routes/backups';
+
+export interface AppCtx {
+  db: Db;
+  config: Config;
+  now: () => Date;
+  seal: Sealer;
+  /** Whether cookies set on this request should be Secure. */
+  secureCookies: (req: FastifyRequest) => boolean;
+}
+
+/** Routes anyone may call, each with its reason. Everything else must call a guard. */
+export const PUBLIC_ROUTES: Record<string, string> = {
+  'GET /healthz': 'Railway checks it before sending traffic',
+  'GET /api/auth/status': 'the sign-in page asks which step to show',
+  'POST /api/auth/login': 'signing in',
+  'POST /api/auth/logout': 'signing out works even with an expired session',
+};
+
+/** Routes a partial session (password only) may call: finishing sign-in. */
+export const PARTIAL_ROUTES = ['POST /api/auth/verify', 'POST /api/auth/enrol/start', 'POST /api/auth/enrol/confirm'];
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'content-security-policy': [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+    "font-src 'self'", "connect-src 'self'", "worker-src 'self'", "manifest-src 'self'", "object-src 'none'",
+    "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+  ].join('; '),
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'same-origin',
+  'x-frame-options': 'DENY',
+  'cross-origin-opener-policy': 'same-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+};
+
+export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean }): Promise<FastifyInstance & { routeList: string[] }> {
+  const { db, config } = opts;
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 1024 * 1024 }) as unknown as FastifyInstance & { routeList: string[] };
+  const ctx: AppCtx = {
+    db, config, now: opts.now ?? (() => new Date()), seal: sealer(config.sessionSecret, 'stored-secrets'),
+    secureCookies: (req) => config.production || req.protocol === 'https',
+  };
+
+  const routeList: string[] = [];
+  app.addHook('onRoute', (r) => {
+    for (const m of [r.method].flat()) if (m !== 'HEAD' && r.url !== '*' && !r.url.startsWith('/assets')) routeList.push(`${m} ${r.url}`);
+  });
+  app.routeList = routeList;
+
+  await app.register(cookie);
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
+  app.decorateRequest('auth', null);
+
+  app.addHook('onSend', async (req, reply, payload) => {
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) reply.header(k, v);
+    if (config.production) reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
+    if (req.url.startsWith('/api/') && !reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
+    return payload;
+  });
+
+  app.addHook('onRequest', async (req) => {
+    if (!req.url.startsWith('/api/')) return;
+    const bearer = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization ?? ''))?.[1]?.trim();
+    const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+    if (unsafe && !bearer) {
+      if (req.headers[CSRF_HEADER] !== '1') throw new HttpError(403, 'This request was blocked because it didn’t come from the app.', undefined, 'csrf');
+      const origin = req.headers.origin;
+      if (origin && !sameSite(origin, req, config)) throw new HttpError(403, 'This request came from another site and was blocked.', undefined, 'csrf');
+    }
+    if (bearer) {
+      const t = await verifyToken(db, bearer);
+      if (!t) throw new HttpError(401, 'That API token isn’t valid (it may have been revoked).', undefined, 'bad_token');
+      req.auth = { kind: 'token', tokenId: t.id, userId: t.userId, scopes: t.scopes };
+      return;
+    }
+    const token = req.cookies[SESSION_COOKIE];
+    const found = token ? await lookupSession(db, token) : null;
+    req.auth = found ? { kind: 'session', session: found.session, user: found.user, token: token! } : null;
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof HttpError) {
+      if (err.headers) for (const [k, v] of Object.entries(err.headers)) void reply.header(k, v);
+      return reply.status(err.status).send({ error: { message: err.message, fields: err.fields, code: err.code } });
+    }
+    const e = err as { statusCode?: number; code?: string; message?: string };
+    if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) {
+      const message = e.code === 'FST_ERR_CTP_BODY_TOO_LARGE' ? 'That’s too large to send.' : 'That request couldn’t be read.';
+      return reply.status(e.statusCode).send({ error: { message, code: e.code } });
+    }
+    console.error(`[api] ${req.method} ${req.url} failed:`, err);
+    return reply.status(500).send({ error: { message: 'Something went wrong on the server. Try again in a moment.', code: 'server_error' } });
+  });
+
+  app.get('/healthz', async (_req, reply) => {
+    try {
+      await db.query('SELECT 1');
+      return { ok: true, version: config.version };
+    } catch (err) {
+      console.error('[health] database check failed:', err);
+      return reply.status(503).send({ ok: false });
+    }
+  });
+
+  registerAuth(app, ctx);
+  registerMe(app, ctx);
+  registerTokens(app, ctx);
+  registerBackups(app, ctx);
+
+  // the built client (production); in development Vite serves it and proxies /api here
+  const staticDir = config.staticDir;
+  if (staticDir && existsSync(join(staticDir, 'index.html'))) {
+    await app.register(fastifyStatic, {
+      root: staticDir, index: false, wildcard: false,
+      setHeaders(res, path) {
+        if (/[\\/]assets[\\/]/.test(path)) void res.header('cache-control', 'public, max-age=31536000, immutable');
+        else void res.header('cache-control', 'no-cache');
+      },
+    });
+  }
+  app.setNotFoundHandler((req, reply) => {
+    if (req.url.startsWith('/api/') || req.method !== 'GET' || !staticDir) {
+      return reply.status(404).send({ error: { message: 'Not found.', code: 'not_found' } });
+    }
+    // every other GET is a page of the app: send the shell and let the client route it
+    return reply.header('cache-control', 'no-cache').sendFile('index.html', staticDir);
+  });
+
+  return app;
+}
+
+function sameSite(origin: string, req: FastifyRequest, config: Config): boolean {
+  try {
+    const o = new URL(origin);
+    if (config.publicUrl && o.host === new URL(config.publicUrl).host) return true;
+    // parse the request's host with the origin's scheme, so default ports compare equal (":80" vs none);
+    // req.host follows X-Forwarded-Host behind Railway's proxy
+    return o.host === new URL(`${o.protocol}//${req.host}`).host;
+  } catch {
+    return false;
+  }
+}
