@@ -247,9 +247,13 @@ export function parseCapture(input: string, ctx: CaptureContext, opts: { ignore?
     name = name.replace(/['’]s$/i, '').replace(/[.,!?]+$/, '');
     if (!free(at, end)) continue;
     const before = lower.slice(Math.max(0, at - 24), at);
+    // "from" is a request ("fix the printer from @Mom"), unless you're getting
+    // something from them ("get the deposit back from @Landlord", "pick up keys from @Sam")
+    const getting = /(?:^|\s)(?:get|got|getting|pick(?:ing)?\s+up|collect|borrow|receive|fetch|grab|buy)\b/.test(lower.slice(0, at));
     const role: Role = /waiting\s+(?:on|for)\s+$/.test(before) ? 'waiting_on'
       : /(?:^|\s)for\s+$/.test(before) ? 'promised_to'
-      : /(?:^|\s)(?:from|asked\s+by|for\s+request\s+of)\s+$/.test(before) ? 'requester'
+      : /(?:^|\s)(?:asked\s+by|requested\s+by|request\s+from|for\s+request\s+of)\s+$/.test(before) ? 'requester'
+      : /(?:^|\s)from\s+$/.test(before) && !getting ? 'requester'
       : /(?:^|\s)(?:ask|have|get|tell|delegate\s+to)\s+$/.test(before) ? 'responsible'
       : 'involved';
     const known = ctx.people.find((p) => p.name.toLowerCase() === name.toLowerCase());
