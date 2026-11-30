@@ -35,4 +35,26 @@ export const cleanupJob: Job = {
   },
 };
 
-export const PHASE0_JOBS: Job[] = [backupJob, offsiteJob, cleanupJob];
+/** Trash keeps things for 30 days; after that they're gone for good (backups still have them). */
+export const TRASH_DAYS = 30;
+export const purgeTrashJob: Job = {
+  name: 'purge-trash',
+  period: dailyAt('04:45'),
+  async run({ db }) {
+    const counts: Record<string, number> = {};
+    for (const table of ['tasks', 'projects', 'areas', 'people', 'saved_views']) {
+      const rows = await db.query(`DELETE FROM ${table} WHERE deleted_at < now() - make_interval(days => ${TRASH_DAYS}) RETURNING id`);
+      counts[table] = rows.length;
+    }
+    for (const table of ['checklist_items', 'project_sections']) {
+      const rows = await db.query(`DELETE FROM ${table} WHERE deleted_at < now() - make_interval(days => ${TRASH_DAYS}) RETURNING id`);
+      counts[table] = rows.length;
+    }
+    if (Object.values(counts).some((n) => n > 0)) {
+      await db.query(`INSERT INTO activity_log (user_id, actor, batch_id, entity, action, after) VALUES (NULL, 'job', gen_random_uuid(), 'trash', 'purged', $1)`, [JSON.stringify(counts)]);
+    }
+    return { status: 'ok', detail: counts };
+  },
+};
+
+export const JOBS: Job[] = [backupJob, offsiteJob, cleanupJob, purgeTrashJob];

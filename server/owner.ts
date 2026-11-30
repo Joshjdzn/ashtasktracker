@@ -24,6 +24,8 @@ export async function ensureOwner(db: Db, config: Config): Promise<{ created: bo
     );
     if (row) {
       created = true;
+      // you are a person too, so "me" can be named in a task's people
+      await db.query(`INSERT INTO people (user_id, name, is_self) VALUES ($1, 'Me', true)`, [row.id]);
       await record(db, { userId: row.id, actor: 'system', batchId: newBatch(), entity: 'account', entityId: row.id, action: 'created', after: { email: config.ownerEmail } });
     }
   }

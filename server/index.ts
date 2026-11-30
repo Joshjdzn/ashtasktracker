@@ -8,7 +8,7 @@ import { migrate } from './db/migrate';
 import { ensureOwner } from './owner';
 import { createSnapshot } from './backup/snapshot';
 import { startJobs } from './jobs/runner';
-import { PHASE0_JOBS } from './jobs/index';
+import { JOBS } from './jobs/index';
 
 process.on('unhandledRejection', (err) => console.error('[process] unhandled rejection:', err));
 
@@ -28,7 +28,7 @@ async function main() {
   }
 
   const app = await buildApp({ db, config });
-  const stopJobs = config.jobs ? startJobs({ db, config, now: () => new Date() }, PHASE0_JOBS) : () => undefined;
+  const stopJobs = config.jobs ? startJobs({ db, config, now: () => new Date() }, JOBS) : () => undefined;
   await app.listen({ port: config.port, host: config.host });
   console.log(`[web] Ash Tasks on http://${config.host}:${config.port}${config.staticDir ? '' : ' (API only; run Vite for the client)'}`);
 

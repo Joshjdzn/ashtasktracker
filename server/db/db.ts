@@ -38,7 +38,7 @@ export async function openPostgres(url: string, opts: { ssl?: boolean; searchPat
       return pg.types.getTypeParser(oid, format as 'text');
     },
   };
-  if (opts.searchPath && !/^[a-z_][a-z0-9_]*$/.test(opts.searchPath)) throw new Error('bad schema name');
+  if (opts.searchPath && !/^[a-z_][a-z0-9_]*(,[a-z_][a-z0-9_]*)*$/.test(opts.searchPath)) throw new Error('bad schema name');
   const pool = new pg.Pool({
     connectionString: url, types: types as pg.CustomTypesConfig,
     ssl: opts.ssl ? { rejectUnauthorized: false } : undefined,

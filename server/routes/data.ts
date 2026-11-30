@@ -1,0 +1,140 @@
+// The task API: changes (POST /api/ops), the working set a device keeps
+// (GET /api/sync), search, a task's history, the archive and trash, and
+// capture from outside (POST /api/capture: Shortcuts, Siri, scripts).
+
+import { createHash, randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { AppCtx } from '../app';
+import { badRequest, parse } from '../http';
+import { requireScope } from '../auth/guard';
+import { IDEMPOTENCY_HEADER } from '../../shared/api';
+import { MAX_OPS_PER_REQUEST, type Op } from '../../shared/ops';
+import type { TaskPerson, WorkingSet } from '../../shared/tasks/model';
+import { parseCapture } from '../../shared/capture/parse';
+import { fieldsFromCapture } from '../../shared/capture/fields';
+import { logicalDate } from '../../shared/time/logicalday';
+import { civilOf } from '../../shared/time/zone';
+import { loadAreas, loadNav, loadPeople, loadProjects, loadTasks, loadViews, resolveRef } from '../tasks/load';
+import { runOps } from '../ops/run';
+import '../tasks/specs';
+
+/** Recently finished work stays on the device (Done today, quick undo); older work is in the archive. */
+const KEEP_DONE_DAYS = 14;
+/** Deltas overlap by this much, so a slow transaction that committed late is never missed. */
+const OVERLAP_SECONDS = 60;
+
+export function registerData(app: FastifyInstance, ctx: AppCtx) {
+  app.post('/api/ops', { bodyLimit: 4 * 1024 * 1024 }, async (req) => {
+    const { userId } = requireScope(req, 'write');
+    const { ops } = parse(z.object({ ops: z.array(z.unknown()).min(1).max(MAX_OPS_PER_REQUEST) }), req.body);
+    return { results: await runOps(ctx.db, userId, ops, { now: ctx.now, actor: req.auth?.kind === 'token' ? 'api' : 'me' }) };
+  });
+
+  app.get('/api/sync', async (req) => {
+    const { userId } = requireScope(req, 'read');
+    const q = parse(z.object({ since: z.iso.datetime().optional(), epoch: z.uuid().optional() }), req.query);
+    const u = await ctx.db.one<{ epoch: string; now: string }>(`SELECT sync_epoch AS epoch, now() AS now FROM users WHERE id = $1`, [userId]);
+    const full = !q.since || q.epoch !== u!.epoch;
+    const since = q.since ? new Date(Date.parse(q.since) - OVERLAP_SECONDS * 1000).toISOString() : null;
+    const [tasks, projects, areas, people, views, tags, nav] = await Promise.all([
+      full ? loadTasks(ctx.db, userId, `deleted_at IS NULL AND (completed_at IS NULL OR completed_at > now() - make_interval(days => ${KEEP_DONE_DAYS}))`)
+        : loadTasks(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadProjects(ctx.db, userId, 'deleted_at IS NULL')
+        : loadProjects(ctx.db, userId, 'updated_at > $2 OR id IN (SELECT project_id FROM project_sections WHERE updated_at > $2)', [since]),
+      full ? loadAreas(ctx.db, userId, 'deleted_at IS NULL') : loadAreas(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadPeople(ctx.db, userId, 'deleted_at IS NULL') : loadPeople(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadViews(ctx.db, userId, 'deleted_at IS NULL') : loadViews(ctx.db, userId, 'updated_at > $2', [since]),
+      ctx.db.query<{ name: string }>(`SELECT name FROM tags WHERE user_id = $1 ORDER BY lower(name)`, [userId]),
+      loadNav(ctx.db, userId),
+    ]);
+    return { tasks, projects, areas, people, views, tags: tags.map((t) => t.name), nav, cursor: u!.now, epoch: u!.epoch, full } satisfies WorkingSet;
+  });
+
+  app.get('/api/search', async (req) => {
+    const { userId } = requireScope(req, 'read');
+    const { q } = parse(z.object({ q: z.string().trim().min(1).max(200) }), req.query);
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const ids = await ctx.db.query<{ id: number }>(
+      `SELECT id FROM tasks
+        WHERE user_id = $1 AND deleted_at IS NULL
+          AND (search @@ websearch_to_tsquery('english', $2) OR title ILIKE $3 OR word_similarity($2, title) > 0.45)
+        ORDER BY (completed_at IS NULL) DESC, ts_rank(search, websearch_to_tsquery('english', $2)) DESC, word_similarity($2, title) DESC, updated_at DESC
+        LIMIT 40`, [userId, q, like]);
+    const tasks = ids.length ? await loadTasks(ctx.db, userId, 'id = ANY($2::bigint[])', [ids.map((r) => r.id)]) : [];
+    const order = new Map(ids.map((r, i) => [r.id, i]));
+    tasks.sort((a, b) => order.get(a.id as number)! - order.get(b.id as number)!);
+    const named = 'deleted_at IS NULL AND (name ILIKE $2 OR similarity(name, $3) > 0.35)';
+    const [projects, areas, people] = await Promise.all([
+      loadProjects(ctx.db, userId, named, [like, q]),
+      loadAreas(ctx.db, userId, named, [like, q]),
+      loadPeople(ctx.db, userId, named, [like, q]),
+    ]);
+    return { tasks, projects: projects.slice(0, 10), areas: areas.slice(0, 10), people: people.slice(0, 10) };
+  });
+
+  app.get('/api/tasks/:ref/history', async (req) => {
+    const { userId } = requireScope(req, 'read');
+    const { ref } = parse(z.object({ ref: z.string().max(40) }), req.params);
+    const id = await resolveRef(ctx.db, userId, 'tasks', /^\d+$/.test(ref) ? Number(ref) : (ref as `k:${string}`));
+    const rows = await ctx.db.query<{ at: string; actor: string; action: string; entity: string; before: object | null; after: object | null; undone_at: string | null; batch_id: string }>(
+      `SELECT at, actor, action, entity, before, after, undone_at, batch_id FROM activity_log
+        WHERE user_id = $1 AND ((entity = 'task' AND entity_id = $2) OR (entity = 'checklist_item' AND entity_id IN (SELECT id FROM checklist_items WHERE task_id = $2)))
+        ORDER BY at DESC, id DESC LIMIT 100`, [userId, id]);
+    return { history: rows.map((r) => ({ at: r.at, actor: r.actor, action: r.action, entity: r.entity, before: r.before, after: r.after, undone: !!r.undone_at, batchId: r.batch_id })) };
+  });
+
+  app.get('/api/archive', async (req) => {
+    const { userId } = requireScope(req, 'read');
+    const q = parse(z.object({ view: z.enum(['done', 'trash']).default('done'), before: z.iso.datetime().optional() }), req.query);
+    const tasks = q.view === 'done'
+      ? await loadTasks(ctx.db, userId, `deleted_at IS NULL AND completed_at IS NOT NULL AND completed_at < coalesce($2::timestamptz, 'infinity')`, [q.before ?? null])
+      : await loadTasks(ctx.db, userId, `deleted_at IS NOT NULL AND deleted_at < coalesce($2::timestamptz, 'infinity')`, [q.before ?? null]);
+    const key = (t: (typeof tasks)[number]) => (q.view === 'done' ? t.completedAt! : t.deletedAt!);
+    tasks.sort((a, b) => key(b).localeCompare(key(a)));
+    const page = tasks.slice(0, 60);
+    return { tasks: page, next: tasks.length > 60 ? key(page[page.length - 1]!) : null };
+  });
+
+  // Capture from outside the app: { text } parsed exactly as quick add does.
+  app.post('/api/capture', async (req) => {
+    const { userId } = requireScope(req, 'capture');
+    const body = parse(z.object({ text: z.string().trim().min(1, 'Send the task as text.').max(2000), notes: z.string().max(20000).optional() }), req.body);
+    const seed = String(req.headers[IDEMPOTENCY_HEADER] ?? '') || randomUUID();
+    // ids come from what each op is for, not its position: on a retry, a person
+    // the first try created already exists, so fewer ops are sent, and the task's
+    // op must still have the same id to be recognised as a replay
+    const idFor = (what: string) => uuidFrom(`${seed}:${what}`);
+    const user = await ctx.db.one<{ tz: string; roll: string; week: number }>(`SELECT current_tz AS tz, to_char(day_rollover, 'HH24:MI') AS roll, week_start AS week FROM users WHERE id = $1`, [userId]);
+    const [projects, areas, people] = await Promise.all([loadProjects(ctx.db, userId, 'deleted_at IS NULL'), loadAreas(ctx.db, userId, 'deleted_at IS NULL'), loadPeople(ctx.db, userId, 'deleted_at IS NULL')]);
+    const now = ctx.now();
+    const parsed = parseCapture(body.text.split('\n')[0]!, {
+      today: logicalDate(now, user!.tz, user!.roll), now: civilOf(now, user!.tz).time, weekStart: user!.week,
+      projects: projects.map((p) => ({ id: p.id, name: p.name })), areas: areas.map((a) => ({ id: a.id, name: a.name })), people: people.map((p) => ({ id: p.id, name: p.name })),
+    });
+    const ops: Op[] = [];
+    const project = parsed.project ? parsed.project.id ?? (() => { const key = idFor(`project:${parsed.project!.name}`); ops.push({ id: idFor(`op:project:${parsed.project!.name}`), type: 'project.create', key, fields: { name: parsed.project!.name } }); return `k:${key}` as const; })() : null;
+    const area = parsed.area ? parsed.area.id ?? (() => { const key = idFor(`area:${parsed.area!.name}`); ops.push({ id: idFor(`op:area:${parsed.area!.name}`), type: 'area.create', key, fields: { name: parsed.area!.name } }); return `k:${key}` as const; })() : null;
+    const roles: TaskPerson[] = parsed.people.map((p) => {
+      if (p.id != null) return { personId: p.id, role: p.role };
+      const key = idFor(`person:${p.name.toLowerCase()}`);
+      ops.push({ id: idFor(`op:person:${p.name.toLowerCase()}`), type: 'person.create', key, fields: { name: p.name } });
+      return { personId: `k:${key}` as const, role: p.role };
+    });
+    const key = idFor('task');
+    const extra = body.text.split('\n').slice(1).join('\n').trim();
+    const description = [extra, body.notes ?? ''].filter(Boolean).join('\n\n');
+    ops.push({ id: idFor('op:task'), type: 'task.create', key, fields: fieldsFromCapture(parsed, { project, area, people: roles }, description ? { description } : {}) });
+    const results = await runOps(ctx.db, userId, ops, { now: ctx.now, actor: req.auth?.kind === 'token' ? 'api' : 'me' });
+    const failed = results.find((r) => !r.ok);
+    if (failed) throw badRequest(failed.error?.message ?? 'That couldn’t be added.');
+    const task = results[results.length - 1]!.tasks![0]!;
+    return { task, understood: parsed.tokens.map((t) => ({ kind: t.kind, text: t.text })) };
+  });
+}
+
+/** A stable uuid from a seed (so a retried capture makes the same ops). */
+function uuidFrom(seed: string): string {
+  const h = createHash('sha256').update(seed).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}

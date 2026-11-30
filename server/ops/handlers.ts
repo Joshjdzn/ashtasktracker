@@ -1,0 +1,435 @@
+// What each operation does on the server. Every handler runs inside the op's
+// transaction, records its history under the op's id (so Undo is one step),
+// and returns the records it changed.
+
+import type { Db } from '../db/db';
+import { badRequest, HttpError } from '../http';
+import type { Conflict, Op, OpResult } from '../../shared/ops';
+import { type Ref, type Task, type TaskChanges, TERMINAL } from '../../shared/tasks/model';
+import { DEFAULT_NAV } from '../../shared/tasks/model';
+import { rankBetween } from '../../shared/rank';
+import { type Actor, type Fields, record, sameValue } from '../activity/record';
+import { recordCreated, undoBatch, writeWithHistory } from '../activity/undo';
+import { loadAreas, loadNav, loadPeople, loadProjects, loadTask, loadTasks, loadViews, resolveChecklist, resolveRef, resolveSection } from '../tasks/load';
+import { SPECS, resolveInstants } from '../tasks/specs';
+
+export interface OpCtx { db: Db; userId: number; batchId: string; actor: Actor; now: Date }
+type Result = Omit<OpResult, 'id' | 'ok'>;
+
+// ── tasks: from the shape the device sends to database columns ────────────
+
+const COLUMN: Partial<Record<keyof TaskChanges, string>> = {
+  title: 'title', description: 'description', status: 'status', priority: 'priority', necessity: 'necessity', channel: 'channel',
+  parentId: 'parent_id', projectId: 'project_id', sectionId: 'section_id', areaId: 'area_id',
+  scheduledDate: 'scheduled_date', scheduledTime: 'scheduled_time', durationMin: 'duration_min',
+  deadlineDate: 'deadline_date', deadlineTime: 'deadline_time', availableDate: 'available_date', availableTime: 'available_time',
+  estimateMin: 'estimate_min', waitingFor: 'waiting_for', rank: 'rank',
+};
+
+/** A field's value in comparable form: references resolved to ids, lists sorted. */
+async function norm(c: OpCtx, field: string, v: unknown): Promise<unknown> {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  const r = (table: 'tasks' | 'projects' | 'areas') => resolveRef(c.db, c.userId, table, v as Ref).catch(() => `missing:${String(v)}`);
+  switch (field) {
+    case 'parentId': return r('tasks');
+    case 'projectId': return r('projects');
+    case 'areaId': return r('areas');
+    case 'sectionId': return typeof v === 'number' ? v : (await c.db.one<{ id: number }>(`SELECT s.id FROM project_sections s JOIN projects p ON p.id = s.project_id WHERE s.client_key = $1 AND p.user_id = $2`, [String(v).slice(2), c.userId]))?.id ?? `missing:${String(v)}`;
+    case 'tags': return [...new Set((v as string[]).map((t) => t.trim().toLowerCase()))].sort();
+    case 'people': {
+      const out: string[] = [];
+      for (const p of v as { personId: Ref; role: string }[]) out.push(`${await resolveRef(c.db, c.userId, 'people', p.personId).catch(() => 'missing')}:${p.role}`);
+      return [...new Set(out)].sort();
+    }
+    default: return v;
+  }
+}
+
+/** Column values for a set of task changes. */
+async function columns(c: OpCtx, changes: TaskChanges, current: Task | null): Promise<Fields> {
+  const out: Fields = {};
+  for (const [field, value] of Object.entries(changes) as [keyof TaskChanges, unknown][]) {
+    if (value === undefined) continue;
+    if (field === 'tags') { out.tags = value; continue; }
+    if (field === 'people') {
+      const list: { personId: number; role: string }[] = [];
+      for (const p of value as { personId: Ref; role: string }[]) list.push({ personId: await resolveRef(c.db, c.userId, 'people', p.personId), role: p.role });
+      out.people = list;
+      continue;
+    }
+    const col = COLUMN[field];
+    if (!col) continue;
+    if (value === null) { out[col] = null; continue; }
+    if (field === 'parentId') out.parent_id = await resolveRef(c.db, c.userId, 'tasks', value as Ref);
+    else if (field === 'projectId') out.project_id = await resolveRef(c.db, c.userId, 'projects', value as Ref);
+    else if (field === 'areaId') out.area_id = await resolveRef(c.db, c.userId, 'areas', value as Ref);
+    else if (field === 'sectionId') {
+      const projectId = changes.projectId !== undefined ? out.project_id : current?.projectId;
+      if (projectId == null) throw badRequest('Choose the project first, then a section in it.');
+      out.section_id = await resolveSection(c.db, Number(projectId), value as Ref);
+    } else out[col] = value;
+  }
+  // moving to another project leaves the old project's section behind
+  if (changes.projectId !== undefined && changes.sectionId === undefined && current && current.projectId !== null) {
+    const newProject = out.project_id ?? null;
+    if (newProject !== current.projectId) out.section_id = null;
+  }
+  // a terminal status needs its completion time, and leaving one clears it
+  if (changes.status) {
+    const was = current?.status;
+    if (TERMINAL.has(changes.status) && !(was && TERMINAL.has(was))) out.completed_at = c.now.toISOString();
+    if (!TERMINAL.has(changes.status)) out.completed_at = null;
+    if (changes.status === 'waiting' && was !== 'waiting') out.waiting_since = c.now.toISOString();
+  }
+  // an unset date takes its time with it
+  if (changes.scheduledDate === null) out.scheduled_time = null;
+  if (changes.deadlineDate === null) out.deadline_time = null;
+  if (changes.availableDate === null) out.available_time = null;
+  return out;
+}
+
+const hasContext = (f: TaskChanges) => !!(f.projectId || f.areaId || f.scheduledDate || f.deadlineDate || f.availableDate || f.parentId || f.people?.length);
+
+export async function createTask(c: OpCtx, key: string, fields: TaskChanges, source: string): Promise<number> {
+  const existing = await c.db.one<{ id: number }>(`SELECT id FROM tasks WHERE user_id = $1 AND idempotency_key = $2`, [c.userId, key]);
+  if (existing) return existing.id;
+  if (!fields.title) throw badRequest('A task needs a title.');
+  const status = fields.status ?? (hasContext(fields) ? 'open' : 'inbox');
+  const vals = await columns(c, { ...fields, status }, null);
+  const { tags, people, ...cols } = vals;
+  if (!cols.rank) {
+    const last = await c.db.one<{ rank: string }>(`SELECT max(rank) AS rank FROM tasks WHERE user_id = $1 AND parent_id IS NOT DISTINCT FROM $2`, [c.userId, cols.parent_id ?? null]);
+    cols.rank = rankBetween(last?.rank ?? null, null);
+  }
+  const names = Object.keys(cols);
+  const row = await c.db.one<{ id: number }>(
+    `INSERT INTO tasks (user_id, idempotency_key, source, ${names.join(', ')}) VALUES ($1, $2, $3, ${names.map((_, i) => `$${i + 4}`).join(', ')}) RETURNING id`,
+    [c.userId, key, source, ...names.map((n) => cols[n])],
+  );
+  const id = row!.id;
+  if (tags) await SPECS.task!.virtual!.tags!.write(c.db, id, tags, c.userId);
+  if (people) await SPECS.task!.virtual!.people!.write(c.db, id, people, c.userId);
+  await resolveInstants(c.db, id, c.userId);
+  await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id });
+  return id;
+}
+
+export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, base: Record<string, unknown>, opts: { completeSubtasks?: boolean } = {}): Promise<{ conflicts: Conflict[]; touched: number[] }> {
+  const current = await loadTask(c.db, c.userId, id);
+  if (current.deletedAt) throw badRequest('That task is in the trash. Restore it first.');
+  const apply: TaskChanges = {};
+  const conflicts: Conflict[] = [];
+  for (const [field, mine] of Object.entries(changes) as [keyof TaskChanges, unknown][]) {
+    if (mine === undefined) continue;
+    const cur = await norm(c, field, (current as unknown as Record<string, unknown>)[field]);
+    const want = await norm(c, field, mine);
+    if (sameValue(cur, want)) continue;
+    if (field in base && !sameValue(await norm(c, field, base[field]), cur)) {
+      conflicts.push({ field, mine, theirs: (current as unknown as Record<string, unknown>)[field] });
+      continue;
+    }
+    (apply as Record<string, unknown>)[field] = mine;
+  }
+  const touched = [id];
+  if (Object.keys(apply).length) {
+    const vals = await columns(c, apply, current);
+    const later = (a: string | null | undefined, b: string | null) => typeof a === 'string' && b !== null && a > b;
+    const postponed = later(apply.scheduledDate, current.scheduledDate) || later(apply.deadlineDate, current.deadlineDate);
+    const action = apply.status && TERMINAL.has(apply.status) && !TERMINAL.has(current.status) ? 'completed'
+      : apply.status && !TERMINAL.has(apply.status) && TERMINAL.has(current.status) ? 'reopened' : 'updated';
+    try {
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, action, values: vals, extraSql: postponed ? 'times_postponed = times_postponed + 1' : undefined });
+    } catch (err) {
+      throw friendly(err);
+    }
+    if (opts.completeSubtasks && apply.status && TERMINAL.has(apply.status)) {
+      const subs = await c.db.query<{ id: number }>(`SELECT id FROM tasks WHERE parent_id = $1 AND user_id = $2 AND deleted_at IS NULL AND completed_at IS NULL`, [id, c.userId]);
+      for (const s of subs) {
+        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: s.id, action: 'completed', values: { status: apply.status, completed_at: c.now.toISOString() } });
+        touched.push(s.id);
+      }
+    }
+  }
+  return { conflicts, touched };
+}
+
+/** Database refusals in plain words. */
+function friendly(err: unknown): unknown {
+  const e = err as { code?: string; message?: string };
+  if (e?.code === '23514' && /cycle|own subtask/.test(e.message ?? '')) return badRequest('That would make a loop: a task can’t wait for (or sit under) something that waits for it.');
+  if (e?.code === '23514' || e?.code === '23503') return badRequest('That change doesn’t fit with the rest of the task.');
+  return err;
+}
+
+async function softDeleteTasks(c: OpCtx, ids: number[]): Promise<number[]> {
+  // a task's subtasks go with it
+  const all = await c.db.query<{ id: number }>(
+    `WITH RECURSIVE tree(id) AS (SELECT id FROM tasks WHERE id = ANY($1::bigint[]) AND user_id = $2
+       UNION SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id WHERE t.user_id = $2)
+     SELECT tree.id FROM tree JOIN tasks t ON t.id = tree.id WHERE t.deleted_at IS NULL`, [ids, c.userId]);
+  for (const { id } of all) {
+    await c.db.query(`UPDATE tasks SET deleted_at = $3 WHERE id = $1 AND user_id = $2`, [id, c.userId, c.now.toISOString()]);
+    await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', entityId: id, action: 'deleted' });
+  }
+  return all.map((r) => r.id);
+}
+
+// ── the handlers ──────────────────────────────────────────────────────────
+
+type Handlers = { [K in Op['type']]: (c: OpCtx, op: Extract<Op, { type: K }>) => Promise<Result> };
+
+const taskResult = async (c: OpCtx, ids: number[]): Promise<Result> => ({ tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) });
+
+export const HANDLERS: Handlers = {
+  async 'task.create'(c, op) {
+    const id = await createTask(c, op.key, op.fields, 'quick_add');
+    return taskResult(c, [id]);
+  },
+  async 'task.update'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'tasks', op.ref);
+    const r = await updateTask(c, id, op.changes, op.base, { completeSubtasks: op.completeSubtasks });
+    return { ...(await taskResult(c, r.touched)), conflicts: r.conflicts.length ? r.conflicts : undefined };
+  },
+  async 'task.bulkCreate'(c, op) {
+    const byKey = new Map<string, number>();
+    for (const item of op.items) {
+      const parentId = item.parentKey ? byKey.get(item.parentKey) ?? await resolveRef(c.db, c.userId, 'tasks', `k:${item.parentKey}`) : undefined;
+      const id = await createTask(c, item.key, { ...item.fields, ...(parentId ? { parentId } : {}) }, 'bulk');
+      byKey.set(item.key, id);
+    }
+    return taskResult(c, [...byKey.values()]);
+  },
+  async 'task.bulkUpdate'(c, op) {
+    const touched: number[] = [];
+    const conflicts: Conflict[] = [];
+    for (const ref of op.refs) {
+      const id = await resolveRef(c.db, c.userId, 'tasks', ref);
+      const r = await updateTask(c, id, op.changes, op.bases[String(ref)] ?? {});
+      touched.push(...r.touched);
+      conflicts.push(...r.conflicts.map((x) => ({ ...x, field: `${String(ref)}.${x.field}` })));
+    }
+    return { ...(await taskResult(c, touched)), conflicts: conflicts.length ? conflicts : undefined };
+  },
+  async 'task.delete'(c, op) {
+    const ids: number[] = [];
+    for (const ref of op.refs) ids.push(await resolveRef(c.db, c.userId, 'tasks', ref));
+    const gone = await softDeleteTasks(c, ids);
+    return { removed: gone.map(String), tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [gone]) };
+  },
+  async 'task.restore'(c, op) {
+    const ids: number[] = [];
+    for (const ref of op.refs) {
+      const id = await resolveRef(c.db, c.userId, 'tasks', ref);
+      const rows = await c.db.query(`UPDATE tasks SET deleted_at = NULL WHERE id = $1 AND user_id = $2 AND deleted_at IS NOT NULL RETURNING id`, [id, c.userId]);
+      if (rows.length) await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', entityId: id, action: 'restored' });
+      ids.push(id);
+    }
+    return taskResult(c, ids);
+  },
+  async 'checklist.add'(c, op) {
+    const taskId = await resolveRef(c.db, c.userId, 'tasks', op.taskRef);
+    const existing = await c.db.one(`SELECT id FROM checklist_items WHERE task_id = $1 AND client_key = $2`, [taskId, op.key]);
+    if (!existing) {
+      const row = await c.db.one<{ id: number }>(`INSERT INTO checklist_items (task_id, client_key, text, rank) VALUES ($1, $2, $3, $4) RETURNING id`, [taskId, op.key, op.text, op.rank]);
+      await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'checklist_item', id: row!.id });
+    }
+    return taskResult(c, [taskId]);
+  },
+  async 'checklist.update'(c, op) {
+    const taskId = await resolveRef(c.db, c.userId, 'tasks', op.taskRef);
+    const id = await resolveChecklist(c.db, taskId, op.ref);
+    const cur = await c.db.one<{ text: string; done: boolean; rank: string }>(`SELECT text, done_at IS NOT NULL AS done, rank FROM checklist_items WHERE id = $1`, [id]);
+    const values: Fields = {};
+    const conflicts: Conflict[] = [];
+    for (const [k, mine] of Object.entries(op.changes)) {
+      const theirs = cur![k as 'text' | 'done' | 'rank'];
+      if (sameValue(theirs, mine)) continue;
+      if (k in op.base && !sameValue(op.base[k], theirs)) { conflicts.push({ field: `checklist.${k}`, mine, theirs }); continue; }
+      if (k === 'done') values.done_at = mine ? c.now.toISOString() : null;
+      else values[k] = mine;
+    }
+    if (Object.keys(values).length) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'checklist_item', id, values });
+    return { ...(await taskResult(c, [taskId])), conflicts: conflicts.length ? conflicts : undefined };
+  },
+  async 'checklist.delete'(c, op) {
+    const taskId = await resolveRef(c.db, c.userId, 'tasks', op.taskRef);
+    const id = await resolveChecklist(c.db, taskId, op.ref);
+    const rows = await c.db.query(`UPDATE checklist_items SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id`, [id]);
+    if (rows.length) await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'checklist_item', entityId: id, action: 'deleted' });
+    return taskResult(c, [taskId]);
+  },
+  async 'dependency.add'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'tasks', op.taskRef);
+    const dep = await resolveRef(c.db, c.userId, 'tasks', op.dependsOnRef);
+    if (id === dep) throw badRequest('A task can’t wait for itself.');
+    const deps = (await loadTask(c.db, c.userId, id)).dependsOn.map(Number);
+    if (!deps.includes(dep)) {
+      try {
+        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, values: { depends_on: [...deps, dep] } });
+      } catch (err) { throw friendly(err); }
+    }
+    return taskResult(c, [id]);
+  },
+  async 'dependency.remove'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'tasks', op.taskRef);
+    const dep = await resolveRef(c.db, c.userId, 'tasks', op.dependsOnRef);
+    const deps = (await loadTask(c.db, c.userId, id)).dependsOn.map(Number);
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, values: { depends_on: deps.filter((d) => d !== dep) } });
+    return taskResult(c, [id]);
+  },
+
+  async 'project.create'(c, op) {
+    let row = await c.db.one<{ id: number }>(`SELECT id FROM projects WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
+    if (!row) {
+      if (!op.fields.name) throw badRequest('A project needs a name.');
+      const areaId = op.fields.areaId ? await resolveRef(c.db, c.userId, 'areas', op.fields.areaId) : null;
+      const last = await c.db.one<{ rank: string | null }>(`SELECT max(rank) AS rank FROM projects WHERE user_id = $1`, [c.userId]);
+      row = await c.db.one<{ id: number }>(
+        `INSERT INTO projects (user_id, client_key, name, area_id, outcome, deadline_date, status, rank) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [c.userId, op.key, op.fields.name, areaId, op.fields.outcome ?? '', op.fields.deadlineDate ?? null, op.fields.status ?? 'active', op.fields.rank ?? rankBetween(last?.rank ?? null, null)]);
+      await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'project', id: row!.id });
+    }
+    return { projects: await loadProjects(c.db, c.userId, 'id = $2', [row!.id]) };
+  },
+  async 'project.update'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'projects', op.ref);
+    const values: Fields = {};
+    const conflicts: Conflict[] = [];
+    const [cur] = await loadProjects(c.db, c.userId, 'id = $2', [id]);
+    for (const [k, mine] of Object.entries(op.changes)) {
+      const theirs = (cur as unknown as Record<string, unknown>)[k];
+      if (k !== 'areaId' && sameValue(theirs, mine)) continue;
+      if (k in op.base && !sameValue(op.base[k], theirs)) { conflicts.push({ field: `project.${k}`, mine, theirs }); continue; }
+      if (k === 'areaId') values.area_id = mine == null ? null : await resolveRef(c.db, c.userId, 'areas', mine as Ref);
+      else if (k === 'deadlineDate') values.deadline_date = mine;
+      else if (k === 'status') { values.status = mine; values.completed_at = mine === 'done' ? c.now.toISOString() : null; }
+      else values[k] = mine;
+    }
+    if (Object.keys(values).length) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'project', id, values });
+    return { projects: await loadProjects(c.db, c.userId, 'id = $2', [id]), conflicts: conflicts.length ? conflicts : undefined };
+  },
+  async 'project.delete'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'projects', op.ref);
+    const tasks = await c.db.query<{ id: number }>(`SELECT id FROM tasks WHERE project_id = $1 AND user_id = $2 AND deleted_at IS NULL`, [id, c.userId]);
+    const gone = await softDeleteTasks(c, tasks.map((t) => t.id));
+    await c.db.query(`UPDATE projects SET deleted_at = now() WHERE id = $1 AND user_id = $2`, [id, c.userId]);
+    await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'project', entityId: id, action: 'deleted' });
+    return { projects: await loadProjects(c.db, c.userId, 'id = $2', [id]), removed: gone.map(String), tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [gone]) };
+  },
+  async 'section.create'(c, op) {
+    const projectId = await resolveRef(c.db, c.userId, 'projects', op.projectRef);
+    let row = await c.db.one<{ id: number }>(`SELECT id FROM project_sections WHERE project_id = $1 AND client_key = $2`, [projectId, op.key]);
+    if (!row) {
+      const last = await c.db.one<{ rank: string | null }>(`SELECT max(rank) AS rank FROM project_sections WHERE project_id = $1`, [projectId]);
+      row = await c.db.one<{ id: number }>(`INSERT INTO project_sections (project_id, client_key, name, rank) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [projectId, op.key, op.fields.name ?? 'Section', op.fields.rank ?? rankBetween(last?.rank ?? null, null)]);
+      await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'section', id: row!.id });
+    }
+    return { projects: await loadProjects(c.db, c.userId, 'id = $2', [projectId]) };
+  },
+  async 'section.update'(c, op) {
+    const projectId = await resolveRef(c.db, c.userId, 'projects', op.projectRef);
+    const id = await resolveSection(c.db, projectId, op.ref);
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'section', id, values: op.changes as Fields });
+    return { projects: await loadProjects(c.db, c.userId, 'id = $2', [projectId]) };
+  },
+  async 'section.delete'(c, op) {
+    const projectId = await resolveRef(c.db, c.userId, 'projects', op.projectRef);
+    const id = await resolveSection(c.db, projectId, op.ref);
+    const tasks = await c.db.query<{ id: number }>(`SELECT id FROM tasks WHERE section_id = $1 AND user_id = $2`, [id, c.userId]);
+    for (const t of tasks) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: t.id, values: { section_id: null } });
+    await c.db.query(`UPDATE project_sections SET deleted_at = now() WHERE id = $1`, [id]);
+    await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'section', entityId: id, action: 'deleted' });
+    return { projects: await loadProjects(c.db, c.userId, 'id = $2', [projectId]), ...(await taskResult(c, tasks.map((t) => t.id))) };
+  },
+  async 'area.create'(c, op) {
+    let row = await c.db.one<{ id: number }>(`SELECT id FROM areas WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
+    if (!row) {
+      const last = await c.db.one<{ rank: string | null }>(`SELECT max(rank) AS rank FROM areas WHERE user_id = $1`, [c.userId]);
+      row = await c.db.one<{ id: number }>(`INSERT INTO areas (user_id, client_key, name, color, rank) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [c.userId, op.key, op.fields.name ?? 'Area', op.fields.color ?? '#9D89EF', op.fields.rank ?? rankBetween(last?.rank ?? null, null)]);
+      await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'area', id: row!.id });
+    }
+    return { areas: await loadAreas(c.db, c.userId, 'id = $2', [row!.id]) };
+  },
+  async 'area.update'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'areas', op.ref);
+    const { archived, ...rest } = op.changes;
+    const values: Fields = { ...rest };
+    if (archived !== undefined) values.archived_at = archived ? c.now.toISOString() : null;
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'area', id, values });
+    return { areas: await loadAreas(c.db, c.userId, 'id = $2', [id]) };
+  },
+  async 'area.delete'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'areas', op.ref);
+    await c.db.query(`UPDATE areas SET deleted_at = now() WHERE id = $1 AND user_id = $2`, [id, c.userId]);
+    await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'area', entityId: id, action: 'deleted' });
+    return { areas: await loadAreas(c.db, c.userId, 'id = $2', [id]) };
+  },
+  async 'person.create'(c, op) {
+    let row = await c.db.one<{ id: number }>(`SELECT id FROM people WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
+    if (!row) {
+      row = await c.db.one<{ id: number }>(`INSERT INTO people (user_id, client_key, name, relationship, preferred_channel) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [c.userId, op.key, op.fields.name ?? 'Someone', op.fields.relationship ?? '', op.fields.preferredChannel ?? null]);
+      await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'person', id: row!.id });
+    }
+    return { people: await loadPeople(c.db, c.userId, 'id = $2', [row!.id]) };
+  },
+  async 'person.update'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'people', op.ref);
+    const values: Fields = {};
+    if (op.changes.name !== undefined) values.name = op.changes.name;
+    if (op.changes.relationship !== undefined) values.relationship = op.changes.relationship;
+    if (op.changes.preferredChannel !== undefined) values.preferred_channel = op.changes.preferredChannel;
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'person', id, values });
+    return { people: await loadPeople(c.db, c.userId, 'id = $2', [id]) };
+  },
+  async 'view.create'(c, op) {
+    let row = await c.db.one<{ id: number }>(`SELECT id FROM saved_views WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
+    if (!row) {
+      const last = await c.db.one<{ rank: string | null }>(`SELECT max(rank) AS rank FROM saved_views WHERE user_id = $1`, [c.userId]);
+      row = await c.db.one<{ id: number }>(
+        `INSERT INTO saved_views (user_id, client_key, name, query, group_by, sort, pinned, rank) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [c.userId, op.key, op.fields.name ?? 'View', op.fields.query ?? '', op.fields.groupBy ?? 'none', op.fields.sort ?? 'smart', op.fields.pinned ?? true, op.fields.rank ?? rankBetween(last?.rank ?? null, null)]);
+      await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'view', id: row!.id });
+    }
+    return { views: await loadViews(c.db, c.userId, 'id = $2', [row!.id]) };
+  },
+  async 'view.update'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'saved_views', op.ref);
+    const { groupBy, ...rest } = op.changes;
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'view', id, values: { ...rest, ...(groupBy ? { group_by: groupBy } : {}) } });
+    return { views: await loadViews(c.db, c.userId, 'id = $2', [id]) };
+  },
+  async 'view.delete'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'saved_views', op.ref);
+    await c.db.query(`UPDATE saved_views SET deleted_at = now() WHERE id = $1 AND user_id = $2`, [id, c.userId]);
+    await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'view', entityId: id, action: 'deleted' });
+    return { views: await loadViews(c.db, c.userId, 'id = $2', [id]) };
+  },
+  async 'nav.set'(c, op) {
+    const nav = { ...DEFAULT_NAV, ...op.nav };
+    await c.db.query(`INSERT INTO user_settings (user_id, key, value) VALUES ($1, 'nav', $2) ON CONFLICT (user_id, key) DO UPDATE SET value = $2, updated_at = now()`, [c.userId, JSON.stringify(nav)]);
+    return { nav: await loadNav(c.db, c.userId) };
+  },
+  async undo(c, op) {
+    const r = await undoBatch(c.db, c.userId, op.batchId, c.actor, c.batchId);
+    const ids = (kind: string) => r.touched.filter((x) => x.entity === kind).map((x) => x.id);
+    const checklistTasks = ids('checklist_item').length
+      ? (await c.db.query<{ task_id: number }>(`SELECT DISTINCT task_id FROM checklist_items WHERE id = ANY($1::bigint[])`, [ids('checklist_item')])).map((x) => Number(x.task_id)) : [];
+    const taskIds = [...new Set([...ids('task'), ...checklistTasks])];
+    return {
+      undo: { undone: r.undone, skipped: r.skipped },
+      tasks: taskIds.length ? await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [taskIds]) : undefined,
+      projects: ids('project').length ? await loadProjects(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('project')]) : undefined,
+      areas: ids('area').length ? await loadAreas(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('area')]) : undefined,
+      people: ids('person').length ? await loadPeople(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('person')]) : undefined,
+      views: ids('view').length ? await loadViews(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('view')]) : undefined,
+    };
+  },
+};
+
+export function isClientError(err: unknown): err is HttpError {
+  return err instanceof HttpError && err.status >= 400 && err.status < 500;
+}

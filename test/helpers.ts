@@ -24,9 +24,12 @@ export async function freshDb(): Promise<Db & { schema?: string }> {
   }
   const schema = `t_${randomBytes(6).toString('hex')}`;
   const admin = await openPostgres(TEST_URL, { max: 1 });
+  // extensions belong to the database, not a schema: keep them in public, which
+  // every test schema can see, so dropping a test schema never takes them along
+  await admin.exec(`CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public`);
   await admin.exec(`CREATE SCHEMA ${schema}`);
   await admin.close();
-  const db = await openPostgres(TEST_URL, { searchPath: schema });
+  const db = await openPostgres(TEST_URL, { searchPath: `${schema},public` });
   await migrate(db);
   const close = db.close.bind(db);
   return Object.assign(db, {

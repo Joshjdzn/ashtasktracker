@@ -17,18 +17,23 @@ import { snapshotsToKeep } from './retention';
 
 export interface TableSpec {
   name: string;
-  /** column expressions as exported (a read expression may format a value) */
-  columns: Record<string, string>;
-  jsonColumns?: string[];
-  userColumn: string;
-  where?: string;
-  orderBy: string;
   /** 'profile': matched by email and updated, never inserted or deleted (users) */
   mode: 'profile' | 'replace';
+  /** the column holding the owner; null for a child table, which goes and comes back with its parent */
+  userColumn: string | null;
+  /** a child table's parent, for counting what was restored */
+  parent?: { table: string; column: string };
+  where?: string;
+  orderBy: string;
   /** a serial id column to move past the restored rows */
-  sequenceOf?: string;
+  sequence?: string;
+  /** columns pointing at the same table: inserted empty, then filled in (a subtask can come before its parent) */
+  selfRefs?: string[];
+  /** explicit columns (profile only); otherwise every stored column, read from the database */
+  columns?: Record<string, string>;
 }
 
+/** Every table of personal data, in foreign-key order (parents first). */
 export const BACKUP_TABLES: TableSpec[] = [
   {
     name: 'users', mode: 'profile', userColumn: 'id', orderBy: 'id',
@@ -37,21 +42,20 @@ export const BACKUP_TABLES: TableSpec[] = [
       week_start: 'week_start', day_rollover: `to_char(day_rollover, 'HH24:MI')`, working_hours: 'working_hours',
       daily_capacity_min: 'daily_capacity_min', created_at: 'created_at',
     },
-    jsonColumns: ['working_hours'],
   },
-  {
-    name: 'user_settings', mode: 'replace', userColumn: 'user_id', where: 'NOT secret', orderBy: 'user_id, key',
-    columns: { user_id: 'user_id', key: 'key', value: 'value', updated_at: 'updated_at' },
-    jsonColumns: ['value'],
-  },
-  {
-    name: 'activity_log', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequenceOf: 'id',
-    columns: {
-      id: 'id', user_id: 'user_id', at: 'at', actor: 'actor', batch_id: 'batch_id', entity: 'entity', entity_id: 'entity_id',
-      action: 'action', before: 'before', after: 'after', version_after: 'version_after', undone_at: 'undone_at', undo_of: 'undo_of',
-    },
-    jsonColumns: ['before', 'after'],
-  },
+  { name: 'user_settings', mode: 'replace', userColumn: 'user_id', where: 'NOT secret', orderBy: 'user_id, key' },
+  { name: 'activity_log', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'areas', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'projects', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'project_sections', mode: 'replace', userColumn: null, parent: { table: 'projects', column: 'project_id' }, orderBy: 'id', sequence: 'id' },
+  { name: 'people', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'tags', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'saved_views', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'tasks', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id', selfRefs: ['parent_id', 'carried_into_id'] },
+  { name: 'checklist_items', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
+  { name: 'task_dependencies', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, depends_on_id' },
+  { name: 'task_people', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, person_id, role' },
+  { name: 'task_tags', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, tag_id' },
 ];
 
 export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups'];
@@ -65,10 +69,20 @@ export interface BackupData {
   tables: Record<string, Row[]>;
 }
 
+/** A table's stored (not generated) columns, and which of them are json. */
+export async function storedColumns(db: Db, table: string): Promise<{ name: string; json: boolean }[]> {
+  const rows = await db.query<{ column_name: string; data_type: string }>(
+    `SELECT column_name, data_type FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = $1 AND is_generated = 'NEVER' ORDER BY ordinal_position`, [table]);
+  return rows.map((r) => ({ name: r.column_name, json: r.data_type === 'jsonb' || r.data_type === 'json' }));
+}
+
 export async function exportTables(db: Db): Promise<Record<string, Row[]>> {
   const tables: Record<string, Row[]> = {};
   for (const t of BACKUP_TABLES) {
-    const cols = Object.entries(t.columns).map(([as, expr]) => `${expr} AS ${as}`).join(', ');
+    const cols = t.columns
+      ? Object.entries(t.columns).map(([as, expr]) => `${expr} AS ${as}`).join(', ')
+      : (await storedColumns(db, t.name)).map((c) => c.name).join(', ');
     tables[t.name] = await db.query<Row>(`SELECT ${cols} FROM ${t.name}${t.where ? ` WHERE ${t.where}` : ''} ORDER BY ${t.orderBy}`);
   }
   return tables;
