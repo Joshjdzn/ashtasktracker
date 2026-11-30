@@ -96,10 +96,12 @@ export async function openPostgres(url: string, opts: { ssl?: boolean; searchPat
 
 export async function openPglite(dataDir?: string): Promise<Db> {
   const { PGlite, types } = await import('@electric-sql/pglite');
+  const { pg_trgm } = await import('@electric-sql/pglite/contrib/pg_trgm');
   // PGlite creates its own directory but not the ones above it (a fresh checkout has no ./data)
   if (dataDir) mkdirSync(dirname(resolvePath(dataDir)), { recursive: true });
   const lite = new PGlite({
     dataDir,
+    extensions: { pg_trgm },
     parsers: {
       [types.INT8]: (v: string) => Number(v),
       [types.NUMERIC]: (v: string) => Number(v),

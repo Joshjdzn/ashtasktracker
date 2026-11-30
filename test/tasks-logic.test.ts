@@ -1,0 +1,180 @@
+// Today's lanes, the filter language, rank keys and fuzzy search (shared logic,
+// used on the device and the server). Today: Tuesday 12/1/2026, 10:00 ET.
+
+import { describe, expect, it } from 'vitest';
+import fc from 'fast-check';
+import type { Ref, Task } from '../shared/tasks/model';
+import { type DayContext, derive, todayModel } from '../shared/tasks/state';
+import { type FilterContext, groupTasks, matchesQuery, parseQuery, sortTasks } from '../shared/tasks/filter';
+import { rankBetween, ranksBetween } from '../shared/rank';
+import { searchScore, similarity, textMatches } from '../shared/search/fuzzy';
+
+const SELF = 100, MOM = 1, SAM = 2;
+const ctx: DayContext = { now: new Date('2026-12-01T15:00:00Z'), today: '2026-12-01', tz: 'America/New_York', rollover: '04:00', selfId: SELF, weekStart: 1 };
+
+let n = 0;
+export function task(p: Partial<Task> & { title: string }): Task {
+  n++;
+  return {
+    id: n, description: '', status: 'open', priority: 'normal', necessity: null, channel: null, parentId: null, projectId: null, sectionId: null, areaId: null,
+    scheduledDate: null, scheduledTime: null, durationMin: null, deadlineDate: null, deadlineTime: null, availableDate: null, availableTime: null,
+    estimateMin: null, waitingFor: null, tags: [], people: [], checklist: [], dependsOn: [], rank: `m${String(n).padStart(3, '0')}`, source: 'manual',
+    timesPostponed: 0, completedAt: null, createdAt: '2026-11-20T12:00:00Z', updatedAt: '2026-11-20T12:00:00Z', deletedAt: null, version: 1, ...p,
+  };
+}
+
+describe("Today's lanes", () => {
+  const T = {
+    overdue: task({ title: 'Pay the parking ticket', deadlineDate: '2026-11-30' }),
+    dueToday: task({ title: 'Return the Amazon package', deadlineDate: '2026-12-01' }),
+    deadlineSoon: task({ title: 'Submit the lease application', deadlineDate: '2026-12-01', deadlineTime: '12:00' }),
+    startsNow: task({ title: 'Dentist', scheduledDate: '2026-12-01', scheduledTime: '10:15' }),
+    later: task({ title: 'Gym', scheduledDate: '2026-12-01', scheduledTime: '19:00' }),
+    explicitMust: task({ title: 'Call the bank', scheduledDate: '2026-12-01', necessity: 'must' }),
+    carried: task({ title: 'Measure the bedroom', scheduledDate: '2026-11-28', timesPostponed: 3 }),
+    promise: task({ title: 'Send Mom the recipe', scheduledDate: '2026-12-01', people: [{ personId: MOM, role: 'promised_to' }] }),
+    delegated: task({ title: 'Book the venue', scheduledDate: '2026-12-01', people: [{ personId: SAM, role: 'responsible' }] }),
+    waiting: task({ title: 'Deposit back from the landlord', status: 'waiting', deadlineDate: '2026-12-01' }),
+    notYet: task({ title: 'Renew registration', scheduledDate: '2026-12-01', availableDate: '2026-12-02' }),
+    someday: task({ title: 'Learn piano', status: 'someday', scheduledDate: '2026-12-01' }),
+    inbox: task({ title: 'Something I thought of', status: 'inbox' }),
+    inboxDated: task({ title: 'Pick up dry cleaning', status: 'inbox', scheduledDate: '2026-12-01' }),
+    soonDeadline: task({ title: 'Cancel the old internet', deadlineDate: '2026-12-03' }),
+    soonScheduled: task({ title: 'Assemble the wardrobe', scheduledDate: '2026-12-04' }),
+    farAway: task({ title: 'Deep clean the oven', scheduledDate: '2026-12-10' }),
+    doneToday: task({ title: 'Water the plants', status: 'done', completedAt: '2026-12-01T13:00:00Z' }),
+    doneYesterday: task({ title: 'Take out recycling', status: 'done', completedAt: '2026-11-30T20:00:00Z' }),
+    deleted: task({ title: 'Deleted thing', scheduledDate: '2026-12-01', deletedAt: '2026-11-30T20:00:00Z' }),
+    urgent: task({ title: 'Fix the leak', scheduledDate: '2026-12-01', priority: 'urgent' }),
+  };
+  const m = todayModel(Object.values(T), ctx);
+  const titles = (xs: { task: Task }[]) => xs.map((x) => x.task.title);
+
+  it('puts each visible task in exactly one lane', () => {
+    expect(titles(m.now)).toEqual(['Submit the lease application', 'Dentist']);
+    expect(titles(m.must).sort()).toEqual(['Call the bank', 'Fix the leak', 'Pay the parking ticket', 'Return the Amazon package', 'Send Mom the recipe'].sort());
+    expect(titles(m.could).sort()).toEqual(['Gym', 'Measure the bedroom', 'Pick up dry cleaning'].sort());
+    expect(titles(m.waiting).sort()).toEqual(['Book the venue', 'Deposit back from the landlord']);
+    expect(titles(m.coming)).toEqual(['Cancel the old internet', 'Assemble the wardrobe']);
+    expect(m.done.map((t) => t.title)).toEqual(['Water the plants']);
+    const all = [...m.now, ...m.must, ...m.could, ...m.waiting, ...m.coming].map((x) => x.task.id);
+    expect(new Set(all).size).toBe(all.length);
+  });
+  it('hides what isn’t for today: not yet available, someday, far away, deleted', () => {
+    const shown = new Set([...m.now, ...m.must, ...m.could, ...m.waiting, ...m.coming].map((x) => x.task.title));
+    for (const t of [T.notYet, T.someday, T.farAway, T.deleted, T.inbox]) expect(shown.has(t.title)).toBe(false);
+  });
+  it('counts overdue, must, waiting and the inbox', () => {
+    expect(m.counts).toEqual({ overdue: 1, must: 6, waiting: 2, inbox: 1, doneToday: 1 });
+  });
+  it('explains why each item is where it is', () => {
+    const reason = (title: string) => [...m.now, ...m.must, ...m.could].find((x) => x.task.title === title)!.a.reason;
+    expect(reason('Submit the lease application')).toBe('deadline in 2 h');
+    expect(reason('Dentist')).toBe('scheduled 10:15 AM');
+    expect(reason('Pay the parking ticket')).toMatch(/^overdue /);
+    expect(reason('Send Mom the recipe')).toBe('a promise');
+    expect(reason('Measure the bedroom')).toBe('carried 3×');
+  });
+  it('treats a scheduled date that passed as carried over, not overdue', () => {
+    const d = derive(T.carried, ctx);
+    expect(d.carriedOver).toBe(true);
+    expect(d.overdue).toBe(false);
+  });
+  it('keeps Now to five, passing the rest to their lane', () => {
+    // seven deadlines all within the next hour: every one qualifies for Now
+    const many = Array.from({ length: 7 }, (_, i) => task({ title: `Due soon ${i}`, deadlineDate: '2026-12-01', deadlineTime: `10:${String(10 + i * 5).padStart(2, '0')}` }));
+    const mm = todayModel(many, ctx);
+    expect(mm.now).toHaveLength(5);
+    expect(mm.must.length + mm.could.length).toBe(2);
+  });
+  it('knows blocked tasks and a 1 AM tick still belongs to yesterday', () => {
+    const lease = task({ title: 'Sign the lease' });
+    const movers = task({ title: 'Book movers', dependsOn: [lease.id] });
+    expect(derive(movers, ctx, new Map<Ref, Task>([[lease.id, lease]])).blocked).toBe(true);
+    const late = todayModel([task({ title: 'Late night', status: 'done', completedAt: '2026-12-02T06:00:00Z' })], { ...ctx, now: new Date('2026-12-02T06:30:00Z') });
+    expect(late.done).toHaveLength(1); // 1 AM on 12/2 is still the logical 12/1
+  });
+});
+
+describe('the filter language', () => {
+  const home = 1, errands = 2, move = 10;
+  const tasks = [
+    task({ title: 'Fix the leaky tap', areaId: home, deadlineDate: '2026-12-05' }),
+    task({ title: 'Paint the hallway', areaId: home, deadlineDate: '2026-12-20' }),
+    task({ title: 'Hang the mirror', areaId: home, deadlineDate: '2026-12-03', status: 'done', completedAt: '2026-12-01T10:00:00Z' }),
+    task({ title: 'Pack books', projectId: move, tags: ['packing'] }),
+    task({ title: 'Buy hooks', tags: ['errands'], areaId: errands }),
+    task({ title: 'Book the venue', people: [{ personId: SAM, role: 'responsible' }] }),
+    task({ title: 'Renew passport', description: 'photos and the form' }),
+    task({ title: 'Send Mom the recipe', people: [{ personId: MOM, role: 'promised_to' }], necessity: 'must' }),
+  ];
+  const fctx: FilterContext = {
+    ...ctx,
+    areas: new Map<Ref, { name: string }>([[home, { name: 'Home' }], [errands, { name: 'Errands' }]]),
+    projects: new Map([[move, { name: 'Move apartment', areaId: home, sections: [] }]]),
+    people: new Map<Ref, { name: string }>([[MOM, { name: 'Mom' }], [SAM, { name: 'Sam' }]]),
+    tasksById: new Map(tasks.map((t) => [t.id, t])),
+  };
+  const run = (q: string) => tasks.filter((t) => matchesQuery(t, parseQuery(q), fctx)).map((t) => t.title);
+
+  it('parses fields, negation, symbols and plain words', () => {
+    const q = parseQuery('area:Home due:<7d -is:done #packing @Sam !must "hall way" paint');
+    expect(q.clauses.map((c) => [c.neg, c.field, c.value])).toEqual([
+      [false, 'area', 'Home'], [false, 'due', '<7d'], [true, 'is', 'done'], [false, 'tag', 'packing'], [false, 'person', 'Sam'], [false, 'necessity', 'must'],
+    ]);
+    expect(q.words).toEqual(['hall way', 'paint']);
+  });
+  it('area:Home due:<7d -is:done', () => expect(run('area:Home due:<7d -is:done')).toEqual(['Fix the leaky tap']));
+  it('includes a project’s tasks in its area', () => expect(run('area:home')).toEqual(['Fix the leaky tap', 'Paint the hallway', 'Pack books']));
+  it('is:done shows completed work', () => expect(run('is:done')).toEqual(['Hang the mirror']));
+  it('tags, people, roles and necessity', () => {
+    expect(run('#errands')).toEqual(['Buy hooks']);
+    expect(run('@sam')).toEqual(['Book the venue']);
+    expect(run('is:delegated')).toEqual(['Book the venue']);
+    expect(run('is:promise')).toEqual(['Send Mom the recipe']);
+    expect(run('!must')).toEqual(['Send Mom the recipe']); // due Saturday isn't a must; a promise marked must is
+    expect(run('!must -@mom')).toEqual([]);
+    expect(run('!optional area:home')).toEqual(['Fix the leaky tap', 'Paint the hallway', 'Pack books']);
+  });
+  it('finds text with typos, in titles and descriptions', () => {
+    expect(run('pasport')).toEqual(['Renew passport']);
+    expect(run('form')).toEqual(['Renew passport']);
+    expect(run('project:move')).toEqual(['Pack books']);
+  });
+  it('sorts by deadline and groups by area', () => {
+    const open = tasks.filter((t) => matchesQuery(t, parseQuery(''), fctx));
+    expect(sortTasks(open, 'due', fctx).slice(0, 2).map((t) => t.title)).toEqual(['Fix the leaky tap', 'Paint the hallway']);
+    expect(groupTasks(open, 'area', fctx).map((g) => [g.label, g.tasks.length])).toEqual([['Home', 3], ['Errands', 1], ['No area', 3]]);
+  });
+});
+
+describe('rank keys', () => {
+  it('always fall strictly between their neighbours, and stay short', () => {
+    fc.assert(fc.property(fc.array(fc.nat(1000), { minLength: 1, maxLength: 60 }), (inserts) => {
+      const keys: string[] = [];
+      for (const at of inserts) {
+        const i = at % (keys.length + 1);
+        const k = rankBetween(keys[i - 1] ?? null, keys[i] ?? null);
+        if (i > 0 && !(keys[i - 1]! < k)) return false;
+        if (i < keys.length && !(k < keys[i]!)) return false;
+        keys.splice(i, 0, k);
+      }
+      return true;
+    }), { numRuns: 500, seed: 7 });
+  });
+  it('spread 200 bulk items with short keys', () => {
+    const keys = ranksBetween('m', null, 200);
+    expect([...keys].sort()).toEqual(keys);
+    expect(new Set(keys).size).toBe(200);
+    expect(Math.max(...keys.map((k) => k.length))).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('fuzzy search', () => {
+  it('matches like pg_trgm', () => {
+    expect(similarity('Renew passport', 'renew pasport')).toBeGreaterThan(0.6);
+    expect(textMatches('Renew passport', 'pasport')).toBe(true);
+    expect(textMatches('Renew passport', 'piano')).toBe(false);
+    expect(searchScore('Pack books', 'pack')).toBeGreaterThan(searchScore('Unpack books', 'pack'));
+  });
+});
