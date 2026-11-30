@@ -22,8 +22,12 @@ application with its own database.
 
 ## Status
 
-**Phase 0 (Foundation).** See [docs/plan.md](docs/plan.md#phase-0-foundation)
-for what it includes and how it's verified.
+**Phase 0 (Foundation) is built and verified:** sign-in with mandatory two-step
+verification, devices, API tokens, conflict-safe undo, background jobs,
+encrypted backups with restore and an off-site uploader, and the app shell in
+the ecosystem's design on desktop and phone, installable and usable offline.
+Results per acceptance criterion are in [docs/plan.md](docs/plan.md#phase-0-foundation).
+**Next: Phase 1:** tasks, capture (including bulk) and offline sync.
 
 ## Running it
 

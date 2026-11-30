@@ -114,6 +114,28 @@ manifest, icons and an app-shell service worker; CI; Railway config.
 14. **PWA:** the manifest is valid and the service worker installs. With the
     network off, a reload shows the app shell and a clear *offline* state.
 
+**Status: built and verified** (11/30/2026). The results against each criterion:
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✅ | `test/auth.test.ts` (account created once), the e2e server starts on an empty database, `/healthz` in `test/guard.test.ts` |
+| 2 | ✅ | `test/auth.test.ts`: enrolment required, a replayed code refused, a recovery code accepted once |
+| 3 | ✅ | `test/auth.test.ts`: the 11th try → 429 with Retry-After, still refused after a restart, per account too |
+| 4 | ✅ | `test/auth.test.ts`: list, revoke one (signed out on its next request), sign out everywhere else |
+| 5 | ✅ | `test/guard.test.ts` asks every registered route as a stranger and as a password-only session |
+| 6 | ✅ | `test/guard.test.ts`: missing header → 403, foreign Origin → 403, headers on every answer |
+| 7 | ✅ | `test/guard.test.ts`: a read-scoped token works, is refused elsewhere, and stops working when revoked |
+| 8 | ✅ | `test/undo.test.ts` and e2e: exact undo; a later change to the same field is kept, and the reason is shown |
+| 9 | ✅ | `test/backup.test.ts`: no plaintext; restore deep-equals (plus its own history entry); restore into a new database with different ids; tamper and wrong key refused; safety snapshot first; retention ladder |
+| 10 | ✅ code, ⏳ real bucket | `test/offsite.test.ts` matches the botocore signature exactly; not-configured is recorded as skipped. The real R2 upload is checked once you provide a bucket (§2 #2). |
+| 11 | ✅ | `test/jobs.test.ts`: one run per period, retry after 15 min, and two real processes on PostgreSQL → one runs, one skips |
+| 12 | ✅ | `e2e/app.spec.ts`: computed tokens equal SCALE's, both fonts load from this site, zero requests to any other host |
+| 13 | ✅ | `e2e/phone.spec.ts`: 390 px, no sideways scroll on every page, tab bar pinned to the bottom, 44 px targets |
+| 14 | ✅ | `e2e/app.spec.ts`: valid manifest and icons, the service worker takes control, offline reload shows the shell and *You're offline*, and it reconnects by itself |
+
+Not verifiable from this environment, so not yet claimed: deploying to your Railway
+project, and the real off-site bucket. Both are steps for you (§2).
+
 ### Phase 1: Tasks, capture and offline
 
 **Goal:** capture, plan and finish one-off tasks from your phone, online or not.

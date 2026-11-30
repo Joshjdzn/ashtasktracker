@@ -5,6 +5,8 @@
 // both: bigint and numeric as numbers, dates as 'YYYY-MM-DD', timestamps as ISO
 // strings, bytea as Buffer.
 
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve as resolvePath } from 'node:path';
 import pg from 'pg';
 
 export interface Db {
@@ -94,6 +96,8 @@ export async function openPostgres(url: string, opts: { ssl?: boolean; searchPat
 
 export async function openPglite(dataDir?: string): Promise<Db> {
   const { PGlite, types } = await import('@electric-sql/pglite');
+  // PGlite creates its own directory but not the ones above it (a fresh checkout has no ./data)
+  if (dataDir) mkdirSync(dirname(resolvePath(dataDir)), { recursive: true });
   const lite = new PGlite({
     dataDir,
     parsers: {

@@ -1,0 +1,356 @@
+// Settings, like a phone's: a menu, then one page per area. Phase 0 areas:
+// Profile & time, Security, Devices, API tokens, Backups.
+
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { ArchiveRestore, Clock3, Copy, DatabaseBackup, Download, KeyRound, LaptopMinimal, LogOut, Pin, PinOff, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
+import { api, ApiError, useSave } from '../api';
+import { useBoot } from '../components/Shell';
+import { Button, Dialog, Empty, ErrorState, Field, FormError, Loading, PageHead, Panel, fieldProps, useFieldId, useToast } from '../components/ui';
+import { ago, bytes, deviceName, stamp } from '../format';
+import { useReauth } from '../reauth';
+import { downloadText } from './SignIn';
+
+const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = [
+  { to: 'profile', title: 'Profile & time', sub: 'Name, time zones, when your day starts', icon: <Clock3 aria-hidden /> },
+  { to: 'security', title: 'Security', sub: 'Password, two-step sign-in, recovery codes', icon: <ShieldCheck aria-hidden /> },
+  { to: 'devices', title: 'Devices', sub: 'Where you’re signed in', icon: <LaptopMinimal aria-hidden /> },
+  { to: 'tokens', title: 'API tokens', sub: 'For Shortcuts and other tools', icon: <KeyRound aria-hidden /> },
+  { to: 'backups', title: 'Backups', sub: 'Encrypted copies, off-site status, restore', icon: <DatabaseBackup aria-hidden /> },
+];
+
+export function SettingsPage() {
+  return (
+    <Routes>
+      <Route index element={<SettingsMenu />} />
+      <Route path="profile" element={<Section title="Profile & time"><ProfileSettings /></Section>} />
+      <Route path="security" element={<Section title="Security"><SecuritySettings /></Section>} />
+      <Route path="devices" element={<Section title="Devices"><DeviceSettings /></Section>} />
+      <Route path="tokens" element={<Section title="API tokens"><TokenSettings /></Section>} />
+      <Route path="backups" element={<Section title="Backups"><BackupSettings /></Section>} />
+      <Route path="*" element={<Navigate to="/settings" replace />} />
+    </Routes>
+  );
+}
+
+function SettingsMenu() {
+  return (
+    <>
+      <PageHead title="Settings" />
+      <nav className="set-menu" aria-label="Settings">
+        {SECTIONS.map((s) => (
+          <Link key={s.to} to={s.to}><span className="ic">{s.icon}</span><span><b>{s.title}</b><span>{s.sub}</span></span></Link>
+        ))}
+      </nav>
+    </>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <>
+      <PageHead title={title} crumbs={<Link to="/settings">Settings</Link>} />
+      <div className="stack s4" style={{ maxWidth: 760 }}>{children}</div>
+    </>
+  );
+}
+
+// ── profile & time (undoable) ─────────────────────────────────────────────
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function ProfileSettings() {
+  const { me } = useBoot();
+  const toast = useToast();
+  const zones = useMemo(() => (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('timeZone'), []);
+  const [form, setForm] = useState({ displayName: me.displayName, currentTz: me.currentTz, homeTz: me.homeTz, dayRollover: me.dayRollover, weekStart: me.weekStart });
+  const ids = { name: useFieldId('name'), cur: useFieldId('cur'), home: useFieldId('home'), roll: useFieldId('roll'), week: useFieldId('week') };
+  const undo = useSave((batchId: string) => api<UndoResult>(`/api/undo/${batchId}`, { body: {} }), {
+    onSuccess: (r) => toast({ kind: r.skipped.length ? 'error' : 'ok', message: r.skipped.length ? `Undone, except ${r.skipped.map((s) => s.field).join(', ')}: ${r.skipped[0]!.reason}` : 'Undone.' }),
+  });
+  const save = useSave((body: typeof form) => api<{ me: Me; batchId: string | null }>('/api/me/profile', { method: 'PATCH', body }), {
+    onSuccess: (r) => {
+      if (!r.batchId) return toast({ kind: 'ok', message: 'Nothing changed.' });
+      const batch = r.batchId;
+      toast({ kind: 'ok', message: 'Saved.', action: { label: 'Undo', run: () => undo.mutate(batch) } });
+    },
+  });
+  const err = save.error?.fields ?? {};
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const zoneSelect = (id: string, value: string, onChange: (v: string) => void, error?: string) => (
+    <select className="select" value={value} onChange={(e) => onChange(e.target.value)} {...fieldProps(id, error)}>
+      {zones.map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
+    </select>
+  );
+  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  return (
+    <Panel>
+      <form className="stack s4" onSubmit={(e) => { e.preventDefault(); save.mutate(form); }}>
+        <Field label="Your name" optional htmlFor={ids.name} error={err.displayName}>
+          <input className="input" value={form.displayName} maxLength={80} onChange={(e) => set('displayName', e.target.value)} {...fieldProps(ids.name, err.displayName)} />
+        </Field>
+        <div className="grid g-2">
+          <Field label="Current time zone" htmlFor={ids.cur} error={err.currentTz} help="Where you are now. Routines that follow you use it.">
+            {zoneSelect(ids.cur, form.currentTz, (v) => set('currentTz', v), err.currentTz)}
+          </Field>
+          <Field label="Home time zone" htmlFor={ids.home} error={err.homeTz} help="Where you usually are.">
+            {zoneSelect(ids.home, form.homeTz, (v) => set('homeTz', v), err.homeTz)}
+          </Field>
+        </div>
+        {browserZone !== form.currentTz && zones.includes(browserZone) && (
+          <div className="note warn">This device says you’re in {browserZone.replace(/_/g, ' ')}. <button type="button" className="link" onClick={() => set('currentTz', browserZone)}>Use it</button></div>
+        )}
+        <div className="grid g-2">
+          <Field label="Your day starts at" htmlFor={ids.roll} error={err.dayRollover} help="Until then, Today still shows the day you were finishing. Midnight to 6 AM.">
+            <input className="input" type="time" value={form.dayRollover} onChange={(e) => set('dayRollover', e.target.value)} {...fieldProps(ids.roll, err.dayRollover)} />
+          </Field>
+          <Field label="Weeks start on" htmlFor={ids.week} error={err.weekStart}>
+            <select className="select" value={form.weekStart} onChange={(e) => set('weekStart', Number(e.target.value))} {...fieldProps(ids.week, err.weekStart)}>
+              {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+            </select>
+          </Field>
+        </div>
+        {save.error && !Object.keys(err).length && <FormError error={save.error} />}
+        <div className="form-actions"><Button type="submit" variant="primary" busy={save.isPending}>Save</Button></div>
+      </form>
+    </Panel>
+  );
+}
+
+// ── security ──────────────────────────────────────────────────────────────
+
+function SecuritySettings() {
+  const { me } = useBoot();
+  const toast = useToast();
+  const reauth = useReauth();
+  const [pw, setPw] = useState({ current: '', next: '', code: '' });
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const ids = { cur: useFieldId('cur'), next: useFieldId('next'), code: useFieldId('code') };
+  const change = useSave((b: typeof pw) => api<{ signedOut: number }>('/api/me/password', { body: b }), {
+    onSuccess: (r) => {
+      setPw({ current: '', next: '', code: '' });
+      toast({ kind: 'ok', message: r.signedOut ? `Password changed. ${r.signedOut} other device${r.signedOut === 1 ? ' was' : 's were'} signed out.` : 'Password changed.' });
+    },
+  });
+  const newCodes = useSave(() => reauth(() => api<{ recoveryCodes: string[] }>('/api/me/recovery-codes', { body: {} })), { onSuccess: (r) => setCodes(r.recoveryCodes) });
+  const err = change.error?.fields ?? {};
+
+  return (
+    <>
+      <Panel title="Two-step sign-in" sub="Signing in needs your password and a code from your authenticator app.">
+        <div className="kv">
+          <span><span className="chip mint"><ShieldCheck aria-hidden />On</span> <span className="muted">{me.recoveryCodesLeft} recovery code{me.recoveryCodesLeft === 1 ? '' : 's'} left</span></span>
+          <Button onClick={() => newCodes.mutate(undefined)} busy={newCodes.isPending}>New recovery codes</Button>
+        </div>
+        {me.recoveryCodesLeft <= 3 && <div className="note warn" style={{ marginTop: 12 }}>You’re running low on recovery codes. Make new ones and save them.</div>}
+        {newCodes.error && newCodes.error.code !== 'cancelled' && <div style={{ marginTop: 12 }}><FormError error={newCodes.error} /></div>}
+      </Panel>
+      <Panel title="Password">
+        <form className="stack s4" onSubmit={(e: FormEvent) => { e.preventDefault(); change.mutate(pw); }}>
+          <Field label="Current password" htmlFor={ids.cur} error={err.current}>
+            <input className="input" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} {...fieldProps(ids.cur, err.current)} />
+          </Field>
+          <Field label="New password" htmlFor={ids.next} error={err.next} help="At least 12 characters. A few unrelated words work well.">
+            <input className="input" type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} {...fieldProps(ids.next, err.next)} />
+          </Field>
+          <Field label="Code from your app" htmlFor={ids.code} error={err.code}>
+            <input className="input" inputMode="numeric" autoComplete="one-time-code" value={pw.code} onChange={(e) => setPw({ ...pw, code: e.target.value })} {...fieldProps(ids.code, err.code)} />
+          </Field>
+          {change.error && !Object.keys(err).length && <FormError error={change.error} />}
+          <div className="form-actions"><Button type="submit" variant="primary" busy={change.isPending}>Change password</Button><span className="muted">Other devices will be signed out.</span></div>
+        </form>
+      </Panel>
+      <Dialog open={!!codes} onClose={() => setCodes(null)} title="Your new recovery codes" sub="The old ones no longer work. Save these now: they won’t be shown again."
+        footer={<>
+          <Button variant="ghost" icon={<Download aria-hidden />} onClick={() => downloadText('ash-tasks-recovery-codes.txt', `Ash Tasks recovery codes\n\n${codes?.join('\n')}\n`)}>Download</Button>
+          <Button variant="primary" onClick={() => setCodes(null)}>I’ve saved them</Button>
+        </>}>
+        <ul className="codes">{codes?.map((c) => <li key={c}>{c}</li>)}</ul>
+      </Dialog>
+    </>
+  );
+}
+
+// ── devices ───────────────────────────────────────────────────────────────
+
+function DeviceSettings() {
+  const { me } = useBoot();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ['sessions'], queryFn: () => api<{ sessions: SessionInfo[] }>('/api/sessions') });
+  const revoke = useSave((id: string) => api(`/api/sessions/${id}`, { method: 'DELETE' }), { onSuccess: () => toast({ kind: 'ok', message: 'That device was signed out.' }) });
+  const others = useSave(() => api<{ signedOut: number }>('/api/sessions/revoke-others', { body: {} }), {
+    onSuccess: (r) => toast({ kind: 'ok', message: r.signedOut ? `Signed out ${r.signedOut} other device${r.signedOut === 1 ? '' : 's'}.` : 'No other devices were signed in.' }),
+  });
+  if (q.isPending) return <Loading />;
+  if (q.error) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
+  const list = q.data.sessions;
+  return (
+    <Panel title="Signed in" tools={list.length > 1 ? <Button variant="sm danger" icon={<LogOut aria-hidden />} busy={others.isPending} onClick={() => others.mutate(undefined)}>Sign out everywhere else</Button> : undefined}>
+      <ul className="rows">
+        {list.map((s) => (
+          <li key={s.id} className={`item ${s.current ? 'edge-mint' : ''}`}>
+            <div className="stack s2">
+              <span className="title">{deviceName(s.userAgent)}{s.current && <span className="chip mint" style={{ marginLeft: 8 }}>This device</span>}</span>
+              <span className="meta"><span>Active {ago(s.lastSeenAt)}</span><span>Signed in {stamp(s.createdAt, me.currentTz)}</span>{s.ip && <span>{s.ip}</span>}</span>
+            </div>
+            <div className="side">{!s.current && <Button variant="sm" busy={revoke.isPending && revoke.variables === s.id} onClick={() => revoke.mutate(s.id)}>Sign out</Button>}</div>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+// ── API tokens ────────────────────────────────────────────────────────────
+
+const SCOPE_TEXT: Record<TokenScope, string> = { capture: 'Add tasks', read: 'Read', write: 'Change things', backup: 'Download backups' };
+
+function TokenSettings() {
+  const { me } = useBoot();
+  const toast = useToast();
+  const reauth = useReauth();
+  const q = useQuery({ queryKey: ['tokens'], queryFn: () => api<{ tokens: ApiTokenInfo[] }>('/api/tokens') });
+  const [name, setName] = useState('');
+  const [scopes, setScopes] = useState<TokenScope[]>(['capture']);
+  const [made, setMade] = useState<string | null>(null);
+  const nameId = useFieldId('tname');
+  const create = useSave((b: { name: string; scopes: TokenScope[] }) => reauth(() => api<{ token: string }>('/api/tokens', { body: b })), {
+    onSuccess: (r) => { setMade(r.token); setName(''); },
+  });
+  const revoke = useSave((id: number) => api(`/api/tokens/${id}`, { method: 'DELETE' }), { onSuccess: () => toast({ kind: 'ok', message: 'Token revoked. Anything using it stops working now.' }) });
+  const err = create.error?.fields ?? {};
+
+  return (
+    <>
+      <Panel title="New token" sub="For an iPhone Shortcut or another tool that can’t sign in. It’s shown once; keep it like a password.">
+        <form className="stack s4" onSubmit={(e) => { e.preventDefault(); create.mutate({ name, scopes }); }}>
+          <Field label="Name" htmlFor={nameId} error={err.name} help="Where it’s used, like “iPhone Shortcut”.">
+            <input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} {...fieldProps(nameId, err.name)} />
+          </Field>
+          <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
+            <legend className="lbl" style={{ fontSize: 13, fontWeight: 650, marginBottom: 4 }}>It may</legend>
+            {TOKEN_SCOPES.map((s) => (
+              <label key={s} className="check"><input type="checkbox" checked={scopes.includes(s)} onChange={(e) => setScopes(e.target.checked ? [...scopes, s] : scopes.filter((x) => x !== s))} />{SCOPE_TEXT[s]}</label>
+            ))}
+            {err.scopes && <span className="err">{err.scopes}</span>}
+          </fieldset>
+          {create.error && create.error.code !== 'cancelled' && !Object.keys(err).length && <FormError error={create.error} />}
+          <div className="form-actions"><Button type="submit" variant="primary" busy={create.isPending}>Create token</Button></div>
+        </form>
+      </Panel>
+      <Panel title="Your tokens">
+        {q.isPending ? <Loading height={80} /> : q.error ? <ErrorState error={q.error} /> : q.data.tokens.length ? (
+          <ul className="rows">
+            {q.data.tokens.map((t) => (
+              <li key={t.id} className="item">
+                <div className="stack s2">
+                  <span className="title">{t.name}</span>
+                  <span className="meta"><code>{t.prefix}…</code><span>{t.scopes.map((s) => SCOPE_TEXT[s]).join(' · ')}</span><span>{t.lastUsedAt ? `Used ${ago(t.lastUsedAt)}` : 'Never used'}</span><span>Made {stamp(t.createdAt, me.currentTz)}</span></span>
+                </div>
+                <div className="side"><Button variant="sm danger" icon={<Trash2 aria-hidden />} onClick={() => revoke.mutate(t.id)}>Revoke</Button></div>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty title="No tokens yet">Create one when you set up a Shortcut or another tool.</Empty>}
+      </Panel>
+      <Dialog open={!!made} onClose={() => setMade(null)} title="Your new token" sub="Copy it now. For your security it won’t be shown again."
+        footer={<><Button variant="ghost" icon={<Copy aria-hidden />} onClick={() => void navigator.clipboard?.writeText(made ?? '')}>Copy</Button><Button variant="primary" onClick={() => setMade(null)}>Done</Button></>}>
+        <div className="secret-box">{made}</div>
+      </Dialog>
+    </>
+  );
+}
+
+// ── backups ───────────────────────────────────────────────────────────────
+
+const REASON: Record<string, string> = {
+  scheduled: 'Automatic', startup: 'At start-up', manual: 'You made it', before_restore: 'Before a restore', before_import: 'Before an import', uploaded: 'Uploaded',
+};
+
+function BackupSettings() {
+  const { me } = useBoot();
+  const toast = useToast();
+  const reauth = useReauth();
+  const q = useQuery({ queryKey: ['backups'], queryFn: () => api<BackupStatus>('/api/backups') });
+  const [restoring, setRestoring] = useState<{ id?: number; file?: File } | null>(null);
+  const now = useSave(() => api('/api/backups', { body: {} }), { onSuccess: () => toast({ kind: 'ok', message: 'Backed up.' }) });
+  const pin = useSave((b: { id: number; pinned: boolean }) => api(`/api/backups/${b.id}`, { method: 'PATCH', body: { pinned: b.pinned } }));
+  const restore = useSave((r: { id?: number; file?: File }) => reauth(() => (r.file
+    ? api<{ restored: Record<string, number> }>('/api/backups/restore-upload', { raw: r.file })
+    : api<{ restored: Record<string, number> }>(`/api/backups/${r.id}/restore`, { body: {} }))), {
+    onSuccess: () => { setRestoring(null); toast({ kind: 'ok', message: 'Restored. A backup of how things were just before is in the list.' }); },
+  });
+  const download = async (id: number) => {
+    try {
+      await reauth(async () => {
+        const res = await fetch(`/api/backups/${id}/download`, { credentials: 'same-origin' });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { error?: { message: string; code?: string } } | null;
+          throw new ApiError(res.status, body?.error?.message ?? 'The download failed.', {}, body?.error?.code);
+        }
+        const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'ash-tasks-backup.atb';
+        const url = URL.createObjectURL(await res.blob());
+        Object.assign(document.createElement('a'), { href: url, download: name }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === 'cancelled')) toast({ kind: 'error', message: (err as Error).message });
+    }
+  };
+
+  if (q.isPending) return <Loading />;
+  if (q.error) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
+  const { backups, offsite } = q.data;
+
+  return (
+    <>
+      <Panel title="Off-site copy" sub="Each night the newest backup is copied to your own storage, already encrypted.">
+        {!offsite.configured ? (
+          <div className="note warn">Not connected yet. Backups are kept on the server only. Add your storage bucket’s details on Railway (see .env.example: BACKUP_S3_…) to turn on the nightly off-site copy.</div>
+        ) : offsite.stale ? (
+          <div className="note bad">No off-site copy in the last two days{offsite.lastError ? `: ${offsite.lastError}` : '.'} The server keeps trying each night.</div>
+        ) : (
+          <div className="note">Last copied {offsite.lastCopyAt ? `${ago(offsite.lastCopyAt)} (${stamp(offsite.lastCopyAt, me.currentTz)})` : 'not yet: the first copy runs tonight'}.</div>
+        )}
+      </Panel>
+      <Panel title="Backups" sub="Every 3 hours when something changed, and at every start. Kept: the last 2 days, one a day for a month, one a week for 6 months, and any you pin."
+        tools={<>
+          <label className="btn sm" style={{ cursor: 'pointer' }}><Upload aria-hidden />Restore from a file
+            <input type="file" accept=".atb,application/octet-stream" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) setRestoring({ file: f }); e.target.value = ''; }} />
+          </label>
+          <Button variant="sm primary" icon={<DatabaseBackup aria-hidden />} busy={now.isPending} onClick={() => now.mutate(undefined)}>Back up now</Button>
+        </>}>
+        {backups.length ? (
+          <ul className="rows">
+            {backups.map((b) => (
+              <li key={b.id} className={`item ${b.pinned ? 'edge-salmon' : ''}`}>
+                <div className="stack s2">
+                  <span className="title">{stamp(b.createdAt, me.currentTz)}</span>
+                  <span className="meta">
+                    <span>{REASON[b.reason] ?? b.reason}</span><span>{bytes(b.sizeBytes)}</span>
+                    {b.offsiteAt ? <span className="chip mint">Off-site</span> : b.offsiteError ? <span className="chip red" title={b.offsiteError}>Off-site failed</span> : null}
+                    {b.pinned && <span className="chip salmon">Pinned</span>}
+                  </span>
+                </div>
+                <div className="side">
+                  <Button variant="sm ghost" aria-label={b.pinned ? 'Unpin' : 'Pin (keep it)'} title={b.pinned ? 'Unpin' : 'Pin (keep it)'} icon={b.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />} onClick={() => pin.mutate({ id: b.id, pinned: !b.pinned })} />
+                  <Button variant="sm" icon={<Download aria-hidden />} onClick={() => void download(b.id)}>Download</Button>
+                  <Button variant="sm" icon={<ArchiveRestore aria-hidden />} onClick={() => setRestoring({ id: b.id })}>Restore</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty title="No backups yet">The first one is taken at start-up.</Empty>}
+      </Panel>
+      <Dialog open={!!restoring} onClose={() => setRestoring(null)} title="Restore this backup?"
+        sub={restoring?.file ? `From ${restoring.file.name}. ` + 'Everything is put back as it was then.' : 'Everything is put back as it was then.'}
+        footer={<><Button variant="ghost" onClick={() => setRestoring(null)}>Cancel</Button><Button variant="danger" busy={restore.isPending} onClick={() => restoring && restore.mutate(restoring)}>Restore</Button></>}>
+        <div className="note">A backup of how things are right now is taken first, so you can go back. Your password, two-step sign-in, devices and API tokens are not affected.</div>
+        {restore.error && restore.error.code !== 'cancelled' && <FormError error={restore.error} />}
+      </Dialog>
+    </>
+  );
+}

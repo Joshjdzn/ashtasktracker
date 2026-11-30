@@ -86,35 +86,45 @@ checks the core values.
 
 ## 4. Where things live
 
+Built in Phase 0, plus (marked) where later phases add theirs:
+
 ```
 shared/                 domain rules for both sides (no imports from server/ or client/)
-  time/                 civil.ts, zone.ts (DST-safe resolve), logicalday.ts
+  time/                 civil.ts (date arithmetic on strings), zone.ts (DST-safe resolve), logicalday.ts
+  api.ts                request and response types, header names, token scopes
+  changelog.ts          What's new entries
   recurrence/           the engine (docs/recurrence.md)                         [Phase 2]
   capture/              the natural-language and multiline parser               [Phase 1]
   tasks/                state derivation, lanes, attention score                [Phase 1–2]
-  api.ts                request and response types, the CSRF header name
-  changelog.ts          What's new entries
 server/
-  index.ts              start: config → db → migrate → owner bootstrap → startup backup → jobs → listen
-  app.ts                buildApp(): hooks (headers, CSP, CSRF, auth), routes, static client, errors
-  config.ts             loadConfig(): every environment variable, validated (see .env.example)
-  http.ts               HttpError, parse() with zod, request helpers
-  db/                   db.ts (Db interface: pg or PGlite, tx, advisory locks), migrate.ts, migrations/
-  auth/                 password.ts (scrypt), sessions.ts, totp.ts, throttle.ts, tokens.ts, guard.ts
-  crypto/               seal.ts (AES-256-GCM for stored secrets), backup-key.ts
-  activity/             record.ts (history with batches), undo.ts (conflict-safe)
-  jobs/                 runner.ts (cron + advisory lock + job_runs), and one file per job
-  backup/               snapshot.ts (export, gzip, encrypt), restore.ts, retention.ts, offsite.ts (S3 SigV4)
-  routes/               one module per area: auth, settings, tokens, backups, health…
+  index.ts              start: config → db → migrate → owner → startup snapshot → jobs → listen
+  app.ts                buildApp(): headers + CSP, CSRF + Origin, auth → req.auth, routes, the built client, errors;
+                        PUBLIC_ROUTES and PARTIAL_ROUTES (each public route has its reason beside it)
+  config.ts             loadConfig(): every environment variable, validated; ENV_VARS (checked against .env.example)
+  http.ts               HttpError and helpers, parse() with zod, clientIp
+  owner.ts              the one account from OWNER_EMAIL / OWNER_PASSWORD; OWNER_PASSWORD_RESET recovery
+  db/                   db.ts (Db: pg or PGlite, tx, exec, withLock), migrate.ts (MIGRATIONS, SCHEMA_VERSION), migrations/
+  auth/                 password.ts (scrypt), totp.ts (RFC 6238 + recovery codes), sessions.ts, throttle.ts,
+                        tokens.ts (API tokens), guard.ts (requireUser, requirePartial, requireScope, requireRecentMfa)
+  crypto/seal.ts        AES-256-GCM sealing of stored secrets (HKDF from SESSION_SECRET)
+  activity/             record.ts (history in batches, diff), undo.ts (conflict-safe; UNDOABLE lists what it may touch)
+  jobs/                 runner.ts (period-keyed runs in job_runs under advisory locks), index.ts (the jobs)
+  backup/               crypto.ts (ATB1 file format), snapshot.ts (BACKUP_TABLES / NOT_BACKED_UP, createSnapshot),
+                        restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload)
+  routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices),
+                        tokens.ts, backups.ts
 client/
-  index.html, public/   manifest, icons, the service worker
-  src/main.tsx          routes, providers
-  src/api.ts            fetch wrapper (CSRF header, errors), queryClient, useSave
-  src/components/       Shell (sidebar, phone tab bar), ui (Button, Panel, Field, Dialog, Toast, StatCard…)
-  src/pages/            one module per page
-  src/styles/           tokens.css (SCALE), app.css (components; every value from tokens)
-test/                   vitest: unit (shared, server pure code) and API suites (PGlite or TEST_DATABASE_URL)
-e2e/                    Playwright: phone and desktop widths against a production build
+  index.html, public/   manifest, icons
+  sw.js                 the service worker template; vite.config.ts writes dist/client/sw.js with the build's file list
+  src/main.tsx          the gate (offline, signed out, signed in), routes, providers, service worker registration
+  src/api.ts            api() (CSRF header, errors with fields), queryClient, useSave
+  src/reauth.tsx        withReauth: asks for a code when the server answers "reauth", then retries
+  src/format.ts         dates (M/D/YYYY, times with their zone), sizes, device names
+  src/components/       Shell.tsx (sidebar, phone tab bar), ui.tsx (Button, PageHead, Panel, Field, Dialog, toasts…)
+  src/pages/            SignIn, Today, Settings (profile, security, devices, tokens, backups), WhatsNew
+  src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens)
+test/                   vitest: unit and API suites (PGlite, or real PostgreSQL with TEST_DATABASE_URL); fixtures/
+e2e/                    Playwright: setup (sign-in + enrolment), desktop and phone specs, against the production build
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
