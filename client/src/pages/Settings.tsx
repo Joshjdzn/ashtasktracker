@@ -4,10 +4,13 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArchiveRestore, Clock3, Copy, DatabaseBackup, Download, KeyRound, LaptopMinimal, LogOut, Pin, PinOff, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { ArchiveRestore, ArrowDown, ArrowUp, Clock3, Eye, EyeOff, PanelsTopLeft, Smartphone, Copy, DatabaseBackup, Download, KeyRound, LaptopMinimal, LogOut, Pin, PinOff, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
 import { api, ApiError, useSave } from '../api';
-import { useBoot } from '../components/Shell';
+import { NAV_META, useBoot } from '../components/Shell';
+import { DEFAULT_NAV, NAV_ITEMS, type NavPrefs } from '../../../shared/tasks/model';
+import { useActions } from '../store/actions';
+import { useData } from '../store/react';
 import { Button, Dialog, Empty, ErrorState, Field, FormError, Loading, PageHead, Panel, fieldProps, useFieldId, useToast } from '../components/ui';
 import { ago, bytes, deviceName, stamp } from '../format';
 import { useReauth } from '../reauth';
@@ -15,6 +18,7 @@ import { downloadText } from './SignIn';
 
 const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = [
   { to: 'profile', title: 'Profile & time', sub: 'Name, time zones, when your day starts', icon: <Clock3 aria-hidden /> },
+  { to: 'navigation', title: 'Navigation', sub: 'Your sections, their order, the phone tabs', icon: <PanelsTopLeft aria-hidden /> },
   { to: 'security', title: 'Security', sub: 'Password, two-step sign-in, recovery codes', icon: <ShieldCheck aria-hidden /> },
   { to: 'devices', title: 'Devices', sub: 'Where you’re signed in', icon: <LaptopMinimal aria-hidden /> },
   { to: 'tokens', title: 'API tokens', sub: 'For Shortcuts and other tools', icon: <KeyRound aria-hidden /> },
@@ -26,6 +30,7 @@ export function SettingsPage() {
     <Routes>
       <Route index element={<SettingsMenu />} />
       <Route path="profile" element={<Section title="Profile & time"><ProfileSettings /></Section>} />
+      <Route path="navigation" element={<Section title="Navigation"><NavigationSettings /></Section>} />
       <Route path="security" element={<Section title="Security"><SecuritySettings /></Section>} />
       <Route path="devices" element={<Section title="Devices"><DeviceSettings /></Section>} />
       <Route path="tokens" element={<Section title="API tokens"><TokenSettings /></Section>} />
@@ -53,6 +58,57 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
     <>
       <PageHead title={title} crumbs={<Link to="/settings">Settings</Link>} />
       <div className="stack s4" style={{ maxWidth: 760 }}>{children}</div>
+    </>
+  );
+}
+
+// ── navigation ────────────────────────────────────────────────────────────
+
+function NavigationSettings() {
+  const data = useData();
+  const act = useActions();
+  const saved = data.nav ?? DEFAULT_NAV;
+  const order = [...saved.order.filter((k) => k in NAV_META), ...NAV_ITEMS.filter((k) => !saved.order.includes(k))];
+  const set = (patch: Partial<NavPrefs>) => act.setNav({ order, hidden: saved.hidden, tabs: saved.tabs, ...patch });
+  const move = (i: number, dir: -1 | 1) => {
+    const next = [...order];
+    const j = i + dir;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    set({ order: next });
+  };
+  const toggleTab = (k: string) => {
+    const tabs = saved.tabs.includes(k) ? saved.tabs.filter((t) => t !== k) : [...saved.tabs, k];
+    if (tabs.length > 4 || tabs.length < 1) return;
+    set({ tabs: order.filter((x) => tabs.includes(x)) });
+  };
+  return (
+    <>
+      <Panel title="Sections" sub="The order they appear in the sidebar, and which to show. Hidden ones are still in search (⌘K).">
+        <ul className="nav-arrange">
+          {order.map((k, i) => {
+            const m = NAV_META[k]!;
+            const hidden = saved.hidden.includes(k);
+            const tab = saved.tabs.includes(k);
+            return (
+              <li key={k} className={hidden ? 'hidden' : ''}>
+                <span className="na-ic">{m.icon}</span>
+                <b>{m.label}</b>
+                <button className={`na-tab ${tab ? 'on' : ''}`} aria-pressed={tab} onClick={() => toggleTab(k)} disabled={!tab && saved.tabs.length >= 4} title={tab ? 'In the phone tab bar' : 'Add to the phone tab bar'}>
+                  <Smartphone aria-hidden /><span className="hide-phone">{tab ? 'Phone tab' : 'Add tab'}</span>
+                </button>
+                <button className="icon-btn sm" aria-label={hidden ? `Show ${m.label}` : `Hide ${m.label}`} onClick={() => set({ hidden: hidden ? saved.hidden.filter((x) => x !== k) : [...saved.hidden, k] })}>
+                  {hidden ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+                </button>
+                <button className="icon-btn sm" aria-label={`Move ${m.label} up`} disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp aria-hidden /></button>
+                <button className="icon-btn sm" aria-label={`Move ${m.label} down`} disabled={i === order.length - 1} onClick={() => move(i, 1)}><ArrowDown aria-hidden /></button>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="dim small">The phone tab bar holds up to four sections ({saved.tabs.length} chosen); everything else is under More.</p>
+        <div className="form-actions"><Button variant="ghost" onClick={() => act.setNav(DEFAULT_NAV)}>Back to the original</Button></div>
+      </Panel>
     </>
   );
 }

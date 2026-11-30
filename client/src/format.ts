@@ -48,3 +48,54 @@ export function deviceName(ua: string): string {
 }
 
 export const initials = (s: string) => s.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '·';
+
+// ── task dates ────────────────────────────────────────────────────────────
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function dayDiff(a: string, b: string): number {
+  const pa = parts(a), pb = parts(b);
+  return Math.round((Date.UTC(pa.y, pa.m - 1, pa.d) - Date.UTC(pb.y, pb.m - 1, pb.d)) / 86_400_000);
+}
+
+/** "Today", "Tomorrow", "Yesterday", "Fri" (this week), "Dec 12", "Dec 12, 2027". */
+export function dayLabel(date: string, today: string): string {
+  const diff = dayDiff(date, today);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  if (diff === -1) return 'Yesterday';
+  const { y, m, d } = parts(date);
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  if (diff > 1 && diff < 7) return DAYS[wd]!;
+  return `${MONTHS[m - 1]} ${d}${y !== parts(today).y ? `, ${y}` : ''}`;
+}
+
+/** "Tomorrow", "Friday, Dec 12" — for headings. */
+export function dayHeading(date: string, today: string): string {
+  const diff = dayDiff(date, today);
+  const { y, m, d } = parts(date);
+  const wd = DAYS_LONG[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]!;
+  const rest = `${MONTHS[m - 1]} ${d}${y !== parts(today).y ? `, ${y}` : ''}`;
+  if (diff === 0) return `Today · ${wd}, ${rest}`;
+  if (diff === 1) return `Tomorrow · ${wd}, ${rest}`;
+  return `${wd}, ${rest}`;
+}
+
+/** "3 PM", "3:30 PM" */
+export function timeLabel(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number) as [number, number];
+  return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** "Fri 3 PM", "Today", "Dec 12" */
+export function whenLabel(date: string, time: string | null, today: string): string {
+  return time ? `${dayLabel(date, today)} ${timeLabel(time)}` : dayLabel(date, today);
+}
+
+export function minutesLabel(min: number): string {
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60), m = min % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}

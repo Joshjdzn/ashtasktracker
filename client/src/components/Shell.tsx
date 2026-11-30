@@ -1,14 +1,33 @@
 // The app frame: an inset sidebar on desktop (collapsible with "["), and on a
-// phone a top bar plus a bottom tab bar within thumb reach. Only sections that
-// work appear: later phases add theirs to NAV.
+// phone a top bar, a bottom tab bar within thumb reach and a + button for
+// quick add. The sections, their order and the four phone tabs are yours to
+// arrange (Settings → Navigation). Below the sections: your pinned views and
+// active projects, so most places are one click away.
+//
+// Keys: q add · ⌘K or / search · g then t/i/u/a/p/r go to a section ·
+// ⌘Z undo · [ sidebar · ? all shortcuts.
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
-import { CalendarCheck2, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Sparkles } from 'lucide-react';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import {
+  Archive, CalendarCheck2, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Inbox, Keyboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
+  PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Search, Settings, Sparkles, Users,
+} from 'lucide-react';
 import type { Bootstrap } from '../../../shared/api';
+import { DEFAULT_NAV, NAV_ITEMS } from '../../../shared/tasks/model';
+import { todayModel } from '../../../shared/tasks/state';
 import { api, queryClient } from '../api';
 import { initials } from '../format';
-import { useOnline } from './ui';
+import { useActions } from '../store/actions';
+import { StoreProvider, useData, useDay, useStore, useSyncState } from '../store/react';
+import { activeProjects, liveTasks, tasksByProject, viewList } from '../store/select';
+import { BulkBar } from './BulkBar';
+import { Conflicts } from './Conflicts';
+import { PaletteProvider, useOpenPalette } from './Palette';
+import { QuickAddProvider, useQuickAdd } from './QuickAdd';
+import { SelectionProvider } from './Selection';
+import { TaskPanel } from './TaskDetail';
+import { Button, Dialog, useOnline } from './ui';
 
 const BootCtx = createContext<Bootstrap | null>(null);
 export function useBoot(): Bootstrap {
@@ -17,11 +36,18 @@ export function useBoot(): Bootstrap {
   return b;
 }
 
-interface NavItem { to: string; label: string; icon: ReactNode; end?: boolean }
-const NAV: NavItem[] = [
-  { to: '/', label: 'Today', icon: <CalendarCheck2 aria-hidden />, end: true },
-];
-const FOOT: NavItem[] = [
+/** Every section you can put in the sidebar and tab bar. */
+export const NAV_META: Record<string, { label: string; to: string; icon: ReactNode; end?: boolean; key?: string }> = {
+  today: { label: 'Today', to: '/', icon: <CalendarCheck2 aria-hidden />, end: true, key: 't' },
+  inbox: { label: 'Inbox', to: '/inbox', icon: <Inbox aria-hidden />, key: 'i' },
+  upcoming: { label: 'Upcoming', to: '/upcoming', icon: <CalendarRange aria-hidden />, key: 'u' },
+  tasks: { label: 'All tasks', to: '/tasks', icon: <ListTodo aria-hidden />, key: 'a' },
+  projects: { label: 'Projects', to: '/projects', icon: <FolderKanban aria-hidden />, key: 'p' },
+  areas: { label: 'Areas', to: '/areas', icon: <LayoutGrid aria-hidden /> },
+  people: { label: 'People', to: '/people', icon: <Users aria-hidden />, key: 'o' },
+  archive: { label: 'Archive', to: '/archive', icon: <Archive aria-hidden />, key: 'r' },
+};
+const FOOT = [
   { to: '/whats-new', label: 'What’s new', icon: <Sparkles aria-hidden /> },
   { to: '/settings', label: 'Settings', icon: <Settings aria-hidden /> },
 ];
@@ -35,64 +61,213 @@ export async function signOut() {
 }
 
 export function AppShell({ boot }: { boot: Bootstrap }) {
+  return (
+    <BootCtx.Provider value={boot}>
+      <StoreProvider userId={boot.me.id}>
+        <SelectionProvider>
+          <QuickAddProvider>
+            <PaletteProvider>
+              <Frame />
+            </PaletteProvider>
+          </QuickAddProvider>
+        </SelectionProvider>
+      </StoreProvider>
+    </BootCtx.Provider>
+  );
+}
+
+function useNav() {
+  const data = useData();
+  const nav = data.nav ?? DEFAULT_NAV;
+  const known = (k: string) => k in NAV_META;
+  const order = [...nav.order.filter(known), ...NAV_ITEMS.filter((k) => !nav.order.includes(k))];
+  return { items: order.filter((k) => !nav.hidden.includes(k)), tabs: nav.tabs.filter(known).slice(0, 4) };
+}
+
+function useCounts() {
+  const data = useData();
+  const day = useDay();
+  const m = todayModel(liveTasks(data), day);
+  return { today: m.counts.overdue + m.must.length + m.now.length, inbox: liveTasks(data).filter((t) => t.status === 'inbox').length, overdue: m.counts.overdue };
+}
+
+function Frame() {
+  const boot = useBoot();
+  const store = useStore();
+  const sync = useSyncState();
   const online = useOnline();
+  const data = useData();
+  const act = useActions();
+  const quick = useQuickAdd();
+  const palette = useOpenPalette();
+  const navigate = useNavigate();
+  const { items, tabs } = useNav();
+  const counts = useCounts();
+  const [more, setMore] = useState(false);
+  const [help, setHelp] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(COLLAPSE_KEY) === 'collapsed'; } catch { return false; }
   });
   useEffect(() => {
     try { localStorage.setItem(COLLAPSE_KEY, collapsed ? 'collapsed' : 'open'); } catch { /* private mode */ }
   }, [collapsed]);
+
+  // keys that work everywhere (except while typing)
   useEffect(() => {
+    let g = 0;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.key !== '[' || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
-      setCollapsed((c) => !c);
+      const typing = !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); act.undo(); return; }
+      if (typing || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+      if (e.key === '[') setCollapsed((c) => !c);
+      else if (e.key === '?') setHelp(true);
+      else if (e.key === 'g') g = Date.now();
+      else if (Date.now() - g < 1200) {
+        const hit = Object.values(NAV_META).find((m) => m.key === e.key);
+        if (hit) { e.preventDefault(); navigate(hit.to); }
+        g = 0;
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [act, navigate]);
+
+  const leave = async () => {
+    if (sync.pending > 0 && !leaving) { setLeaving(true); return; }
+    await store.clear();
+    await signOut();
+  };
 
   const name = boot.me.displayName || boot.me.email;
+  const status = !online || sync.offline ? `Offline${sync.pending ? ` · ${sync.pending} to save` : ''}` : sync.pending ? 'Saving…' : 'All saved';
+  const badge = (k: string) => (k === 'inbox' && counts.inbox ? counts.inbox : k === 'today' && counts.today ? counts.today : null);
+  const views = viewList(data).filter((v) => v.pinned);
+  const projects = activeProjects(data).filter((p) => p.status !== 'on_hold').slice(0, 12);
+  const byProject = tasksByProject(data);
+
   return (
-    <BootCtx.Provider value={boot}>
-      <div className={`app ${collapsed ? 'collapsed' : ''}`}>
-        <aside className="sidebar" aria-label="Main">
-          <div className="rail">
-            <NavLink to="/" className="wordmark" aria-label="Ash Tasks: Today">ash<span className="full">/tasks</span></NavLink>
-            <nav className="nav" aria-label="Sections">
-              {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.end} title={n.label}>{n.icon}<span className="label">{n.label}</span></NavLink>)}
-            </nav>
-            <div className="side-foot">
-              <nav className="nav" aria-label="More">
-                {FOOT.map((n) => <NavLink key={n.to} to={n.to} title={n.label}>{n.icon}<span className="label">{n.label}</span></NavLink>)}
-              </nav>
-              <div className="me-card">
-                <span className="avatar" aria-hidden>{initials(name)}</span>
-                <span className="who"><b>{name}</b><span>{!online ? 'Offline' : boot.me.displayName ? boot.me.email : 'Signed in'}</span></span>
-              </div>
-              <button className="collapse-btn" onClick={() => void signOut()}><LogOut aria-hidden /><span className="label">Sign out</span></button>
-              <button className="collapse-btn" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? 'Show the sidebar' : 'Hide the sidebar'} title="Toggle the sidebar ( [ )">
-                {collapsed ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}<span className="label">Hide sidebar</span>
-              </button>
-            </div>
+    <div className={`app ${collapsed ? 'collapsed' : ''}`}>
+      <aside className="sidebar" aria-label="Main">
+        <div className="rail">
+          <NavLink to="/" className="wordmark" aria-label="Ash Tasks: Today">ash<span className="full">/tasks</span></NavLink>
+          <div className="rail-actions">
+            <Button variant="primary block" icon={<Plus aria-hidden />} onClick={() => quick.open()} title="New task (q)" aria-label="New task"><span className="label">New task</span></Button>
+            <button className="search-btn" onClick={palette} title="Search (⌘K)"><Search aria-hidden /><span className="label">Search</span><kbd className="label">⌘K</kbd></button>
           </div>
-        </aside>
-
-        <div>
-          <header className="mobile-bar">
-            <NavLink to="/" className="wordmark" aria-label="Ash Tasks: Today">ash<span>/tasks</span></NavLink>
-            <div className="end">{!online && <span className="offline-chip"><i aria-hidden />Offline</span>}</div>
-          </header>
-          <main className="page-main" id="main">
-            <Outlet />
-          </main>
+          <nav className="nav" aria-label="Sections">
+            {items.map((k) => {
+              const m = NAV_META[k]!;
+              const n = badge(k);
+              return <NavLink key={k} to={m.to} end={m.end} title={m.label}>{m.icon}<span className="label">{m.label}</span>{n ? <span className={`count ${k === 'today' && counts.overdue ? 'hot' : ''}`}>{n}</span> : null}</NavLink>;
+            })}
+          </nav>
+          {views.length > 0 && (
+            <>
+              <div className="nav-label">Views</div>
+              <nav className="nav small" aria-label="Views">
+                {views.map((v) => <NavLink key={String(v.id)} to={`/views/${String(v.id)}`} title={v.name}><Filter aria-hidden /><span className="label">{v.name}</span></NavLink>)}
+              </nav>
+            </>
+          )}
+          {projects.length > 0 && (
+            <>
+              <div className="nav-label">Projects</div>
+              <nav className="nav small" aria-label="Projects">
+                {projects.map((p) => {
+                  const list = byProject.get(String(p.id)) ?? [];
+                  const open = list.filter((t) => !t.completedAt).length;
+                  return <NavLink key={String(p.id)} to={`/projects/${String(p.id)}`} title={p.name}><Folder aria-hidden /><span className="label">{p.name}</span>{open ? <span className="count dim">{open}</span> : null}</NavLink>;
+                })}
+              </nav>
+            </>
+          )}
+          <div className="side-foot">
+            <nav className="nav" aria-label="More">
+              {FOOT.map((n) => <NavLink key={n.to} to={n.to} title={n.label}>{n.icon}<span className="label">{n.label}</span></NavLink>)}
+            </nav>
+            <div className="me-card">
+              <span className="avatar" aria-hidden>{initials(name)}</span>
+              <span className="who"><b>{name}</b><span className={`sync ${!online || sync.offline ? 'off' : sync.pending ? 'busy' : ''}`}>{status}</span></span>
+            </div>
+            <button className="collapse-btn" onClick={() => void leave()}><LogOut aria-hidden /><span className="label">Sign out</span></button>
+            <button className="collapse-btn" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? 'Show the sidebar' : 'Hide the sidebar'} title="Toggle the sidebar ( [ )">
+              {collapsed ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}<span className="label">Hide sidebar</span>
+            </button>
+          </div>
         </div>
+      </aside>
 
-        <nav className="tabbar" aria-label="Sections">
-          {[...NAV, ...FOOT].map((n) => <NavLink key={n.to} to={n.to} end={n.end}>{n.icon}<span>{n.label}</span></NavLink>)}
-        </nav>
+      <div className="main-col">
+        <header className="mobile-bar">
+          <NavLink to="/" className="wordmark" aria-label="Ash Tasks: Today">ash<span>/tasks</span></NavLink>
+          <div className="end">
+            {(!online || sync.offline) && <span className="offline-chip"><CloudOff aria-hidden />Offline{sync.pending ? ` · ${sync.pending}` : ''}</span>}
+            {online && !sync.offline && sync.pending > 0 && <span className="saving-chip"><RefreshCw aria-hidden />Saving</span>}
+            <button className="icon-btn" onClick={palette} aria-label="Search"><Search aria-hidden /></button>
+          </div>
+        </header>
+        <main className="page-main" id="main">
+          {sync.ready ? <Outlet /> : <FirstLoad offline={!online || sync.offline} />}
+        </main>
       </div>
-    </BootCtx.Provider>
+      <TaskPanel />
+
+      <BulkBar />
+      <Conflicts />
+      <button className="fab" onClick={() => quick.open()} aria-label="New task"><Plus aria-hidden /></button>
+
+      <nav className="tabbar" aria-label="Sections">
+        {tabs.map((k) => {
+          const m = NAV_META[k]!;
+          const n = badge(k);
+          return <NavLink key={k} to={m.to} end={m.end}>{m.icon}<span>{m.label}</span>{n ? <i className="tab-count">{n}</i> : null}</NavLink>;
+        })}
+        <button className={more ? 'active' : ''} onClick={() => setMore(true)} aria-haspopup="dialog"><MenuIcon aria-hidden /><span>More</span></button>
+      </nav>
+
+      <Dialog open={more} onClose={() => setMore(false)} title="Go to">
+        <nav className="more-list" aria-label="All sections" onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setMore(false); }}>
+          {items.filter((k) => !tabs.includes(k)).map((k) => { const m = NAV_META[k]!; return <NavLink key={k} to={m.to} end={m.end}>{m.icon}{m.label}</NavLink>; })}
+          {views.map((v) => <NavLink key={String(v.id)} to={`/views/${String(v.id)}`}><Filter aria-hidden />{v.name}</NavLink>)}
+          {FOOT.map((n) => <NavLink key={n.to} to={n.to}>{n.icon}{n.label}</NavLink>)}
+          <button className="more-out" onClick={() => void leave()}><LogOut aria-hidden />Sign out</button>
+        </nav>
+        <p className="dim small">{name} · {status}</p>
+      </Dialog>
+
+      <Dialog open={leaving} onClose={() => setLeaving(false)} title="Some changes haven’t been saved yet"
+        footer={<><Button onClick={() => setLeaving(false)}>Stay signed in</Button><Button variant="danger" onClick={() => void store.clear().then(signOut)}>Sign out and lose them</Button></>}>
+        <p className="muted">{sync.pending} change{sync.pending === 1 ? '' : 's'} on this device {sync.pending === 1 ? 'hasn’t' : 'haven’t'} reached the server, because it can’t be reached right now. Signing out removes this device’s copy, including {sync.pending === 1 ? 'that change' : 'those changes'}. Stay signed in and they’ll save when you’re back online.</p>
+      </Dialog>
+
+      <Dialog open={help} onClose={() => setHelp(false)} title="Keyboard shortcuts" footer={<Button onClick={() => setHelp(false)}>Close</Button>}>
+        <dl className="keys">
+          <dt><kbd>q</kbd></dt><dd>Add a task (paste a list to add many)</dd>
+          <dt><kbd>⌘K</kbd> <kbd>/</kbd></dt><dd>Search, or go anywhere</dd>
+          <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Move down and up a list</dd>
+          <dt><kbd>Enter</kbd></dt><dd>Open the task</dd>
+          <dt><kbd>d</kbd></dt><dd>Done (or not done)</dd>
+          <dt><kbd>t</kbd> <kbd>m</kbd> <kbd>s</kbd></dt><dd>Today, tomorrow, someday</dd>
+          <dt><kbd>x</kbd></dt><dd>Select (then change many at once)</dd>
+          <dt><kbd>⌫</kbd></dt><dd>Move to the trash</dd>
+          <dt><kbd>⌘Z</kbd></dt><dd>Undo</dd>
+          <dt><kbd>g</kbd> then <kbd>t</kbd> <kbd>i</kbd> <kbd>u</kbd> <kbd>a</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>r</kbd></dt><dd>Today, Inbox, Upcoming, All tasks, Projects, People, Archive</dd>
+          <dt><kbd>[</kbd></dt><dd>Hide or show the sidebar</dd>
+        </dl>
+        <p className="dim small"><Keyboard aria-hidden className="ic-sm" /> Shortcuts don’t fire while you’re typing.</p>
+      </Dialog>
+    </div>
+  );
+}
+
+function FirstLoad({ offline }: { offline: boolean }) {
+  return (
+    <div className="empty" style={{ minHeight: 360 }}>
+      {offline ? <CloudOff aria-hidden /> : <RefreshCw className="spin" aria-hidden />}
+      <b>{offline ? 'You’re offline' : 'Getting your tasks…'}</b>
+      <p>{offline ? 'This device doesn’t have a copy of your tasks yet. Connect once and they’ll be here offline from then on.' : 'This is the first time on this device; after this it opens instantly, even offline.'}</p>
+    </div>
   );
 }

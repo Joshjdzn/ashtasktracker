@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 2,
+    date: '2026-11-30',
+    title: 'Tasks are here',
+    body:
+      'Add a task from anywhere with q or the + button, typed the way you’d say it (“call @Sam tomorrow 3pm #home”), or paste a whole list. Today sorts your day into Now, Must do, Could do and Waiting on others. Projects with sections, areas, tags, people and promises, checklists and subtasks, separate dates for when, the deadline and available-from, filters you can save as views, search (⌘K), history, and Undo for everything. It all works offline and saves when you’re back.',
+  },
+  {
     id: 1,
     date: '2026-11-30',
     title: 'Ash Tasks is set up',

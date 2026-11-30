@@ -59,7 +59,7 @@ test('devices list this browser, and backups list the startup snapshot', async (
   await expect(page.getByText('You made it').first()).toBeVisible();
 });
 
-test('is installable, and opens offline with a clear offline state', async ({ page, context }) => {
+test('is installable, and opens offline from this device’s copy', async ({ page, context }) => {
   await page.goto('/');
   const manifest = await (await page.request.get('/manifest.webmanifest')).json();
   expect(manifest).toMatchObject({ name: 'Ash Tasks', display: 'standalone', start_url: '/' });
@@ -68,12 +68,14 @@ test('is installable, and opens offline with a clear offline state', async ({ pa
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await page.reload();
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await expect(page.locator('.me-card .sync')).toHaveText('All saved');
 
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByText('You’re offline')).toBeVisible();
-  await expect(page.locator('.wordmark').first()).toBeVisible();
+  // the app opens with this device's copy, and says it's offline
+  await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
+  await expect(page.locator('.me-card .sync')).toContainText('Offline');
   // back online: it reconnects by itself (no button press needed)
   await context.setOffline(false);
-  await expect(page.getByRole('heading', { name: 'Today' })).toBeVisible();
+  await expect(page.locator('.me-card .sync')).toHaveText('All saved');
 });

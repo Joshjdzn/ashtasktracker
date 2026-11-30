@@ -6,8 +6,9 @@ async function noSidewaysScroll(page: Page) {
   expect(scroll).toBeLessThanOrEqual(width);
 }
 
-test('Today, Settings and their pages fit the phone, with a thumb-reach tab bar', async ({ page }) => {
-  for (const path of ['/', '/settings', '/settings/profile', '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new']) {
+test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) => {
+  for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',
+    '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new']) {
     await page.goto(path);
     await expect(page.locator('h1')).toBeVisible();
     await noSidewaysScroll(page);
@@ -22,7 +23,10 @@ test('Today, Settings and their pages fit the phone, with a thumb-reach tab bar'
     expect(b!.height).toBeGreaterThanOrEqual(44);
     expect(b!.width).toBeGreaterThanOrEqual(44);
   }
-  await tabs.getByRole('link', { name: 'Settings' }).tap();
+  // four sections, and everything else under More
+  await expect(tabs.getByRole('link')).toHaveCount(4);
+  await tabs.getByRole('button', { name: 'More' }).tap();
+  await page.getByRole('dialog', { name: 'Go to' }).getByRole('link', { name: 'Settings' }).tap();
   await expect(page).toHaveURL(/\/settings$/);
   for (const btn of await page.locator('main .btn, main .set-menu a').all()) {
     const b = await btn.boundingBox();
@@ -41,4 +45,60 @@ test('the sign-in page fits the phone', async ({ browser }) => {
     expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
   await ctx.close();
+});
+
+const row = (page: Page, title: string) => page.locator('main').getByRole('listitem', { name: title });
+
+test('capture with the + button, open a task full screen, and go back', async ({ page }) => {
+  await page.goto('/');
+  const fab = page.getByRole('button', { name: 'New task' }).last();
+  const fb = (await fab.boundingBox())!;
+  expect(fb.width).toBeGreaterThanOrEqual(44);
+  await fab.tap();
+  const box = page.getByRole('dialog', { name: 'Add a task' }).getByRole('textbox', { name: 'New task' });
+  await box.fill('Text Sam the new address');
+  await box.press('Enter');
+  await page.getByRole('dialog', { name: 'Add a task' }).press('Escape');
+  const r = row(page, 'Text Sam the new address');
+  await expect(r).toBeVisible();
+  const check = r.getByRole('button', { name: /Mark done/ });
+  const cb = (await check.boundingBox())!;
+  expect(cb.width).toBeGreaterThanOrEqual(44);
+  expect(cb.height).toBeGreaterThanOrEqual(44);
+  await r.tap();
+  const panel = page.getByRole('complementary', { name: 'Task' });
+  await expect(panel.getByRole('textbox', { name: 'Title' })).toHaveValue('Text Sam the new address');
+  const pb = (await panel.boundingBox())!;
+  expect(pb.width).toBe(390); // the whole screen
+  await noSidewaysScroll(page);
+  await page.goBack();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
+});
+
+test('a long press selects; the bulk bar moves several tasks at once', async ({ page }) => {
+  await page.goto('/inbox');
+  for (const t of ['Hang the mirror', 'Fix the squeaky door']) {
+    await page.getByRole('button', { name: 'New task' }).last().tap();
+    const box = page.getByRole('dialog', { name: 'Add a task' }).getByRole('textbox', { name: 'New task' });
+    await box.fill(t);
+    await box.press('Enter');
+    await page.getByRole('dialog', { name: 'Add a task' }).press('Escape');
+  }
+  const longPress = async (title: string) => {
+    await row(page, title).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
+    await page.waitForTimeout(600);
+    await row(page, title).dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true });
+  };
+  await longPress('Hang the mirror');
+  // with something selected, a tap selects too
+  await row(page, 'Fix the squeaky door').tap();
+  const bar = page.getByRole('toolbar', { name: '2 selected' });
+  await expect(bar).toBeVisible();
+  await noSidewaysScroll(page);
+  await bar.getByRole('button', { name: 'Tomorrow' }).tap();
+  await expect(page.getByRole('status').getByText('Moved to Tomorrow: 2 tasks')).toBeVisible();
+  await expect(row(page, 'Hang the mirror')).toHaveCount(0);
+  await page.goto('/upcoming');
+  await expect(row(page, 'Fix the squeaky door')).toBeVisible();
 });

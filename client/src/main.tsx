@@ -14,14 +14,32 @@ import { Button, Empty, ErrorState, Loading, ToastProvider } from './components/
 import { ReauthProvider } from './reauth';
 import { SignIn } from './pages/SignIn';
 import { TodayPage } from './pages/Today';
+import { InboxPage } from './pages/Inbox';
+import { UpcomingPage } from './pages/Upcoming';
+import { TasksPage, ViewPage } from './pages/Tasks';
+import { ProjectPage, ProjectsPage } from './pages/Projects';
+import { AreaPage, AreasPage } from './pages/Areas';
+import { PeoplePage, PersonPage } from './pages/People';
+import { ArchivePage } from './pages/Archive';
 import { SettingsPage } from './pages/Settings';
 import { WhatsNewPage } from './pages/WhatsNew';
+
+// The last profile this device saw, so the app can open offline (with this
+// device's copy of your tasks). Holds your name, email and time settings only.
+const BOOT_KEY = 'at.boot';
+function cachedBoot(): Bootstrap | null {
+  try { const v = localStorage.getItem(BOOT_KEY); return v ? (JSON.parse(v) as Bootstrap) : null; } catch { return null; }
+}
+function keepBoot(b: Bootstrap | null) {
+  try { if (b) localStorage.setItem(BOOT_KEY, JSON.stringify(b)); else localStorage.removeItem(BOOT_KEY); } catch { /* private mode */ }
+}
 
 function Gate() {
   const status = useQuery({ queryKey: ['auth-status'], queryFn: () => api<AuthStatus>('/api/auth/status'), staleTime: Infinity, retry: false });
   const signedIn = status.data?.stage === 'signed_in';
   const boot = useQuery({ queryKey: ['bootstrap'], queryFn: () => api<Bootstrap>('/api/bootstrap'), enabled: signedIn, refetchInterval: 60_000 });
 
+  useEffect(() => { if (boot.data) keepBoot(boot.data); }, [boot.data]);
   useEffect(() => {
     const lost = () => { queryClient.removeQueries({ queryKey: ['bootstrap'] }); void status.refetch(); };
     const back = () => void status.refetch();
@@ -31,8 +49,12 @@ function Gate() {
   }, [status]);
 
   if (status.isPending) return <Loading label="Opening Ash Tasks…" height={480} />;
+  const offlineNow = (e: unknown) => e instanceof ApiError && (e.code === 'offline' || e.status >= 502);
+  // offline, but this device has been used before: open with its copy
+  const saved = cachedBoot();
+  if (saved && ((status.error && offlineNow(status.error)) || (signedIn && boot.error && offlineNow(boot.error)))) return <App boot={saved} />;
   if (status.error) {
-    const offline = status.error instanceof ApiError && status.error.code === 'offline';
+    const offline = offlineNow(status.error);
     return (
       <div className="login"><div className="login-card">
         <div className="wordmark">ash<span>/tasks</span></div>
@@ -44,14 +66,28 @@ function Gate() {
       </div></div>
     );
   }
-  if (!signedIn) return <SignIn status={status.data} onDone={() => void status.refetch()} />;
-  if (boot.isPending) return <Loading height={480} />;
+  if (!signedIn) { keepBoot(null); return <SignIn status={status.data} onDone={() => void status.refetch()} />; }
+  if (boot.isPending) return saved ? <App boot={saved} /> : <Loading height={480} />;
   if (boot.error) return <ErrorState error={boot.error} retry={() => void boot.refetch()} />;
+  return <App boot={boot.data} />;
+}
 
+function App({ boot }: { boot: Bootstrap }) {
   return (
     <Routes>
-      <Route element={<AppShell boot={boot.data} />}>
+      <Route element={<AppShell boot={boot} />}>
         <Route index element={<TodayPage />} />
+        <Route path="inbox" element={<InboxPage />} />
+        <Route path="upcoming" element={<UpcomingPage />} />
+        <Route path="tasks" element={<TasksPage />} />
+        <Route path="views/:id" element={<ViewPage />} />
+        <Route path="projects" element={<ProjectsPage />} />
+        <Route path="projects/:id" element={<ProjectPage />} />
+        <Route path="areas" element={<AreasPage />} />
+        <Route path="areas/:id" element={<AreaPage />} />
+        <Route path="people" element={<PeoplePage />} />
+        <Route path="people/:id" element={<PersonPage />} />
+        <Route path="archive" element={<ArchivePage />} />
         <Route path="settings/*" element={<SettingsPage />} />
         <Route path="whats-new" element={<WhatsNewPage />} />
         <Route path="*" element={<Empty title="That page doesn’t exist" action={<Link className="btn" to="/">Go to Today</Link>} />} />
