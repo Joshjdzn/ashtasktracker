@@ -89,7 +89,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 
   const publicUrl = get('PUBLIC_URL') ?? null;
   if (publicUrl && !/^https?:\/\/[^\s/]+/.test(publicUrl)) problems.push('PUBLIC_URL must be a full URL, like https://tasks.example.com.');
-  if (production && !publicUrl) problems.push('PUBLIC_URL is required in production.');
+  // needed from Phase 3 (push) and Phase 6 (Google sign-in); until then a first deploy shouldn't wait on a domain
+  if (production && !publicUrl) warnings.push('PUBLIC_URL is not set. Set it to the address you use before turning on notifications or Google Calendar.');
 
   const defaultTz = get('DEFAULT_TZ') ?? 'America/New_York';
   if (!isValidZone(defaultTz)) problems.push(`DEFAULT_TZ "${defaultTz}" isn't a time zone (use a name like America/New_York).`);

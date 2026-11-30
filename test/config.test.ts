@@ -11,8 +11,16 @@ describe('configuration', () => {
     } catch (err) {
       expect(err).toBeInstanceOf(ConfigError);
       const msg = (err as Error).message;
-      for (const name of ['DATABASE_URL', 'SESSION_SECRET', 'BACKUP_ENCRYPTION_KEY', 'PUBLIC_URL']) expect(msg).toContain(name);
+      for (const name of ['DATABASE_URL', 'SESSION_SECRET', 'BACKUP_ENCRYPTION_KEY']) expect(msg).toContain(name);
     }
+  });
+  it('starts in production with just the five Phase 0 variables, warning about PUBLIC_URL', () => {
+    const c = loadConfig({
+      NODE_ENV: 'production', DATABASE_URL: 'postgres://x', SESSION_SECRET: 'z'.repeat(64), STATIC_DIR: '',
+      BACKUP_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'), OWNER_EMAIL: 'me@example.com', OWNER_PASSWORD: 'a long passphrase here',
+    });
+    expect(c.publicUrl).toBeNull();
+    expect(c.warnings.join(' ')).toMatch(/PUBLIC_URL/);
   });
   it('accepts a complete production configuration', () => {
     const c = loadConfig({

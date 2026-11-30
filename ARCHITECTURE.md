@@ -340,7 +340,7 @@ fails if the code reads one that isn't listed.
 | `SESSION_SECRET` | production | ≥ 32 chars; signs nothing directly, but derives the sealing key |
 | `OWNER_EMAIL`, `OWNER_PASSWORD` | first start | Create the one account |
 | `BACKUP_ENCRYPTION_KEY` | production | 32 bytes, base64 (`openssl rand -base64 32`) |
-| `PUBLIC_URL` | production | OAuth redirects, push, links in notifications |
+| `PUBLIC_URL` | from Phase 3 | OAuth redirects, push, links in notifications (a warning until set) |
 | `BACKUP_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_PREFIX` | for off-site | S3-compatible storage |
 | `OWNER_PASSWORD_RESET` | recovery only | See §6 |
 | `DEFAULT_TZ` | no | `America/New_York` |
@@ -362,7 +362,7 @@ settable in Settings, where they're stored sealed.
 - **Concurrency** (real Postgres only): two processes, one job run per key.
 - **E2E:** sign-in, TOTP enrolment, settings, phone layout, design tokens, no
   external requests, PWA shell offline.
-- **Deploy:** Railway (`railway.json`): `npm ci && npm run build`, then
+- **Deploy:** Railway (`railway.json`): Nixpacks installs, `npm run build`, then
   `npm start`. Migrations and the startup backup run before listening, and
   `/healthz` gates traffic.
 
