@@ -171,3 +171,34 @@ describe('password and recovery', () => {
     await t.app.close(); await t.db.close();
   });
 });
+
+describe('trusted devices', () => {
+  it('keep a trusted device signed in for a year from its last use, and anything else for 12 hours', async () => {
+    const t = await testApp();
+    const { secret } = await signInFully(t); // signInFully keeps the default: trusted
+    const trusted = await t.db.one<{ days: number; trusted: boolean }>(`SELECT trusted, extract(epoch FROM expires_at - now()) / 86400 AS days FROM sessions ORDER BY created_at DESC LIMIT 1`);
+    expect(trusted?.trusted).toBe(true);
+    expect(trusted!.days).toBeGreaterThan(364);
+
+    const login = await call(t.app, { url: '/api/auth/login', body: { ...OWNER, remember: false } });
+    expect(String(login.headers['set-cookie'])).toMatch(/Max-Age=43200/);
+    await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, secret) }, cookie: login.cookie });
+    const brief = await t.db.one<{ hours: number; trusted: boolean }>(`SELECT trusted, extract(epoch FROM expires_at - now()) / 3600 AS hours FROM sessions ORDER BY created_at DESC LIMIT 1`);
+    expect(brief?.trusted).toBe(false);
+    expect(brief!.hours).toBeLessThanOrEqual(12);
+
+    await t.app.close(); await t.db.close();
+  });
+
+  it('slides the session and refreshes the cookie when the trusted device comes back', async () => {
+    const t = await testApp();
+    const { cookie } = await signInFully(t);
+    await t.db.query(`UPDATE sessions SET last_seen_at = now() - interval '200 days', expires_at = now() + interval '165 days'`);
+    const res = await call(t.app, { url: '/api/bootstrap', cookie });
+    expect(res.status).toBe(200);
+    expect(String(res.headers['set-cookie'])).toMatch(/Max-Age=31536000/);
+    const row = await t.db.one<{ days: number }>(`SELECT extract(epoch FROM expires_at - now()) / 86400 AS days FROM sessions`);
+    expect(row!.days).toBeGreaterThan(364);
+    await t.app.close(); await t.db.close();
+  });
+});

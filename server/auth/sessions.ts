@@ -7,8 +7,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db/db';
 import type { SessionInfo } from '../../shared/api';
 
-export const SESSION_DAYS = 30;
+/** A trusted device stays signed in this long after its last use; any other session, UNTRUSTED_HOURS. */
+export const TRUSTED_DAYS = 365;
+export const UNTRUSTED_HOURS = 12;
 export const REAUTH_MINUTES = 10;
+export const sessionMaxAgeSeconds = (trusted: boolean) => (trusted ? TRUSTED_DAYS * 86_400 : UNTRUSTED_HOURS * 3_600);
+const LIFETIME = `CASE WHEN trusted THEN make_interval(days => ${TRUSTED_DAYS}) ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END`;
 
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest();
 
@@ -41,23 +45,28 @@ export interface SessionRow {
   last_seen_at: string;
   expires_at: string;
   mfa_at: string | null;
+  trusted: boolean;
 }
 
-export async function createSession(db: Db, userId: number, meta: { ip: string; userAgent: string }): Promise<string> {
+export async function createSession(db: Db, userId: number, meta: { ip: string; userAgent: string; trusted: boolean }): Promise<string> {
   const token = randomBytes(32).toString('base64url');
   await db.query(
-    `INSERT INTO sessions (user_id, token_hash, expires_at, ip, user_agent)
-     VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)`,
-    [userId, tokenHash(token), SESSION_DAYS, meta.ip, meta.userAgent],
+    `INSERT INTO sessions (user_id, token_hash, trusted, expires_at, ip, user_agent)
+     VALUES ($1, $2, $3, now() + CASE WHEN $3 THEN make_interval(days => ${TRUSTED_DAYS}) ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END, $4, $5)`,
+    [userId, tokenHash(token), meta.trusted, meta.ip, meta.userAgent],
   );
   return token;
 }
 
-/** The live session and its user for a cookie token, sliding the expiry forward; null if none. */
-export async function lookupSession(db: Db, token: string | undefined): Promise<{ session: SessionRow; user: UserRow } | null> {
+/**
+ * The live session and its user for a cookie token, sliding the expiry forward
+ * (a trusted device: a year from now; otherwise 12 hours). `slid` says the
+ * cookie should be re-sent so the browser keeps it as long. Null if none.
+ */
+export async function lookupSession(db: Db, token: string | undefined): Promise<{ session: SessionRow; user: UserRow; slid: boolean } | null> {
   if (!token || token.length > 100) return null;
   const row = await db.one<SessionRow & { u: UserRow }>(
-    `SELECT s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at, s.mfa_at, row_to_json(x) AS u
+    `SELECT s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at, s.mfa_at, s.trusted, row_to_json(x) AS u
        FROM sessions s
        JOIN LATERAL (SELECT ${USER_COLUMNS} FROM users u WHERE u.id = s.user_id) x ON true
       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
@@ -65,14 +74,13 @@ export async function lookupSession(db: Db, token: string | undefined): Promise<
   );
   if (!row || row.u.disabled_at) return null;
   // Slide the expiry at most once a minute, so every request doesn't write.
+  let slid = false;
   if (Date.now() - Date.parse(row.last_seen_at) > 60_000) {
-    await db.query(
-      `UPDATE sessions SET last_seen_at = now(), expires_at = now() + make_interval(days => $2) WHERE id = $1`,
-      [row.id, SESSION_DAYS],
-    );
+    await db.query(`UPDATE sessions SET last_seen_at = now(), expires_at = now() + ${LIFETIME} WHERE id = $1`, [row.id]);
+    slid = true;
   }
   const { u, ...session } = row;
-  return { session, user: u };
+  return { session, user: u, slid };
 }
 
 export async function markMfa(db: Db, sessionId: string): Promise<void> {
@@ -96,11 +104,11 @@ export async function revokeOtherSessions(db: Db, userId: number, keepId: string
 }
 
 export async function listSessions(db: Db, userId: number, currentId: string): Promise<SessionInfo[]> {
-  const rows = await db.query<{ id: string; created_at: string; last_seen_at: string; user_agent: string; ip: string }>(
-    `SELECT id, created_at, last_seen_at, user_agent, ip FROM sessions
+  const rows = await db.query<{ id: string; created_at: string; last_seen_at: string; user_agent: string; ip: string; trusted: boolean }>(
+    `SELECT id, created_at, last_seen_at, user_agent, ip, trusted FROM sessions
       WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() AND mfa_at IS NOT NULL
       ORDER BY last_seen_at DESC`,
     [userId],
   );
-  return rows.map((r) => ({ id: r.id, current: r.id === currentId, createdAt: r.created_at, lastSeenAt: r.last_seen_at, userAgent: r.user_agent, ip: r.ip }));
+  return rows.map((r) => ({ id: r.id, current: r.id === currentId, createdAt: r.created_at, lastSeenAt: r.last_seen_at, userAgent: r.user_agent, ip: r.ip, trusted: r.trusted }));
 }

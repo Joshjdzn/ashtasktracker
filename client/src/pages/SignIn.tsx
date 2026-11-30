@@ -24,6 +24,7 @@ export function SignIn({ status, onDone }: { status: AuthStatus; onDone: () => v
 function PasswordStep({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const emailId = useFieldId('email'), pwId = useFieldId('password');
@@ -32,7 +33,7 @@ function PasswordStep({ onDone }: { onDone: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await api('/api/auth/login', { body: { email, password } });
+      await api('/api/auth/login', { body: { email, password, remember } });
       onDone();
     } catch (err) {
       setError(err as ApiError);
@@ -49,6 +50,7 @@ function PasswordStep({ onDone }: { onDone: () => void }) {
       <Field label="Password" htmlFor={pwId} error={error?.fields.password}>
         <input className="input" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} {...fieldProps(pwId, error?.fields.password)} />
       </Field>
+      <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Keep me signed in on this device</label>
       {error && !Object.keys(error.fields).length && <FormError error={error} />}
       <Button type="submit" variant="primary block" busy={busy}>Continue</Button>
     </form>

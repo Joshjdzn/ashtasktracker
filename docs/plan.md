@@ -114,7 +114,7 @@ manifest, icons and an app-shell service worker; CI; Railway config.
 14. **PWA:** the manifest is valid and the service worker installs. With the
     network off, a reload shows the app shell and a clear *offline* state.
 
-**Status: built and verified** (11/30/2026). The results against each criterion:
+**Status: approved** (13 of 14 criteria met; #10 stays open until the real off-site round trip). The results against each criterion:
 
 | # | Result | Evidence |
 |---|---|---|
@@ -127,7 +127,7 @@ manifest, icons and an app-shell service worker; CI; Railway config.
 | 7 | ✅ | `test/guard.test.ts`: a read-scoped token works, is refused elsewhere, and stops working when revoked |
 | 8 | ✅ | `test/undo.test.ts` and e2e: exact undo; a later change to the same field is kept, and the reason is shown |
 | 9 | ✅ | `test/backup.test.ts`: no plaintext; restore deep-equals (plus its own history entry); restore into a new database with different ids; tamper and wrong key refused; safety snapshot first; retention ladder |
-| 10 | ✅ code, ⏳ real bucket | `test/offsite.test.ts` matches the botocore signature exactly; not-configured is recorded as skipped. The real R2 upload is checked once you provide a bucket (§2 #2). |
+| 10 | ⏳ **open** | The code is done (`test/offsite.test.ts` matches the botocore signature exactly; not-configured is recorded as skipped). The criterion stays open until a real encrypted backup has been **uploaded** to your bucket, **downloaded** back, **decrypted**, and **restored** successfully, with the result recorded here (§2 #2). |
 | 11 | ✅ | `test/jobs.test.ts`: one run per period, retry after 15 min, and two real processes on PostgreSQL → one runs, one skips |
 | 12 | ✅ | `e2e/app.spec.ts`: computed tokens equal SCALE's, both fonts load from this site, zero requests to any other host |
 | 13 | ✅ | `e2e/phone.spec.ts`: 390 px, no sideways scroll on every page, tab bar pinned to the bottom, 44 px targets |
@@ -208,7 +208,7 @@ groups and vacation mode · Today with routines in all lanes · the
 
 ### Phase 3: Notifications, PWA and capture from anywhere
 
-**Scope:** reminders, the outbox and dispatcher; **Web Push**, **Discord** and
+**Scope:** **passkeys** (WebAuthn: Face ID / Touch ID as the second factor and quick sign-in on trusted devices; TOTP remains the fallback); reminders, the outbox and dispatcher; **Web Push**, **Discord** and
 the bell; quiet hours, digest and cap; notification actions; the full PWA
 (offline read of the main screens, install prompt with iPhone instructions);
 the iOS Shortcut via API token; the share target.

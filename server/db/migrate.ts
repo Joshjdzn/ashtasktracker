@@ -4,9 +4,11 @@
 
 import type { Db } from './db';
 import m001 from './migrations/001_foundation';
+import m002 from './migrations/002_trusted_devices';
 
 export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   { version: 1, name: 'foundation', sql: m001 },
+  { version: 2, name: 'trusted_devices', sql: m002 },
 ];
 
 /** The newest migration this code knows: recorded in every backup. */

@@ -50,6 +50,8 @@ export interface SessionInfo {
   lastSeenAt: string;
   userAgent: string;
   ip: string;
+  /** "Keep me signed in on this device": signed in for a year from its last use */
+  trusted: boolean;
 }
 
 export interface ApiTokenInfo {

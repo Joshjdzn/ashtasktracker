@@ -194,7 +194,7 @@ function DeviceSettings() {
           <li key={s.id} className={`item ${s.current ? 'edge-mint' : ''}`}>
             <div className="stack s2">
               <span className="title">{deviceName(s.userAgent)}{s.current && <span className="chip mint" style={{ marginLeft: 8 }}>This device</span>}</span>
-              <span className="meta"><span>Active {ago(s.lastSeenAt)}</span><span>Signed in {stamp(s.createdAt, me.currentTz)}</span>{s.ip && <span>{s.ip}</span>}</span>
+              <span className="meta"><span>Active {ago(s.lastSeenAt)}</span><span>{s.trusted ? 'Kept signed in' : 'Signs out after 12 hours idle'}</span><span>Signed in {stamp(s.createdAt, me.currentTz)}</span>{s.ip && <span>{s.ip}</span>}</span>
             </div>
             <div className="side">{!s.current && <Button variant="sm" busy={revoke.isPending && revoke.variables === s.id} onClick={() => revoke.mutate(s.id)}>Sign out</Button>}</div>
           </li>

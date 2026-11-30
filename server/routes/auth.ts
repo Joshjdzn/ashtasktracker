@@ -9,7 +9,7 @@ import { SESSION_COOKIE } from '../../shared/api';
 import type { AppCtx } from '../app';
 import { badRequest, clientIp, parse, unauthorized, userAgent } from '../http';
 import { verifyPassword } from '../auth/password';
-import { createSession, markMfa, SESSION_DAYS, type UserRow } from '../auth/sessions';
+import { createSession, markMfa, sessionMaxAgeSeconds, type UserRow } from '../auth/sessions';
 import { checkThrottle, recordAttempt } from '../auth/throttle';
 import {
   base32Encode, hashRecoveryCode, looksLikeRecoveryCode, matchTotp, newRecoveryCodes, newTotpSecret, otpauthUri,
@@ -17,7 +17,12 @@ import {
 import { requirePartial, requireUser } from '../auth/guard';
 import { newBatch, record } from '../activity/record';
 
-const Login = z.object({ email: z.string().trim().min(1, 'Enter your email.').max(200), password: z.string().min(1, 'Enter your password.').max(200) });
+const Login = z.object({
+  email: z.string().trim().min(1, 'Enter your email.').max(200),
+  password: z.string().min(1, 'Enter your password.').max(200),
+  /** "Keep me signed in on this device" (on unless unticked) */
+  remember: z.boolean().default(true),
+});
 const Code = z.object({ code: z.string().trim().min(1, 'Enter the code.').max(40) });
 
 export function stageOf(req: FastifyRequest): AuthStatus {
@@ -27,8 +32,8 @@ export function stageOf(req: FastifyRequest): AuthStatus {
   return { stage: a.user.totp_enabled_at ? 'needs_code' : 'needs_enrolment', email: a.user.email };
 }
 
-export function setSessionCookie(reply: FastifyReply, token: string, secure: boolean) {
-  void reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: SESSION_DAYS * 86_400 });
+export function setSessionCookie(reply: FastifyReply, token: string, secure: boolean, trusted: boolean) {
+  void reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: sessionMaxAgeSeconds(trusted) });
 }
 
 /** Check a TOTP code (or a recovery code) for a user, consuming it. */
@@ -69,8 +74,8 @@ export function registerAuth(app: FastifyInstance, ctx: AppCtx) {
       throw unauthorized('That email and password don’t match.', 'bad_credentials');
     }
     await recordAttempt(ctx.db, ip, account, true);
-    const token = await createSession(ctx.db, user.id, { ip, userAgent: userAgent(req) });
-    setSessionCookie(reply, token, ctx.secureCookies(req));
+    const token = await createSession(ctx.db, user.id, { ip, userAgent: userAgent(req), trusted: body.remember });
+    setSessionCookie(reply, token, ctx.secureCookies(req), body.remember);
     return { stage: user.totp_enabled_at ? 'needs_code' : 'needs_enrolment' } satisfies AuthStatus;
   });
 

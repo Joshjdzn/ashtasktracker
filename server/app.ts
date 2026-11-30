@@ -18,6 +18,7 @@ import { CSRF_HEADER, SESSION_COOKIE } from '../shared/api';
 import type { Config } from './config';
 import type { Db } from './db/db';
 import { HttpError } from './http';
+import { setSessionCookie } from './routes/auth';
 import { lookupSession } from './auth/sessions';
 import { verifyToken } from './auth/tokens';
 import { sealer, type Sealer } from './crypto/seal';
@@ -84,7 +85,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
     return payload;
   });
 
-  app.addHook('onRequest', async (req) => {
+  app.addHook('onRequest', async (req, reply) => {
     if (!req.url.startsWith('/api/')) return;
     const bearer = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization ?? ''))?.[1]?.trim();
     const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
@@ -102,6 +103,8 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
     const token = req.cookies[SESSION_COOKIE];
     const found = token ? await lookupSession(db, token) : null;
     req.auth = found ? { kind: 'session', session: found.session, user: found.user, token: token! } : null;
+    // the session slid forward: re-send the cookie so the browser keeps it as long
+    if (found?.slid) setSessionCookie(reply, token!, ctx.secureCookies(req), found.session.trusted);
   });
 
   app.setErrorHandler((err, req, reply) => {
