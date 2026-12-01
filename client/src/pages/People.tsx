@@ -7,7 +7,9 @@ import { Link, useParams } from 'react-router-dom';
 import { Users, UserPlus } from 'lucide-react';
 import { CHANNELS, CHANNEL_LABEL, TERMINAL, type Person, type Ref, type Role, type Task } from '../../../shared/tasks/model';
 import { useActions } from '../store/actions';
-import { find, sameRef } from '../store/local';
+import { canon, find, sameRef } from '../store/local';
+import { BUCKETS, BUCKET_LABEL, OWE_SIDE, bucketOf, type Bucket } from '../../../shared/tasks/commitments';
+import { addDays } from '../../../shared/time/civil';
 import { useData, useDay } from '../store/react';
 import { liveTasks, peopleList } from '../store/select';
 import { Lane, Rows } from '../components/Lists';
@@ -18,16 +20,18 @@ import { NameEdit } from './Projects';
 
 const toRef = (s: string): Ref => (/^\d+$/.test(s) ? Number(s) : (s as Ref));
 
+/** Everything between you and one person, each task in exactly one place (shared/tasks/commitments.ts). */
 function between(tasks: Task[], data: ReturnType<typeof useData>, personId: Ref) {
-  const roles = (t: Task) => t.people.filter((p) => sameRef(data, p.personId, personId)).map((p) => p.role);
-  const open = tasks.filter((t) => !TERMINAL.has(t.status) && roles(t).length);
-  return {
-    promised: open.filter((t) => roles(t).includes('promised_to')),
-    asked: open.filter((t) => roles(t).includes('requester') && !roles(t).includes('promised_to')),
-    waiting: open.filter((t) => roles(t).some((r) => r === 'waiting_on' || r === 'responsible')),
-    together: open.filter((t) => roles(t).every((r) => r === 'involved')),
-    done: tasks.filter((t) => t.status === 'done' && roles(t).length),
-  };
+  const id = canon(data, personId);
+  const selfId = [...data.people.values()].find((p) => p.isSelf)?.id ?? null;
+  const by = Object.fromEntries(BUCKETS.map((b) => [b, [] as Task[]])) as Record<Bucket, Task[]>;
+  for (const t of tasks) {
+    if (TERMINAL.has(t.status)) continue;
+    const b = bucketOf({ ...t, people: t.people.map((p) => ({ ...p, personId: canon(data, p.personId) })) }, id, selfId);
+    if (b) by[b].push(t);
+  }
+  const done = tasks.filter((t) => t.status === 'done' && t.people.some((p) => sameRef(data, p.personId, personId)));
+  return { by, done, mine: by.promised.length + by.requested.length + by.for.length, theirs: by.delegated.length + by.owed.length };
 }
 
 export function PeoplePage() {
@@ -59,7 +63,7 @@ export function PeoplePage() {
         <div className="people-grid">
           {people.map((p) => {
             const b = between(live, data, p.id);
-            const owe = b.promised.length + b.asked.length;
+            const owe = b.mine;
             return (
               <Link key={String(p.id)} to={`/people/${String(p.id)}`} className="person-card">
                 <span className="avatar" aria-hidden>{initials(p.name)}</span>
@@ -67,8 +71,9 @@ export function PeoplePage() {
                   <b>{p.name}</b>
                   <span className="pc-meta">
                     {owe > 0 && <span className="mchip pink tnum">You owe {owe}</span>}
-                    {b.waiting.length > 0 && <span className="mchip lavender tnum">Waiting on {b.waiting.length}</span>}
-                    {!owe && !b.waiting.length && <span className="dim">{b.together.length ? `${b.together.length} together` : 'Nothing open'}</span>}
+                    {b.theirs > 0 && <span className="mchip lavender tnum">They owe {b.theirs}</span>}
+                    {b.by.followup.length > 0 && <span className="mchip cyan tnum">Follow up {b.by.followup.length}</span>}
+                    {!owe && !b.theirs && !b.by.followup.length && <span className="dim">{b.by.together.length ? `${b.by.together.length} together` : 'Nothing open'}</span>}
                   </span>
                 </span>
               </Link>
@@ -81,9 +86,11 @@ export function PeoplePage() {
 }
 
 const ROLE_CHOICES: { role: Role; label: string }[] = [
+  { role: 'for', label: 'For them' },
   { role: 'promised_to', label: 'I promised them' },
   { role: 'requester', label: 'They asked me' },
-  { role: 'waiting_on', label: 'I’m waiting on them' },
+  { role: 'responsible', label: 'They’re doing it' },
+  { role: 'waiting_on', label: 'They owe me' },
   { role: 'involved', label: 'Together' },
 ];
 
@@ -94,7 +101,7 @@ export function PersonPage() {
   const act = useActions();
   const p = find(data, data.people, id ? toRef(id) : null);
   const [role, setRole] = useState<Role>('promised_to');
-  const scope = p ? { defaults: { people: [{ personId: p.id, role }], ...(role === 'waiting_on' ? { status: 'waiting' as const } : {}) }, label: `${p.name} · ${ROLE_CHOICES.find((r) => r.role === role)!.label}` } : null;
+  const scope = p ? { defaults: { people: [{ personId: p.id, role }], ...(role === 'waiting_on' || role === 'responsible' ? { followUpDate: addDays(day.today, 2) } : {}) }, label: `${p.name} · ${ROLE_CHOICES.find((r) => r.role === role)!.label}` } : null;
   useCaptureScope(scope);
   const b = useMemo(() => (p ? between(liveTasks(data), data, p.id) : null), [p, data]);
   if (!p || !b || p.deletedAt) return <Empty icon={<Users aria-hidden />} title="That person isn’t here" action={<Link className="btn" to="/people">Everyone</Link>} />;
@@ -106,13 +113,14 @@ export function PersonPage() {
           <div className="seg role-seg" role="radiogroup" aria-label="What kind of task">
             {ROLE_CHOICES.map((r) => <button key={r.role} role="radio" aria-checked={role === r.role} className={role === r.role ? 'on' : ''} onClick={() => setRole(r.role)}>{r.label}</button>)}
           </div>
-          <CaptureBox scope={scope} compact placeholder={role === 'waiting_on' ? `What are you waiting on ${p.name} for?` : role === 'requester' ? `What did ${p.name} ask you?` : role === 'promised_to' ? `What did you promise ${p.name}?` : `What are you doing with ${p.name}?`} />
+          <CaptureBox scope={scope} compact placeholder={role === 'waiting_on' ? `What does ${p.name} owe you?` : role === 'requester' ? `What did ${p.name} ask you?` : role === 'promised_to' ? `What did you promise ${p.name}? (add “by fri”)` : role === 'responsible' ? `What is ${p.name} doing for you?` : role === 'for' ? `What are you doing for ${p.name}?` : `What are you doing with ${p.name}?`} />
         </div>
-        {b.promised.length > 0 && <Lane title="You promised" tone="pink" count={b.promised.length}><Rows tasks={b.promised} day={day} /></Lane>}
-        {b.asked.length > 0 && <Lane title="They asked you" tone="pink" count={b.asked.length}><Rows tasks={b.asked} day={day} /></Lane>}
-        {b.waiting.length > 0 && <Lane title={`Waiting on ${p.name}`} tone="lavender" count={b.waiting.length}><Rows tasks={b.waiting} day={day} /></Lane>}
-        {b.together.length > 0 && <Lane title="Together" count={b.together.length}><Rows tasks={b.together} day={day} /></Lane>}
-        {!b.promised.length && !b.asked.length && !b.waiting.length && !b.together.length && (
+        {BUCKETS.filter((k) => b.by[k].length).map((k) => (
+          <Lane key={k} title={k === 'delegated' ? `${p.name} is doing` : k === 'owed' ? `${p.name} owes you` : BUCKET_LABEL[k]} tone={OWE_SIDE[k] === 'mine' ? 'pink' : OWE_SIDE[k] === 'theirs' ? 'lavender' : k === 'followup' ? 'cyan' : undefined} count={b.by[k].length}>
+            <Rows tasks={b.by[k]} day={day} />
+          </Lane>
+        ))}
+        {BUCKETS.every((k) => !b.by[k].length) && (
           <div className="panel"><Empty title={`Nothing open with ${p.name}`}>Add something above, or type <b>@{p.name.split(' ')[0]}</b> when adding a task anywhere.</Empty></div>
         )}
         {b.done.length > 0 && <Lane title="Done recently" tone="mint" count={b.done.length} collapsible defaultOpen={false}><Rows tasks={b.done} day={day} /></Lane>}

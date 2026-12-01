@@ -11,7 +11,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  AlarmClock, AtSign, CalendarDays, CornerDownLeft, Flag, Folder, Gauge, Hash, Hourglass, ListPlus, MessageCircle, Plus, Sofa, Timer, Undo2, X,
+  AlarmClock, AtSign, CalendarClock, CalendarDays, CornerDownLeft, Flag, Folder, Gauge, Hash, Hourglass, ListPlus, MessageCircle, Plus, Sofa, Timer, Undo2, X,
 } from 'lucide-react';
 import { CHANNEL_LABEL, ROLE_LABEL, type Ref, type TaskChanges } from '../../../shared/tasks/model';
 import { type CaptureContext, type CaptureToken, type ParsedCapture, type Span, parseCapture } from '../../../shared/capture/parse';
@@ -147,6 +147,7 @@ function tokenChip(t: CaptureToken, p: ParsedCapture, today: string): { icon: Re
     case 'scheduled': return { icon: <CalendarDays aria-hidden />, label: p.scheduled ? whenLabel(p.scheduled.date, p.scheduled.time, today) : t.text, tone: 'cyan' };
     case 'deadline': return { icon: <Flag aria-hidden />, label: p.deadline ? `Due ${whenLabel(p.deadline.date, p.deadline.time, today)}` : t.text, tone: 'yellow' };
     case 'available': return { icon: <AlarmClock aria-hidden />, label: p.available ? `From ${whenLabel(p.available.date, p.available.time, today)}` : t.text };
+    case 'followUp': return { icon: <CalendarClock aria-hidden />, label: p.followUp ? `Follow up ${whenLabel(p.followUp.date, null, today)}` : t.text, tone: 'cyan' };
     case 'tag': return { icon: <Hash aria-hidden />, label: t.text.replace(/^#/, ''), tone: 'tag' };
     case 'project': return { icon: <Folder aria-hidden />, label: `${p.project?.name ?? t.text}${p.project && p.project.id == null ? ' (new project)' : ''}` };
     case 'area': return { icon: <i className="dot" aria-hidden />, label: `${p.area?.name ?? t.text}${p.area && p.area.id == null ? ' (new area)' : ''}` };

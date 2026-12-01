@@ -10,12 +10,13 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  Archive, CalendarCheck2, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Inbox, Keyboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
+  Archive, CalendarCheck2, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Hourglass, Inbox, Keyboard, LayoutDashboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
   MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users,
 } from 'lucide-react';
 import type { Bootstrap } from '../../../shared/api';
 import { DEFAULT_NAV, NAV_ITEMS } from '../../../shared/tasks/model';
 import { todayModel } from '../../../shared/tasks/state';
+import { waitingModel } from '../../../shared/tasks/commitments';
 import { api, queryClient } from '../api';
 import { initials } from '../format';
 import { useActions } from '../store/actions';
@@ -41,12 +42,14 @@ export function useBoot(): Bootstrap {
 
 /** Every section you can put in the sidebar and tab bar. */
 export const NAV_META: Record<string, { label: string; to: string; icon: ReactNode; end?: boolean; key?: string }> = {
+  overview: { label: 'Overview', to: '/overview', icon: <LayoutDashboard aria-hidden />, key: 'v' },
   today: { label: 'Today', to: '/', icon: <CalendarCheck2 aria-hidden />, end: true, key: 't' },
   inbox: { label: 'Inbox', to: '/inbox', icon: <Inbox aria-hidden />, key: 'i' },
   upcoming: { label: 'Upcoming', to: '/upcoming', icon: <CalendarRange aria-hidden />, key: 'u' },
   routines: { label: 'Routines', to: '/routines', icon: <Repeat aria-hidden />, key: 'l' },
   communications: { label: 'Communications', to: '/communications', icon: <MessagesSquare aria-hidden />, key: 'c' },
   tasks: { label: 'All tasks', to: '/tasks', icon: <ListTodo aria-hidden />, key: 'a' },
+  waiting: { label: 'Waiting On', to: '/waiting', icon: <Hourglass aria-hidden />, key: 'w' },
   projects: { label: 'Projects', to: '/projects', icon: <FolderKanban aria-hidden />, key: 'p' },
   areas: { label: 'Areas', to: '/areas', icon: <LayoutGrid aria-hidden /> },
   people: { label: 'People', to: '/people', icon: <Users aria-hidden />, key: 'o' },
@@ -92,7 +95,7 @@ function useNav() {
   for (const k of NAV_ITEMS) {
     if (order.includes(k)) continue;
     const before = DEFAULT_NAV.order.slice(0, DEFAULT_NAV.order.indexOf(k)).reverse().find((x) => order.includes(x));
-    order.splice(before ? order.indexOf(before) + 1 : order.length, 0, k);
+    order.splice(before ? order.indexOf(before) + 1 : 0, 0, k);
   }
   return { items: order.filter((k) => !nav.hidden.includes(k)), tabs: nav.tabs.filter(known).slice(0, 4) };
 }
@@ -101,7 +104,10 @@ function useCounts() {
   const data = useData();
   const day = useDay();
   const m = todayModel(liveTasks(data), day);
-  return { today: m.counts.overdue + m.must.length + m.now.length, inbox: liveTasks(data).filter((t) => t.status === 'inbox').length, overdue: m.counts.overdue };
+  return {
+    today: m.counts.overdue + m.must.length + m.now.length, inbox: liveTasks(data).filter((t) => t.status === 'inbox').length, overdue: m.counts.overdue,
+    followUps: waitingModel(liveTasks(data), day.selfId, day.today).due.length,
+  };
 }
 
 function Frame() {
@@ -155,7 +161,7 @@ function Frame() {
 
   const name = boot.me.displayName || boot.me.email;
   const status = sync.held ? 'Waiting for you' : !online || sync.offline ? `Offline${sync.pending ? ` · ${sync.pending} to save` : ''}` : sync.pending ? 'Saving…' : 'All saved';
-  const badge = (k: string) => (k === 'inbox' && counts.inbox ? counts.inbox : k === 'today' && counts.today ? counts.today : null);
+  const badge = (k: string) => (k === 'inbox' && counts.inbox ? counts.inbox : k === 'today' && counts.today ? counts.today : k === 'waiting' && counts.followUps ? counts.followUps : null);
   const views = viewList(data).filter((v) => v.pinned);
   const projects = activeProjects(data).filter((p) => p.status !== 'on_hold').slice(0, 12);
   const byProject = tasksByProject(data);
@@ -269,7 +275,7 @@ function Frame() {
           <dt><kbd>x</kbd></dt><dd>Select (then change many at once)</dd>
           <dt><kbd>⌫</kbd></dt><dd>Move to the trash</dd>
           <dt><kbd>⌘Z</kbd></dt><dd>Undo</dd>
-          <dt><kbd>g</kbd> then <kbd>t</kbd> <kbd>i</kbd> <kbd>u</kbd> <kbd>l</kbd> <kbd>a</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>c</kbd> <kbd>r</kbd></dt><dd>Today, Inbox, Upcoming, Routines, All tasks, Projects, People, Communications, Archive</dd>
+          <dt><kbd>g</kbd> then <kbd>v</kbd> <kbd>t</kbd> <kbd>i</kbd> <kbd>u</kbd> <kbd>l</kbd> <kbd>a</kbd> <kbd>w</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>c</kbd> <kbd>r</kbd></dt><dd>Overview, Today, Inbox, Upcoming, Routines, All tasks, Waiting On, Projects, People, Communications, Archive</dd>
           <dt><kbd>[</kbd></dt><dd>Hide or show the sidebar</dd>
         </dl>
         <p className="dim small"><Keyboard aria-hidden className="ic-sm" /> Shortcuts don’t fire while you’re typing.</p>

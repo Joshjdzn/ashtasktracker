@@ -10,7 +10,7 @@ import { DEFAULT_NAV } from '../../shared/tasks/model';
 import { rankBetween } from '../../shared/rank';
 import { type Actor, type Fields, record, sameValue } from '../activity/record';
 import { recordCreated, undoBatch, writeWithHistory } from '../activity/undo';
-import { loadAreas, loadNav, loadPeople, loadProjects, loadTask, loadTasks, loadViews, resolveChecklist, resolveRef, resolveSection } from '../tasks/load';
+import { loadAreas, loadNav, loadPeople, loadProjects, loadSettings, loadTask, loadTasks, loadViews, resolveChecklist, resolveRef, resolveSection } from '../tasks/load';
 import { SPECS, resolveInstants } from '../tasks/specs';
 import { loadGroups, loadPauses, loadRoutines } from '../routines/load';
 
@@ -25,6 +25,7 @@ const COLUMN: Partial<Record<keyof TaskChanges, string>> = {
   scheduledDate: 'scheduled_date', scheduledTime: 'scheduled_time', durationMin: 'duration_min',
   deadlineDate: 'deadline_date', deadlineTime: 'deadline_time', availableDate: 'available_date', availableTime: 'available_time',
   estimateMin: 'estimate_min', waitingFor: 'waiting_for', rank: 'rank',
+  expectedBy: 'expected_by', followUpDate: 'follow_up_date', followUpEveryDays: 'follow_up_every_days',
 };
 
 /** A field's value in comparable form: references resolved to ids, lists sorted. */
@@ -180,7 +181,7 @@ async function softDeleteTasks(c: OpCtx, ids: number[]): Promise<number[]> {
 
 export type Handlers = { [K in Op['type']]: (c: OpCtx, op: Extract<Op, { type: K }>) => Promise<Result> };
 /** The ops server/routines/handlers.ts answers. */
-export type RoutineOpType = Extract<Op['type'], `routine.${string}` | `group.${string}` | `pause.${string}` | 'occurrence.act' | 'progress.add' | `timer.${string}`>;
+export type RoutineOpType = Extract<Op['type'], `routine.${string}` | `group.${string}` | `pause.${string}` | 'occurrence.act' | 'progress.add' | `timer.${string}` | 'time.add'>;
 
 export const taskResult = async (c: OpCtx, ids: number[]): Promise<Result> => ({ tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) });
 
@@ -415,6 +416,20 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
     const nav = { ...DEFAULT_NAV, ...op.nav };
     await c.db.query(`INSERT INTO user_settings (user_id, key, value) VALUES ($1, 'nav', $2) ON CONFLICT (user_id, key) DO UPDATE SET value = $2, updated_at = now()`, [c.userId, JSON.stringify(nav)]);
     return { nav: await loadNav(c.db, c.userId) };
+  },
+  async 'setting.set'(c, op) {
+    const { key } = op.setting;
+    let value: unknown = op.setting.value;
+    // your priorities name tasks: kept as their ids (a device's "k:" references resolved)
+    if (op.setting.key === 'priorities' && op.setting.value) {
+      const refs: number[] = [];
+      for (const r of op.setting.value.refs) refs.push(await resolveRef(c.db, c.userId, 'tasks', r));
+      value = { date: op.setting.value.date, refs };
+    }
+    if (value === null) await c.db.query(`DELETE FROM user_settings WHERE user_id = $1 AND key = $2`, [c.userId, key]);
+    else await c.db.query(`INSERT INTO user_settings (user_id, key, value) VALUES ($1, $2, $3) ON CONFLICT (user_id, key) DO UPDATE SET value = $3, updated_at = now()`, [c.userId, key, JSON.stringify(value)]);
+    const all = await loadSettings(c.db, c.userId);
+    return { settings: { [key]: all[key] } };
   },
   async undo(c, op) {
     const r = await undoBatch(c.db, c.userId, op.batchId, c.actor, c.batchId);

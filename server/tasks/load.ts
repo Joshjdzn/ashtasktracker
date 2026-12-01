@@ -3,8 +3,8 @@
 // Every query is scoped by user_id.
 
 import type { Db } from '../db/db';
-import type { Area, ChecklistItem, NavPrefs, Person, Project, Ref, Role, SavedView, Task, TaskPerson } from '../../shared/tasks/model';
-import { DEFAULT_NAV } from '../../shared/tasks/model';
+import type { Area, ChecklistItem, NavPrefs, Person, Project, Ref, Role, SavedView, SyncedSettings, Task, TaskPerson } from '../../shared/tasks/model';
+import { DEFAULT_NAV, NO_SETTINGS } from '../../shared/tasks/model';
 import { notFound } from '../http';
 
 type Row = Record<string, unknown>;
@@ -14,7 +14,7 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 
 export const TASK_COLUMNS = `id, idempotency_key, title, description, status, priority, necessity, channel, parent_id, project_id, section_id, area_id,
   scheduled_date, scheduled_time, duration_min, deadline_date, deadline_time, available_date, available_time, estimate_min,
-  waiting_for, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version,
+  waiting_for, waiting_since, expected_by, follow_up_date, follow_up_every_days, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version,
   kind, routine_id, occurrence_key, slot_label, window_start, window_end, measure, target_amount, stretch_amount, unit,
   progress_amount, missed_count, detached`;
 
@@ -23,12 +23,15 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
   const rows = await db.query<Row>(`SELECT ${TASK_COLUMNS} FROM tasks WHERE user_id = $1 AND (${where}) ORDER BY rank, id`, [userId, ...params]);
   if (!rows.length) return [];
   const ids = rows.map((r) => Number(r.id));
-  const [checklist, people, tags, deps] = await Promise.all([
+  const [checklist, people, tags, deps, tracked] = await Promise.all([
     db.query<Row>(`SELECT id, client_key, task_id, text, done_at, rank FROM checklist_items WHERE task_id = ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY rank, id`, [ids]),
     db.query<Row>(`SELECT task_id, person_id, role FROM task_people WHERE task_id = ANY($1::bigint[]) ORDER BY created_at`, [ids]),
     db.query<Row>(`SELECT tt.task_id, t.name FROM task_tags tt JOIN tags t ON t.id = tt.tag_id WHERE tt.task_id = ANY($1::bigint[]) ORDER BY lower(t.name)`, [ids]),
     db.query<Row>(`SELECT task_id, depends_on_id FROM task_dependencies WHERE task_id = ANY($1::bigint[]) ORDER BY created_at`, [ids]),
+    db.query<Row>(`SELECT task_id, round(sum(extract(epoch FROM (ended_at - started_at))) / 60)::int8 AS m FROM time_entries
+                    WHERE task_id = ANY($1::bigint[]) AND ended_at IS NOT NULL GROUP BY task_id`, [ids]),
   ]);
+  const minutes = new Map(tracked.map((r) => [Number(r.task_id), Number(r.m)]));
   const group = <T>(list: Row[], key: string, map: (r: Row) => T) => {
     const m = new Map<number, T[]>();
     for (const r of list) {
@@ -52,6 +55,8 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
       scheduledDate: str(r.scheduled_date), scheduledTime: hhmm(r.scheduled_time), durationMin: r.duration_min == null ? null : Number(r.duration_min),
       deadlineDate: str(r.deadline_date), deadlineTime: hhmm(r.deadline_time), availableDate: str(r.available_date), availableTime: hhmm(r.available_time),
       estimateMin: r.estimate_min == null ? null : Number(r.estimate_min), waitingFor: str(r.waiting_for),
+      waitingSince: str(r.waiting_since), expectedBy: str(r.expected_by), followUpDate: str(r.follow_up_date),
+      followUpEveryDays: num(r.follow_up_every_days), trackedMin: minutes.get(id) ?? 0,
       tags: tg.get(id) ?? [], people: pp.get(id) ?? [], checklist: cl.get(id) ?? [], dependsOn: dp.get(id) ?? [],
       rank: String(r.rank), source: String(r.source), timesPostponed: Number(r.times_postponed),
       completedAt: str(r.completed_at), createdAt: String(r.created_at), updatedAt: String(r.updated_at), deletedAt: str(r.deleted_at), version: Number(r.version),
@@ -61,6 +66,13 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
       missedCount: Number(r.missed_count ?? 0), detached: Boolean(r.detached),
     };
   });
+}
+
+/** The small settings that travel with your data (overview layout, tomorrow's priorities, the last review). */
+export async function loadSettings(db: Db, userId: number): Promise<SyncedSettings> {
+  const rows = await db.query<{ key: string; value: unknown }>(`SELECT key, value FROM user_settings WHERE user_id = $1 AND key IN ('overview', 'priorities', 'reviewedOn')`, [userId]);
+  const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null; // jsonb arrives parsed (pg and PGlite alike)
+  return { ...NO_SETTINGS, overview: get('overview') as SyncedSettings['overview'], priorities: get('priorities') as SyncedSettings['priorities'], reviewedOn: get('reviewedOn') as string | null };
 }
 
 export async function loadTask(db: Db, userId: number, id: number): Promise<Task> {

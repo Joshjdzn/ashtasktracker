@@ -15,7 +15,7 @@
 import type { Op } from '../../../shared/ops';
 import {
   type Area, type ChecklistItem, DEFAULT_NAV, type NavPrefs, type Person, type Project, type Ref, type Routine, type RoutineGroup, type RoutinePause,
-  type RunningTimer, type SavedView, type Task, type TaskChanges, TERMINAL, isLocalRef, NOT_AN_OCCURRENCE,
+  type RunningTimer, type SavedView, type SyncedSettings, type Task, type TaskChanges, TERMINAL, isLocalRef, NOT_AN_OCCURRENCE, NO_SETTINGS,
 } from '../../../shared/tasks/model';
 import { rankBetween } from '../../../shared/rank';
 import type { OpResult } from '../../../shared/ops';
@@ -34,6 +34,8 @@ export interface Data {
   pauses: Map<string, RoutinePause>;
   /** the timer running now, if any (one at a time) */
   timer: RunningTimer | null;
+  /** overview layout, tomorrow's priorities, the last review */
+  settings: SyncedSettings;
   tags: string[];
   nav: NavPrefs;
   /** key → id (as a string), for every row that has a key */
@@ -45,7 +47,7 @@ export interface Entry { op: Op; at: string; preview?: Op[] }
 
 export const emptyData = (): Data => ({
   tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), views: new Map(), routines: new Map(), groups: new Map(), pauses: new Map(),
-  timer: null, tags: [], nav: DEFAULT_NAV, keys: new Map(),
+  timer: null, settings: NO_SETTINGS, tags: [], nav: DEFAULT_NAV, keys: new Map(),
 });
 
 type Keyed = { id: Ref; key: string | null };
@@ -53,7 +55,7 @@ const index = <T extends Keyed>(list: T[]) => new Map(list.map((r) => [String(r.
 
 type Lists = {
   tasks: Task[]; projects: Project[]; areas: Area[]; people: Person[]; views: SavedView[]; tags: string[]; nav: NavPrefs;
-  routines?: Routine[]; groups?: RoutineGroup[]; pauses?: RoutinePause[]; timer?: RunningTimer | null;
+  routines?: Routine[]; groups?: RoutineGroup[]; pauses?: RoutinePause[]; timer?: RunningTimer | null; settings?: SyncedSettings;
 };
 
 /** From what sync sends (or this device saved; a copy saved before routines existed has none). */
@@ -61,7 +63,7 @@ export function fromLists(w: Lists): Data {
   const d: Data = {
     tasks: index(w.tasks), projects: index(w.projects), areas: index(w.areas), people: index(w.people), views: index(w.views),
     routines: index(w.routines ?? []), groups: index(w.groups ?? []), pauses: index(w.pauses ?? []), timer: w.timer ?? null,
-    tags: [...w.tags], nav: w.nav, keys: new Map(),
+    settings: { ...NO_SETTINGS, ...(w.settings ?? {}) }, tags: [...w.tags], nav: w.nav, keys: new Map(),
   };
   reindexKeys(d);
   return d;
@@ -70,7 +72,7 @@ export function fromLists(w: Lists): Data {
 export function toLists(d: Data): Required<Lists> {
   return {
     tasks: [...d.tasks.values()], projects: [...d.projects.values()], areas: [...d.areas.values()], people: [...d.people.values()], views: [...d.views.values()],
-    routines: [...d.routines.values()], groups: [...d.groups.values()], pauses: [...d.pauses.values()], timer: d.timer, tags: d.tags, nav: d.nav,
+    routines: [...d.routines.values()], groups: [...d.groups.values()], pauses: [...d.pauses.values()], timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav,
   };
 }
 
@@ -85,7 +87,7 @@ function reindexKeys(d: Data) {
 export function copy(d: Data): Data {
   return {
     tasks: new Map(d.tasks), projects: new Map(d.projects), areas: new Map(d.areas), people: new Map(d.people), views: new Map(d.views),
-    routines: new Map(d.routines), groups: new Map(d.groups), pauses: new Map(d.pauses), timer: d.timer, tags: d.tags, nav: d.nav, keys: new Map(d.keys),
+    routines: new Map(d.routines), groups: new Map(d.groups), pauses: new Map(d.pauses), timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav, keys: new Map(d.keys),
   };
 }
 
@@ -113,7 +115,7 @@ export const sameRef = (d: Data, a: Ref | null, b: Ref | null) => a != null && b
 
 // ── merging what the server sends ─────────────────────────────────────────
 
-type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer'> & { tags?: string[] };
+type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer'> & { tags?: string[]; settings?: Partial<SyncedSettings> };
 
 /** Take the server's versions. A task only moves forward (a late, older copy never replaces a newer one). */
 export function merge(base: Data, r: Records): Data {
@@ -141,6 +143,7 @@ export function merge(base: Data, r: Records): Data {
   take(d.groups, r.groups);
   take(d.pauses, r.pauses);
   if (r.timer !== undefined) d.timer = r.timer;
+  if (r.settings) d.settings = { ...d.settings, ...r.settings };
   if (r.nav) d.nav = r.nav;
   addTags(d, [...(r.tags ?? []), ...(r.tasks ?? []).flatMap((t) => t.tags)]);
   return d;
@@ -194,7 +197,8 @@ export function newTask(d: Data, key: string, fields: TaskChanges, at: string, s
     sectionId: f.sectionId ?? null, areaId: f.areaId ?? null, scheduledDate: f.scheduledDate ?? null, scheduledTime: f.scheduledTime ?? null,
     durationMin: f.durationMin ?? null, deadlineDate: f.deadlineDate ?? null, deadlineTime: f.deadlineTime ?? null,
     availableDate: f.availableDate ?? null, availableTime: f.availableTime ?? null, estimateMin: f.estimateMin ?? null,
-    waitingFor: f.waitingFor ?? null, tags: f.tags ?? [], people: f.people ?? [], checklist: [], dependsOn: [],
+    waitingFor: f.waitingFor ?? null, waitingSince: null, expectedBy: f.expectedBy ?? null, followUpDate: f.followUpDate ?? null,
+    followUpEveryDays: f.followUpEveryDays ?? null, trackedMin: 0, tags: f.tags ?? [], people: f.people ?? [], checklist: [], dependsOn: [],
     rank: f.rank ?? rankBetween(lastRank(siblings), null), source, timesPostponed: 0,
     completedAt: TERMINAL.has(status) ? at : null, createdAt: at, updatedAt: at, deletedAt: null, version: 0,
     ...NOT_AN_OCCURRENCE,
@@ -413,6 +417,11 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       return;
     }
     case 'nav.set': d.nav = op.nav; return;
+    case 'setting.set': {
+      const s = op.setting;
+      d.settings = { ...d.settings, [s.key]: s.key === 'priorities' && s.value ? { ...s.value, refs: s.value.refs.map((r) => canon(d, r)) } : s.value };
+      return;
+    }
     case 'undo': return; // only the server knows the whole batch; a preview stands in for it
     default: return;
   }
@@ -450,12 +459,15 @@ function withProgress(t: Task, amount: number, at: string): Task {
   return next;
 }
 
-/** Stop the running timer: minutes go toward a duration target. */
+/** Stop the running timer (unless it started after `at`: a late stop doesn't end a newer timer). Minutes are recorded, and count toward a duration target. */
 function stopTimer(d: Data, at: string) {
-  if (!d.timer) return;
+  if (!d.timer || Date.parse(d.timer.startedAt) > Date.parse(at)) return;
   const t = find(d, d.tasks, d.timer.taskId);
   const minutes = Math.round((Date.parse(at) - Date.parse(d.timer.startedAt)) / 60_000);
-  if (t && t.measure === 'duration' && t.target && minutes > 0 && !t.deletedAt) setTask(d, withProgress(t, minutes, at));
+  if (t && !t.deletedAt && minutes > 0) {
+    const counted = { ...t, trackedMin: t.trackedMin + minutes };
+    setTask(d, t.measure === 'duration' && t.target ? withProgress(counted, minutes, at) : counted);
+  }
   d.timer = null;
 }
 
@@ -635,6 +647,7 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
       return true;
     }
     case 'timer.start': {
+      if (d.timer && Date.parse(d.timer.startedAt) > Date.parse(at)) return true; // a newer timer wins
       stopTimer(d, at);
       let t: Task | undefined;
       if (op.occurrence) { const r = routine(op.occurrence.routineRef); t = r ? ensureOccurrence(d, r, op.occurrence.key, at, ctx) : undefined; }
@@ -642,7 +655,19 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
       if (t) d.timer = { id: 0, taskId: t.id, startedAt: at };
       return true;
     }
-    case 'timer.stop': stopTimer(d, at); return true;
+    case 'timer.stop': {
+      const meant = op.taskRef != null ? find(d, d.tasks, op.taskRef) : undefined;
+      if (op.taskRef != null && (!d.timer || !meant || !sameRef(d, d.timer.taskId, meant.id))) return true;
+      stopTimer(d, at);
+      return true;
+    }
+    case 'time.add': {
+      const t = find(d, d.tasks, op.taskRef);
+      if (!t || t.deletedAt) return true;
+      const counted = { ...t, trackedMin: Math.max(0, t.trackedMin + op.minutes) };
+      setTask(d, t.measure === 'duration' && t.target ? withProgress(counted, op.minutes, at) : counted);
+      return true;
+    }
     default: return false;
   }
 }
@@ -705,6 +730,7 @@ export function previewUndo(before: Data, op: Op): Op[] | undefined {
       return v ? [{ id: id(), type: 'view.update', ref: op.ref, changes: pick(v, Object.keys(op.changes)) }] : undefined;
     }
     case 'nav.set': return [{ id: id(), type: 'nav.set', nav: before.nav }];
+    case 'setting.set': return [{ id: id(), type: 'setting.set', setting: { key: op.setting.key, value: before.settings[op.setting.key] } as typeof op.setting }];
     case 'project.create': return [{ id: id(), type: 'project.delete', ref: `k:${op.key}` }];
     case 'area.create': return [{ id: id(), type: 'area.delete', ref: `k:${op.key}` }];
     case 'view.create': return [{ id: id(), type: 'view.delete', ref: `k:${op.key}` }];

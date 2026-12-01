@@ -5,8 +5,13 @@
 
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarCheck2, ChevronDown, Inbox, Sun } from 'lucide-react';
+import { CalendarCheck2, ChevronDown, Crosshair, Inbox, Moon, Star, Sun } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { find } from '../store/local';
+import { focusPath } from './Focus';
+import type { Ref, Task } from '../../../shared/tasks/model';
 import type { RoutineGroup } from '../../../shared/tasks/model';
+import { Button } from '../components/ui';
 import { todayModel, type LaneItem } from '../../../shared/tasks/state';
 import { useData, useDay } from '../store/react';
 import { liveTasks } from '../store/select';
@@ -30,12 +35,19 @@ export function TodayPage() {
   const reasons = (items: LaneItem[]) => new Map(items.map((i) => [i.task, i.a.reason]));
   const nothing = !m.now.length && !m.must.length && !m.could.length && !m.waiting.length;
   const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const navigate = useNavigate();
+  const focusOn = (items: LaneItem[]) => <Button variant="sm ghost" icon={<Crosshair aria-hidden />} onClick={() => { void navigate(focusPath(items.map((i) => i.task.id))); }}>Focus</Button>;
+  // the priorities you picked last night (or earlier today), done ones included so you see them through
+  const priorities = data.settings.priorities?.date === day.today
+    ? data.settings.priorities.refs.map((r: Ref) => find(data, data.tasks, r)).filter((t): t is Task => !!t && !t.deletedAt) : [];
+  const evening = day.time >= '18:00' || day.today < calendarToday;
+  const reviewed = data.settings.reviewedOn === day.today;
 
   return (
     <>
       <PageHead
         title="Today"
-        tools={<div className="today-date"><div>{longDate(day.today)}</div><div className="dim">{clock(day.now, me.currentTz)}{stillYesterday ? ` · still yesterday’s list until ${me.dayRollover}` : ''}</div></div>}
+        tools={<><Link className="btn sm ghost" to="/review"><Moon aria-hidden />Review the day</Link>{<div className="today-date"><div>{longDate(day.today)}</div><div className="dim">{clock(day.now, me.currentTz)}{stillYesterday ? ` · still yesterday’s list until ${me.dayRollover}` : ''}</div></div>}</>}
       />
       <div className="cards4 today-cards">
         <button className={`stat-card ${m.counts.overdue ? 'salmon' : ''}`} onClick={() => scrollTo('lane-must')}><span className="n tnum">{m.counts.overdue}</span><span className="cap">Overdue</span></button>
@@ -46,18 +58,27 @@ export function TodayPage() {
 
       <div className="stack s4">
         <div className="panel capture-panel"><CaptureBox scope={scope} compact placeholder="Add to today… e.g. “call the movers 3pm”" /></div>
+        {evening && !reviewed && (m.must.length + m.could.length + m.now.length > 0) && (
+          <Link to="/review" className="nudge"><Moon aria-hidden />Wrapping up? A two-minute look back, and pick tomorrow’s priorities.<span className="link">Review the day</span></Link>
+        )}
+        {priorities.length > 0 && (
+          <Lane title="Your priorities" tone="yellow" count={priorities.filter((t) => !t.completedAt).length} sub="The ones you picked for today."
+            tools={priorities.some((t) => !t.completedAt) ? <Button variant="sm ghost" icon={<Star aria-hidden />} onClick={() => { void navigate(focusPath(priorities.filter((t) => !t.completedAt).map((t) => t.id))); }}>Focus</Button> : undefined}>
+            <Rows tasks={priorities} day={day} />
+          </Lane>
+        )}
         {m.counts.inbox > 0 && (
           <Link to="/inbox" className="nudge"><Inbox aria-hidden />{m.counts.inbox} in your Inbox, waiting for a day or a place.<span className="link">Sort them</span></Link>
         )}
         {m.now.length > 0 && (
-          <Lane title="Now" tone="salmon" count={m.now.length} sub="Starting soon, or a deadline is close.">
+          <Lane title="Now" tone="salmon" count={m.now.length} sub="Starting soon, or a deadline is close." tools={focusOn(m.now)}>
             <Rows tasks={m.now.map((i) => i.task)} day={day} opts={{ hideDate: true }} reasons={reasons(m.now)} />
           </Lane>
         )}
         <TodayRoutines />
         <div id="lane-must">
           {m.must.length > 0 && (
-            <Lane title="Must do" tone="yellow" count={m.must.length}>
+            <Lane title="Must do" tone="yellow" count={m.must.length} tools={m.must.length > 1 ? focusOn(m.must) : undefined}>
               <Rows tasks={m.must.map((i) => i.task)} day={day} opts={{ hideDate: true }} reasons={reasons(m.must)} />
             </Lane>
           )}

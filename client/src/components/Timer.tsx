@@ -58,3 +58,43 @@ export function TimerToggle({ task }: { task: Task }) {
     ? <button className="icon-btn on-timer" onClick={() => act.timer.stop('Timer stopped.')} aria-label="Stop the timer" title="Stop the timer"><Square aria-hidden /></button>
     : <button className="icon-btn" onClick={() => act.timer.start(task)} aria-label="Time this task" title={data.timer ? 'Time this instead (stops the other timer)' : 'Time this task'}><Play aria-hidden /></button>;
 }
+
+/** Recorded minutes on a task, counting the timer while it runs on it (live). */
+export function useRecorded(task: Task): { minutes: number; running: boolean } {
+  const data = useData();
+  const running = !!data.timer && sameRef(data, data.timer.taskId, task.id);
+  const now = useTick(running);
+  const extra = running && data.timer ? Math.max(0, Math.floor((now - Date.parse(data.timer.startedAt)) / 60_000)) : 0;
+  return { minutes: task.trackedMin + extra, running };
+}
+
+/** "1 h 20 min recorded of about 2 h", with quick ways to add time you spent without the timer. */
+export function RecordedTime({ task, compact }: { task: Task; compact?: boolean }) {
+  const act = useActions();
+  const { minutes, running } = useRecorded(task);
+  const [adding, setAdding] = useState(false);
+  const [value, setValue] = useState('');
+  const over = task.estimateMin ? minutes > task.estimateMin : false;
+  return (
+    <div className={`recorded ${compact ? 'compact' : ''}`}>
+      <span className="rec-read">
+        <b className="tnum">{minutes ? minutesLabel(minutes) : 'Nothing yet'}</b>
+        {minutes > 0 && <span className="muted"> recorded</span>}
+        {task.estimateMin ? <span className={over ? 'rec-over' : 'muted'}> of about {minutesLabel(task.estimateMin)}</span> : null}
+        {running && <span className="mchip cyan rec-live">Timing</span>}
+      </span>
+      {!compact && (adding ? (
+        <form className="inline-form" onSubmit={(e) => { e.preventDefault(); const n = Math.round(Number(value)); if (n) act.timer.add(task, n); setAdding(false); setValue(''); }}>
+          <input className="input sm" inputMode="numeric" aria-label="Minutes to add (negative to take off)" placeholder="Minutes" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
+          <button className="btn sm" type="submit">Add</button>
+          <button className="btn sm ghost" type="button" onClick={() => setAdding(false)}>Cancel</button>
+        </form>
+      ) : (
+        <span className="rec-actions">
+          <button className="btn sm" onClick={() => act.timer.add(task, 15)}>+15 min</button>
+          <button className="btn sm ghost" onClick={() => setAdding(true)}>Add time…</button>
+        </span>
+      ))}
+    </div>
+  );
+}

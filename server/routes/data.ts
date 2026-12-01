@@ -15,7 +15,7 @@ import { parseCapture } from '../../shared/capture/parse';
 import { fieldsFromCapture } from '../../shared/capture/fields';
 import { logicalDate } from '../../shared/time/logicalday';
 import { civilOf } from '../../shared/time/zone';
-import { loadAreas, loadNav, loadPeople, loadProjects, loadTasks, loadViews, resolveRef } from '../tasks/load';
+import { loadAreas, loadNav, loadPeople, loadProjects, loadSettings, loadTasks, loadViews, resolveRef } from '../tasks/load';
 import { runOps } from '../ops/run';
 import { loadGroups, loadPauses, loadRoutines, loadTimer, resolveRoutineRef } from '../routines/load';
 import '../tasks/specs';
@@ -39,7 +39,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const u = await ctx.db.one<{ epoch: string; now: string }>(`SELECT sync_epoch AS epoch, now() AS now FROM users WHERE id = $1`, [userId]);
     const full = !q.since || q.epoch !== u!.epoch;
     const since = q.since ? new Date(Date.parse(q.since) - OVERLAP_SECONDS * 1000).toISOString() : null;
-    const [tasks, projects, areas, people, views, tags, nav, routines, groups, pauses, timer] = await Promise.all([
+    const [tasks, projects, areas, people, views, tags, nav, routines, groups, pauses, timer, settings] = await Promise.all([
       full ? loadTasks(ctx.db, userId, `deleted_at IS NULL AND (completed_at IS NULL OR completed_at > now() - make_interval(days => ${KEEP_DONE_DAYS}))`)
         : loadTasks(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadProjects(ctx.db, userId, 'deleted_at IS NULL')
@@ -53,9 +53,10 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
       full ? loadGroups(ctx.db, userId, 'deleted_at IS NULL') : loadGroups(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadPauses(ctx.db, userId, 'deleted_at IS NULL') : loadPauses(ctx.db, userId, 'updated_at > $2', [since]),
       loadTimer(ctx.db, userId),
+      loadSettings(ctx.db, userId),
     ]);
     return {
-      tasks, projects, areas, people, views, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, cursor: u!.now, epoch: u!.epoch, full,
+      tasks, projects, areas, people, views, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, settings, cursor: u!.now, epoch: u!.epoch, full,
     } satisfies WorkingSet;
   });
 

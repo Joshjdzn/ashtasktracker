@@ -31,6 +31,10 @@ const EditRoutinePage = lazy(() => import('./pages/RoutineEditor').then((m) => (
 const CommunicationsPage = lazy(() => import('./pages/Communications').then((m) => ({ default: m.CommunicationsPage })));
 const ArchivePage = lazy(() => import('./pages/Archive').then((m) => ({ default: m.ArchivePage })));
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })));
+const OverviewPage = lazy(() => import('./pages/Overview').then((m) => ({ default: m.OverviewPage })));
+const ReviewPage = lazy(() => import('./pages/Review').then((m) => ({ default: m.ReviewPage })));
+const WaitingPage = lazy(() => import('./pages/Waiting').then((m) => ({ default: m.WaitingPage })));
+const FocusPage = lazy(() => import('./pages/Focus').then((m) => ({ default: m.FocusPage })));
 const WhatsNewPage = lazy(() => import('./pages/WhatsNew').then((m) => ({ default: m.WhatsNewPage })));
 const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
 
@@ -124,6 +128,10 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="archive" element={later(<ArchivePage />)} />
         <Route path="settings/*" element={later(<SettingsPage />)} />
         <Route path="whats-new" element={later(<WhatsNewPage />)} />
+        <Route path="focus" element={later(<FocusPage />)} />
+        <Route path="overview" element={later(<OverviewPage />)} />
+        <Route path="review" element={later(<ReviewPage />)} />
+        <Route path="waiting" element={later(<WaitingPage />)} />
         <Route path="*" element={<Empty title="That page doesn’t exist" action={<Link className="btn" to="/">Go to Today</Link>} />} />
       </Route>
     </Routes>

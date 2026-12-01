@@ -8,7 +8,7 @@
 // a conflict for you to decide.
 
 import { z } from 'zod';
-import { CHANNELS, GROUP_BYS, NECESSITIES, PRESETS, PRIORITIES, ROLES, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs, type Routine, type RoutineGroup, type RoutinePause, type RunningTimer, OPEN_ENDED } from './tasks/model';
+import { CHANNELS, GROUP_BYS, NECESSITIES, PRESETS, PRIORITIES, ROLES, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs, type Routine, type RoutineGroup, type RoutinePause, type RunningTimer, OPEN_ENDED, OVERVIEW_WIDGETS, type SyncedSettings } from './tasks/model';
 import { POLICIES, RuleSpecSchema } from './recurrence/rule';
 
 const uuid = z.uuid();
@@ -86,6 +86,11 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('view.update'), ref, changes: ViewFields }),
   z.object({ ...base, type: z.literal('view.delete'), ref }),
   z.object({ ...base, type: z.literal('nav.set'), nav: NavSchema }),
+  z.object({ ...base, type: z.literal('setting.set'), setting: z.discriminatedUnion('key', [
+    z.object({ key: z.literal('overview'), value: z.object({ order: z.array(z.enum(OVERVIEW_WIDGETS)).max(30), hidden: z.array(z.enum(OVERVIEW_WIDGETS)).max(30) }).nullable() }),
+    z.object({ key: z.literal('priorities'), value: z.object({ date: civil, refs: z.array(ref).max(3) }).nullable() }),
+    z.object({ key: z.literal('reviewedOn'), value: civil.nullable() }),
+  ]) }),
   // routines (docs/recurrence.md)
   z.object({ ...base, type: z.literal('routine.create'), key: uuid, fields: RoutineFields, rule: RuleSpecSchema, ruleKey: uuid }),
   z.object({ ...base, type: z.literal('routine.update'), ref, changes: RoutineFields, base: z.record(z.string(), z.unknown()) }),
@@ -105,7 +110,10 @@ export const OpSchema = z.discriminatedUnion('type', [
   // progress toward any measured task, and timers
   z.object({ ...base, type: z.literal('progress.add'), taskRef: ref, amount: z.number().min(-100000).max(100000).refine((n) => n !== 0, 'Add something other than zero.'), note: z.string().max(500).optional() }),
   z.object({ ...base, type: z.literal('timer.start'), taskRef: ref.nullable(), occurrence: occurrence.nullable() }),
-  z.object({ ...base, type: z.literal('timer.stop') }),
+  /** stop the timer you saw running (taskRef): a stop sent late, after another device started a new one, doesn't end that one */
+  z.object({ ...base, type: z.literal('timer.stop'), taskRef: ref.nullable().optional() }),
+  /** time spent without the timer ("45 min yesterday"); negative corrects */
+  z.object({ ...base, type: z.literal('time.add'), taskRef: ref, minutes: z.number().int().min(-1440).max(1440).refine((n) => n !== 0, 'Add some minutes.'), note: z.string().max(500).optional() }),
   z.object({ ...base, type: z.literal('undo'), batchId: uuid }),
 ]);
 export type Op = z.infer<typeof OpSchema>;
@@ -126,6 +134,8 @@ export interface OpResult {
   people?: Person[];
   views?: SavedView[];
   nav?: NavPrefs;
+  /** settings this change set (only the keys it touched) */
+  settings?: Partial<SyncedSettings>;
   routines?: Routine[];
   groups?: RoutineGroup[];
   pauses?: RoutinePause[];

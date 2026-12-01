@@ -180,9 +180,14 @@ async function afterFinishing(c: OpCtx, id: number, routine: Routine, u: UserTim
   await materializeRoutine(c.db, c.userId, Number(routine.id), c.now, u);
 }
 
+/** The timer running now (locked), if any. */
+const runningTimer = (c: OpCtx) => c.db.one<{ id: number; task_id: number; started_at: string }>(`SELECT id, task_id, started_at FROM time_entries WHERE user_id = $1 AND ended_at IS NULL FOR UPDATE`, [c.userId]);
+
 async function finishTimer(c: OpCtx): Promise<number | null> {
-  const running = await c.db.one<{ id: number; task_id: number; started_at: string }>(`SELECT id, task_id, started_at FROM time_entries WHERE user_id = $1 AND ended_at IS NULL FOR UPDATE`, [c.userId]);
+  const running = await runningTimer(c);
   if (!running) return null;
+  // a change made before this timer started (an offline device catching up) doesn't stop it
+  if (Date.parse(running.started_at) > c.now.getTime()) return null;
   const end = new Date(Math.max(c.now.getTime(), Date.parse(running.started_at)));
   await c.db.query(`UPDATE time_entries SET ended_at = $2 WHERE id = $1`, [running.id, end.toISOString()]);
   const minutes = Math.round((end.getTime() - Date.parse(running.started_at)) / 60_000);
@@ -452,6 +457,9 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
   },
 
   async 'timer.start'(c, op) {
+    // the later start wins: one sent late, after another device started a timer since, changes nothing
+    const current = await runningTimer(c);
+    if (current && Date.parse(current.started_at) > c.now.getTime()) return { timer: await loadTimer(c.db, c.userId) };
     const stopped = await finishTimer(c);
     let taskId: number;
     if (op.occurrence) taskId = (await occurrenceRow(c, op.occurrence.routineRef, op.occurrence.key)).id;
@@ -461,9 +469,37 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
     const ids = [taskId, ...(stopped ? [stopped] : [])];
     return { timer: await loadTimer(c.db, c.userId), tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) };
   },
-  async 'timer.stop'(c) {
+  async 'timer.stop'(c, op) {
+    if (op.taskRef != null) {
+      const current = await runningTimer(c);
+      const meant = await resolveRef(c.db, c.userId, 'tasks', op.taskRef).catch(() => null);
+      if (!current || Number(current.task_id) !== meant) return { timer: await loadTimer(c.db, c.userId) };
+    }
     const stopped = await finishTimer(c);
-    return { timer: null, ...(stopped ? { tasks: await loadTasks(c.db, c.userId, 'id = $2', [stopped]) } : {}) };
+    return { timer: await loadTimer(c.db, c.userId), ...(stopped ? { tasks: await loadTasks(c.db, c.userId, 'id = $2', [stopped]) } : {}) };
+  },
+  async 'time.add'(c, op) {
+    const id = await resolveRef(c.db, c.userId, 'tasks', op.taskRef);
+    const t = await loadTask(c.db, c.userId, id);
+    if (op.minutes < 0 && t.trackedMin + op.minutes < 0) throw badRequest(`Only ${t.trackedMin} minutes are recorded on it.`);
+    const end = c.now, start = new Date(c.now.getTime() - Math.abs(op.minutes) * 60_000);
+    if (op.minutes > 0) {
+      await c.db.query(`INSERT INTO time_entries (user_id, task_id, started_at, ended_at, source, note) VALUES ($1, $2, $3, $4, 'manual', $5)`, [c.userId, id, start.toISOString(), end.toISOString(), op.note ?? '']);
+    } else {
+      // a correction takes minutes off the latest entries, newest first (none goes below zero)
+      let left = -op.minutes;
+      const entries = await c.db.query<{ id: number; started_at: string; ended_at: string }>(
+        `SELECT id, started_at, ended_at FROM time_entries WHERE task_id = $1 AND user_id = $2 AND ended_at IS NOT NULL ORDER BY ended_at DESC`, [id, c.userId]);
+      for (const e of entries) {
+        if (left <= 0) break;
+        const len = (Date.parse(e.ended_at) - Date.parse(e.started_at)) / 60_000;
+        const cut = Math.min(len, left);
+        await c.db.query(`UPDATE time_entries SET ended_at = ended_at - make_interval(secs => $2) WHERE id = $1`, [e.id, cut * 60]);
+        left -= cut;
+      }
+    }
+    if (t.measure === 'duration' && t.target && !t.deletedAt) await addProgress(c, id, op.minutes, 'manual');
+    return { tasks: await loadTasks(c.db, c.userId, 'id = $2', [id]) };
   },
 };
 

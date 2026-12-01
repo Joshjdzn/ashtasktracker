@@ -1,6 +1,8 @@
 // While tasks are selected: change them all at once, as one action (one Undo).
 
-import { ArrowRightLeft, CalendarDays, Check, Hash, Sofa, Sun, Sunrise, Trash2, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowRightLeft, CalendarDays, Check, Crosshair, Hash, Sofa, Sun, Sunrise, Trash2, X } from 'lucide-react';
+import { focusPath } from '../pages/Focus';
 import type { Ref, Task } from '../../../shared/tasks/model';
 import { useActions } from '../store/actions';
 import { find } from '../store/local';
@@ -16,6 +18,7 @@ export function BulkBar() {
   const data = useData();
   const day = useDay();
   const act = useActions();
+  const navigate = useNavigate();
   const date = usePopover();
   const move = usePopover();
   const tag = usePopover();
@@ -28,6 +31,7 @@ export function BulkBar() {
       <span className="bulk-count"><b className="tnum">{tasks.length}</b> selected</span>
       <div className="bulk-actions">
         <button onClick={after(() => act.completeMany(tasks))}><Check aria-hidden />Done</button>
+        <button onClick={after(() => { void navigate(focusPath(tasks.filter((t) => !t.completedAt).map((t) => t.id))); })}><Crosshair aria-hidden />Focus</button>
         <button onClick={after(() => act.schedule(tasks, q.today, null, 'Moved to Today'))}><Sun aria-hidden />Today</button>
         <button onClick={after(() => act.schedule(tasks, q.tomorrow, null, 'Moved to Tomorrow'))}><Sunrise aria-hidden />Tomorrow</button>
         <button ref={date.anchor} onClick={date.toggle}><CalendarDays aria-hidden />Date…</button>

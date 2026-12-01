@@ -10,6 +10,7 @@ export function fieldsFromCapture(p: ParsedCapture, refs: { project?: Ref | null
   if (p.scheduled) { f.scheduledDate = p.scheduled.date; f.scheduledTime = p.scheduled.time; }
   if (p.deadline) { f.deadlineDate = p.deadline.date; f.deadlineTime = p.deadline.time; }
   if (p.available) { f.availableDate = p.available.date; f.availableTime = p.available.time; }
+  if (p.followUp) f.followUpDate = p.followUp.date;
   if (p.durationMin) f.durationMin = p.durationMin;
   if (p.estimateMin) f.estimateMin = p.estimateMin;
   if (p.priority) f.priority = p.priority;

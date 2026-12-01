@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 5,
+    date: '2026-12-01',
+    title: 'Overview, Focus, end of day, and who owes what',
+    body:
+      'Overview is your command centre: what needs you, what’s due, routines, messages, projects, what’s coming, what others owe you, deadlines, weekly goals and what you’ve done, with quick capture. Arrange the widgets, hide the ones you don’t use, and bring them back. Focus shows one task (or a queue) full screen with its timer, notes, checklist and subtasks; pausing keeps the time, and “Interrupted” lets you jot down what came up. Review the day in the evening: decide what’s still open (one at a time or together), see routines without any backlog, and pick up to three priorities for tomorrow. Nothing moves unless you choose it. Time spent shows on tasks, and you can add time by hand. People now tell apart what you’re doing for someone, what they asked, what you promised (by when), what you handed off, what they owe you (by when) and what to follow up, with a Waiting On page. Type “follow up fri”, “promised @Mom” or “@Sam owes me”. When a schedule change drops an open occurrence, you can keep it as a task.',
+  },
+  {
     id: 4,
     date: '2026-12-01',
     title: 'Routines',

@@ -372,7 +372,29 @@ security review; runbooks.
 4. A restore from the off-site copy into a new database passes the deep-equal drill.
 5. The security checklist (ARCHITECTURE.md §5–6, §13) is reviewed item by item, with evidence linked.
 
-## 4. What's verified where
+## 4. Register: deferred requirements and open criteria
+
+Everything that was moved, refined or left open, in one place, so nothing
+disappears between phases. Each phase's report updates it; an item leaves only
+as **Done** (with where it's proven) or **Closed** (by your decision).
+
+| ID | Requirement | From | Now in | Status |
+|---|---|---|---|---|
+| R1 | Off-site backup: a real encrypted backup uploaded to your bucket, downloaded, decrypted and restored (Phase 0 #10) | Phase 0 | When you deploy | **Open**: needs your bucket (§2 #2) |
+| R2 | Notes log: dated notes on a task or person | Phase 1 | Phase 4 | Open |
+| R3 | Attachments | Phase 1 | Phase 5 | Open |
+| R4 | Drag to reorder within a list (with the Board) | Phase 1 | Phase 5 | Open |
+| R5 | *Replied* logs a note on the person (Phase 2 #5) | Phase 2 | Phase 4 (with R2) | Open |
+| R6 | Recurring projects (E43, E44), the *ask* missed policy and `carry_cap` | Phase 2 | Phase 5 | Open |
+| R7 | Overview (Phase 2 #8) | Phase 2 | Phase 3 | In progress |
+| R8 | End of day review (Phase 2 #7) | Phase 2 | Phase 3 | In progress |
+| R9 | Focus mode | Phase 2 | Phase 3 | In progress |
+| R10 | Recorded time shown on ordinary tasks | Phase 2 | Phase 3 | In progress |
+| R11 | Keep a removed routine occurrence as a standalone task (from the editor) | Phase 2 | Phase 3 | In progress |
+| R12 | Routines in *Must do* / *Could do* (Phase 2 #6), "completes when all ticked" (Phase 2 #3) | Phase 2 | — | **Closed**: refined, approved 12/1 (own lane; a tick per platform) |
+| R13 | Background Sync API | Phase 1 | — | **Closed**: not needed (the outbox sends on reconnect, focus, open and every minute) |
+
+## 5. What's verified where
 
 | Kind | Where | Examples |
 |---|---|---|

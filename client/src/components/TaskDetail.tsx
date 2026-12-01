@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlarmClock, ArrowLeft, Ban, CalendarDays, Check, ChevronDown, CircleDashed, Clock3, Flag, Folder, Gauge, Hash, History, Hourglass, Inbox, Link2,
+  AlarmClock, ArrowLeft, Ban, CalendarClock, CalendarDays, Check, ChevronDown, CircleDashed, Clock3, Crosshair, Flag, Folder, Gauge, Hash, History, Hourglass, Inbox, Link2,
   ListChecks, Lock, MessageCircle, MoreHorizontal, NotebookText, Plus, Sofa, Sun, Sunrise, Timer, Trash2, Undo2, Users, X,
 } from 'lucide-react';
 import { CHANNELS, CHANNEL_LABEL, PRIORITIES, ROLES, ROLE_LABEL, type Ref, type Role, type Task, TERMINAL } from '../../../shared/tasks/model';
@@ -24,10 +24,11 @@ import { MoveMenu } from './MovePicker';
 import { Picker } from './Picker';
 import { Menu, Popover, usePhone, usePopover } from './Popover';
 import { Button } from './ui';
-import { TimerToggle } from './Timer';
+import { RecordedTime, TimerToggle } from './Timer';
+import { focusPath } from '../pages/Focus';
 
 type FieldKey = 'scheduled' | 'deadline' | 'available' | 'place' | 'tags' | 'people' | 'checklist' | 'subtasks' | 'notes'
-  | 'priority' | 'necessity' | 'channel' | 'estimate' | 'waiting' | 'depends';
+  | 'priority' | 'necessity' | 'channel' | 'estimate' | 'waiting' | 'depends' | 'followup';
 
 /** The open task, from ?task=… in the address. */
 export function TaskPanel() {
@@ -69,6 +70,7 @@ export function TaskPanel() {
 }
 
 function TaskDetail({ task, close }: { task: Task; close: () => void }) {
+  const nav = useNavigate();
   const data = useData();
   const day = useDay();
   const act = useActions();
@@ -96,6 +98,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
       case 'channel': return task.channel !== null;
       case 'estimate': return task.estimateMin !== null || task.durationMin !== null;
       case 'waiting': return task.status === 'waiting' || !!task.waitingFor;
+      case 'followup': return !!task.followUpDate || task.people.some((p) => p.role === 'responsible' || p.role === 'waiting_on');
       case 'depends': return task.dependsOn.length > 0;
     }
   };
@@ -120,6 +123,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
     { k: 'estimate', label: 'Time needed', icon: <Timer aria-hidden /> },
     { k: 'channel', label: 'Reply via', icon: <MessageCircle aria-hidden /> },
     { k: 'waiting', label: 'Waiting for', icon: <Hourglass aria-hidden /> },
+    { k: 'followup', label: 'Follow up', icon: <CalendarClock aria-hidden /> },
     { k: 'depends', label: 'Waits for a task', icon: <Lock aria-hidden /> },
   ];
   const missing = adders.filter((a) => !has(a.k));
@@ -131,6 +135,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
         <button className="icon-btn" onClick={close} aria-label="Close">{phone ? <ArrowLeft aria-hidden /> : <X aria-hidden />}</button>
         <StatusLine task={task} />
         <TimerToggle task={task} />
+        {!closed && <button className="icon-btn" onClick={() => nav(focusPath([task.id]))} aria-label="Focus on this task" title="Focus on this task"><Crosshair aria-hidden /></button>}
         <DetailMenu task={task} close={close} />
       </div>
       {parent && <button className="detail-parent" onClick={() => openTask(parent.id)}><CircleDashed aria-hidden />Part of {parent.title}</button>}
@@ -163,8 +168,13 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
         {has('priority') && <PriorityRow task={task} />}
         {has('necessity') && <NecessityRow task={task} derived={d.necessity} />}
         {has('estimate') && <EstimateRow task={task} />}
+        {(task.trackedMin > 0 || task.estimateMin !== null || (data.timer && sameRef(data, data.timer.taskId, task.id))) && (
+          <FieldRow icon={<Timer aria-hidden />} label="Time spent"><RecordedTime task={task} /></FieldRow>
+        )}
         {has('channel') && <ChannelRow task={task} />}
         {has('waiting') && <WaitingRow task={task} />}
+        {has('followup') && <FollowUpRow task={task} />}
+        {(task.expectedBy || task.people.some((p) => p.role === 'waiting_on')) && <ExpectedRow task={task} />}
         {has('depends') && <DependsRow task={task} autoOpen={shown.has('depends') && !task.dependsOn.length} />}
       </div>
 
@@ -483,6 +493,34 @@ function WaitingRow({ task }: { task: Task }) {
     <FieldRow icon={<Hourglass aria-hidden />} label="Waiting for" onClear={task.status === 'waiting' ? () => act.update(task, { status: 'open', waitingFor: null }, 'Not waiting any more') : undefined} clearLabel="Not waiting any more">
       <input className="finput" value={v} placeholder="The landlord’s reply, a delivery…" aria-label="Waiting for" onChange={(e) => setV(e.target.value)} onBlur={save}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+    </FieldRow>
+  );
+}
+
+/** When to follow up (on something handed off, owed, or a conversation), and how often after that. */
+function FollowUpRow({ task }: { task: Task }) {
+  const act = useActions();
+  const day = useDay();
+  return (
+    <FieldRow icon={<CalendarClock aria-hidden />} label="Follow up" onClear={task.followUpDate ? () => act.update(task, { followUpDate: null, followUpEveryDays: null }, 'No follow-up') : undefined} clearLabel="No follow-up">
+      <div className="row-flex tight">
+        <input className="finput" type="date" aria-label="Follow up on" value={task.followUpDate ?? ''} min={day.today}
+          onChange={(e) => act.update(task, { followUpDate: e.target.value || null })} />
+        <select className="fselect" aria-label="Then every" value={task.followUpEveryDays ?? ''} onChange={(e) => act.update(task, { followUpEveryDays: e.target.value ? Number(e.target.value) : null })}>
+          <option value="">Once</option>
+          {[1, 2, 3, 7, 14, 30].map((n) => <option key={n} value={n}>then every {n === 1 ? 'day' : n === 7 ? 'week' : `${n} days`}</option>)}
+        </select>
+      </div>
+    </FieldRow>
+  );
+}
+
+/** When what someone owes you is due. */
+function ExpectedRow({ task }: { task: Task }) {
+  const act = useActions();
+  return (
+    <FieldRow icon={<Hourglass aria-hidden />} label="Expected by" onClear={task.expectedBy ? () => act.update(task, { expectedBy: null }) : undefined}>
+      <input className="finput" type="date" aria-label="Expected by" value={task.expectedBy ?? ''} onChange={(e) => act.update(task, { expectedBy: e.target.value || null })} />
     </FieldRow>
   );
 }

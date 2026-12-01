@@ -5,9 +5,10 @@
 
 import { useMemo } from 'react';
 import type { Op } from '../../../shared/ops';
-import { OPEN_ENDED, type NavPrefs, type Project, type Ref, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
+import { OPEN_ENDED, type NavPrefs, type OverviewPrefs, type Project, type Ref, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
 import type { RuleSpec } from '../../../shared/recurrence/rule';
 import { measurePhrase } from '../../../shared/recurrence/describe';
+import { addDays } from '../../../shared/time/civil';
 import type { ParsedCapture } from '../../../shared/capture/parse';
 import type { BulkItem } from '../../../shared/capture/bulk';
 import { fieldsFromCapture } from '../../../shared/capture/fields';
@@ -296,6 +297,13 @@ function actions(store: Store, toast: Toast) {
 
   function setNav(nav: NavPrefs) { run({ type: 'nav.set', nav }, 'Navigation updated'); }
 
+  // ── settings that travel with your data ─────────────────────────────────
+  function setOverview(value: OverviewPrefs | null, label: string) { run({ type: 'setting.set', setting: { key: 'overview', value } }, label); }
+  function setPriorities(date: string, refs: Ref[]) {
+    run({ type: 'setting.set', setting: { key: 'priorities', value: refs.length ? { date, refs } : null } }, refs.length ? `Tomorrow’s priorities: ${plural(refs.length, 'task')}` : 'Cleared tomorrow’s priorities');
+  }
+  function finishReview(today: string) { run({ type: 'setting.set', setting: { key: 'reviewedOn', value: today } }, 'Day reviewed. See you tomorrow.'); }
+
   // ── routines ────────────────────────────────────────────────────────────
 
   type RoutineFieldChanges = Partial<Pick<Routine, 'title' | 'description' | 'groupId' | 'areaId' | 'projectId' | 'preset' | 'status' | 'priority' | 'necessity' | 'channel' | 'missedPolicy' | 'template' | 'estimateMin' | 'rank'>>;
@@ -390,7 +398,14 @@ function actions(store: Store, toast: Toast) {
       if (t.kind === 'occurrence' && t.routineId != null && t.occurrenceKey) run({ type: 'timer.start', taskRef: null, occurrence: occ(t) }, `Timing ${quote(t.title)}`, { quiet: true });
       else run({ type: 'timer.start', taskRef: t.id, occurrence: null }, `Timing ${quote(t.title)}`, { quiet: true });
     },
-    stop(label?: string) { run({ type: 'timer.stop' }, label, { quiet: true }); if (label) toast({ kind: 'ok', message: label }); },
+    stop(label?: string) {
+      run({ type: 'timer.stop', taskRef: store.view.timer?.taskId ?? null }, label, { quiet: true });
+      if (label) toast({ kind: 'ok', message: label });
+    },
+    /** Time spent without the timer; negative corrects. */
+    add(t: Task, minutes: number) {
+      run({ type: 'time.add', taskRef: t.id, minutes }, `${minutes > 0 ? 'Added' : 'Took off'} ${Math.abs(minutes)} min on ${quote(t.title)}`);
+    },
   };
 
   // ── conflicts ───────────────────────────────────────────────────────────
@@ -407,6 +422,32 @@ function actions(store: Store, toast: Toast) {
     }
   }
 
+  /**
+   * Hand tasks to someone: they're responsible, it waits on them (Waiting On),
+   * and you follow up on a day. Tasks with the same people change together
+   * (one Undo for the usual case).
+   */
+  function delegate(tasks: Task[], personId: Ref, followUpDate: string | null) {
+    const groups = new Map<string, Task[]>();
+    for (const t of tasks) {
+      const k = t.people.filter((p) => p.role !== 'responsible').map((p) => `${String(p.personId)}:${p.role}`).sort().join(',');
+      groups.set(k, [...(groups.get(k) ?? []), t]);
+    }
+    const name = find(data(), data().people, personId)?.name ?? 'them';
+    for (const g of groups.values()) {
+      const people = [...g[0]!.people.filter((p) => p.role !== 'responsible'), { personId, role: 'responsible' as Role }];
+      const changes: TaskChanges = { people, followUpDate, ...(g.every((t) => t.status === 'inbox') ? { status: 'open' as const } : {}) };
+      updateMany(g, changes, `Handed ${g.length === 1 ? quote(g[0]!.title) : plural(g.length, 'task')} to ${name}`);
+    }
+  }
+
+  /** Followed up: the next follow-up comes round again after the cadence (or is cleared). */
+  function followedUp(t: Task, today: string, next?: string | null) {
+    const every = t.followUpEveryDays;
+    const date = next !== undefined ? next : every ? addDays(today, every) : null;
+    update(t, { followUpDate: date }, date ? `Followed up; next on ${date}` : 'Followed up');
+  }
+
   /** The roles a person can have on a task, as you'd say them. */
   function setPersonRole(t: Task, personId: Ref, role: Role | null) {
     const rest = t.people.filter((p) => String(p.personId) !== String(personId));
@@ -416,7 +457,7 @@ function actions(store: Store, toast: Toast) {
   return {
     undo, undoBatch, update, updateMany, complete, completeMany, reopen, toggle, schedule, setStatus, move, remove, restore, create, addSubtask,
     capture, captureMany, checklist, depend, project, area, person, view, setNav, resolveConflict, setPersonRole,
-    routine, group, pause, occurrence, timer,
+    routine, group, pause, occurrence, timer, setOverview, setPriorities, finishReview, delegate, followedUp,
     canUndo: () => store.canUndo(),
   };
 }

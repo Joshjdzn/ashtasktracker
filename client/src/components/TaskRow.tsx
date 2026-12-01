@@ -7,7 +7,7 @@ import { memo, useMemo, useRef, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   AlarmClock, ArrowRightLeft, Ban, CalendarClock, CalendarDays, Check, CircleDashed, Clock3, Flag, Folder, Hourglass, Lock, MessageCircle,
-  MoreHorizontal, NotebookText, Sofa, Sun, Sunrise, Trash2, Users,
+  MoreHorizontal, NotebookText, Sofa, Sun, Sunrise, Timer, Trash2, Users,
 } from 'lucide-react';
 import { CHANNEL_LABEL, type Ref, type Task } from '../../../shared/tasks/model';
 import { derive, type Attention, type DayContext } from '../../../shared/tasks/state';
@@ -113,6 +113,8 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
     if (task.status === 'someday') chips.push(<span key="sm" className="mchip"><Sofa aria-hidden />Someday</span>);
     if (task.status === 'waiting') chips.push(<span key="wt" className="mchip lavender"><Hourglass aria-hidden />Waiting{task.waitingFor ? `: ${task.waitingFor}` : ''}</span>);
     if (d.blocked) chips.push(<span key="bl" className="mchip"><Lock aria-hidden />Waits for another task</span>);
+    if (task.followUpDate) chips.push(<span key="fu" className={`mchip ${task.followUpDate <= day.today ? 'salmon' : 'cyan'}`}><CalendarClock aria-hidden />Follow up {dayLabel(task.followUpDate, day.today).toLowerCase()}</span>);
+    if (task.expectedBy) chips.push(<span key="ex" className={`mchip ${task.expectedBy < day.today ? 'red' : ''}`}><Hourglass aria-hidden />Expected {dayLabel(task.expectedBy, day.today).toLowerCase()}</span>);
   } else if (task.completedAt && task.status === 'done') {
     chips.push(<span key="dn" className="mchip mint"><Check aria-hidden />Done {dayLabel(task.completedAt.slice(0, 10) <= day.today ? task.completedAt.slice(0, 10) : day.today, day.today).toLowerCase()}</span>);
   } else if (task.status === 'canceled') chips.push(<span key="cn" className="mchip"><Ban aria-hidden />Canceled</span>);
@@ -126,6 +128,9 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
   if (task.checklist.length) chips.push(<span key="cl" className="mchip plain tnum">{checklistDone}/{task.checklist.length}</span>);
   if (subtasks.all) chips.push(<span key="st" className="mchip plain tnum"><CircleDashed aria-hidden />{subtasks.open ? `${subtasks.open} of ${subtasks.all} left` : `${subtasks.all} done`}</span>);
   if (task.estimateMin && !closed) chips.push(<span key="es" className="mchip plain">~{minutesLabel(task.estimateMin)}</span>);
+  const timing = !!data.timer && sameRef(data, data.timer.taskId, task.id);
+  if (timing) chips.push(<span key="tm" className="mchip cyan"><Timer aria-hidden />Timing</span>);
+  else if (task.trackedMin > 0) chips.push(<span key="tr" className="mchip plain" title="Time recorded"><Timer aria-hidden />{minutesLabel(task.trackedMin)}</span>);
   if (task.description.trim()) chips.push(<NotebookText key="nt" className="mnote" aria-label="Has notes" />);
 
   return (
@@ -185,13 +190,14 @@ function RowMenu({ task, close, q }: { task: Task; close: () => void; q: ReturnT
   );
 }
 
-/** "for Mom", "Sam’s doing it", "waiting on Sam", "asked by Sam", "with Sam" */
+/** "promised Mom", "for Mom", "Sam’s doing it", "Sam owes you", "asked by Sam", "with Sam" */
 export function personPhrase(name: string, role: string): string {
   switch (role) {
-    case 'promised_to': return `for ${name}`;
+    case 'promised_to': return `promised ${name}`;
+    case 'for': return `for ${name}`;
     case 'requester': return `asked by ${name}`;
     case 'responsible': return `${name}’s doing it`;
-    case 'waiting_on': return `waiting on ${name}`;
+    case 'waiting_on': return `${name} owes you`;
     default: return `with ${name}`;
   }
 }

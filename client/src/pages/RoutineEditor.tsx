@@ -12,7 +12,8 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Check, ChevronDown, Plus, X } from 'lucide-react';
-import { agenda, currentVersion } from '../../../shared/recurrence/agenda';
+import { agenda, currentVersion, pausesFor, versionsOf } from '../../../shared/recurrence/agenda';
+import { plan } from '../../../shared/recurrence/plan';
 import { describe } from '../../../shared/recurrence/describe';
 import { parseRecurrence } from '../../../shared/recurrence/parse';
 import { POLICIES, POLICY_HELP, POLICY_LABEL, type Policy, RuleSpecSchema, type RuleSpec, type SlotTime, WEEKDAY_CODES, normalizeSpec } from '../../../shared/recurrence/rule';
@@ -101,6 +102,7 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
   const [more, setMore] = useState(editing);
   const [applyFrom, setApplyFrom] = useState(day.today);
   const [error, setError] = useState<string | null>(null);
+  const [keep, setKeep] = useState<Set<string>>(new Set());
   const many = !editing && preset === 'communication' && platforms.size > 0;
 
   const choosePreset = (p: Preset) => {
@@ -183,9 +185,23 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
     if (preset !== r.preset) changes.preset = preset;
     if (JSON.stringify(template) !== JSON.stringify(r.template)) changes.template = template;
     if (Object.keys(changes).length) act.routine.update(r, changes);
-    if (changedSchedule(r, spec, day.today)) act.routine.reschedule(r, s, applyFrom);
+    if (changedSchedule(r, spec, day.today)) act.routine.reschedule(r, s, applyFrom, removed.filter((t) => keep.has(t.occurrenceKey!)).map((t) => t.occurrenceKey!));
     navigate(`/routines/${String(r.id)}`);
   };
+
+  // open occurrences the new schedule no longer has: cancelled, unless you keep them as tasks
+  const removed = useMemo(() => {
+    if (!routine || !valid.success || !changedSchedule(routine, spec, day.today)) return [];
+    const rows = (rowsByRoutine(data).get(String(routine.id)) ?? []).filter((t) => !t.completedAt && !t.deletedAt && !t.detached && (t.scheduledDate ?? '') >= applyFrom
+      && (!t.windowEnd || Date.parse(t.windowEnd) > day.now.getTime()));
+    if (!rows.length) return [];
+    const s = normalizeSpec(spec);
+    const versions = [...versionsOf(routine).filter((v) => v.layer === 'override' || v.effectiveFrom < applyFrom).map((v) => (v.layer === 'base' && (!v.effectiveUntil || v.effectiveUntil > applyFrom) ? { ...v, effectiveUntil: applyFrom } : v)),
+      { layer: 'base' as const, effectiveFrom: applyFrom, effectiveUntil: null, spec: s }];
+    const dates = rows.map((t) => t.scheduledDate!).sort();
+    const keys = new Set(plan(versions, pausesFor(routine, pauseList(data)), addDays(dates[0]!, -1), addDays(dates[dates.length - 1]!, 2), ctxOfDay(day)).map((p) => p.slot.key));
+    return rows.filter((t) => !keys.has(t.occurrenceKey!));
+  }, [routine, valid.success, spec, applyFrom, data, day]);
 
   const mode = modeOf(spec);
   return (
@@ -311,6 +327,18 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
                   <input id="r-from" className="input" type="date" value={applyFrom} min={day.today} onChange={(e) => setApplyFrom(e.target.value || day.today)} />
                 </Field>
               </div>
+              {removed.length > 0 && (
+                <fieldset className="keep-list">
+                  <legend>{removed.length === 1 ? 'This open one isn’t in the new schedule' : `These ${removed.length} open ones aren’t in the new schedule`}</legend>
+                  <p className="dim small">They’re cancelled, unless you keep them as ordinary tasks (with their day and time).</p>
+                  {removed.map((t) => (
+                    <label key={t.occurrenceKey!} className="check">
+                      <input type="checkbox" checked={keep.has(t.occurrenceKey!)} onChange={() => setKeep((k) => { const n = new Set(k); if (n.has(t.occurrenceKey!)) n.delete(t.occurrenceKey!); else n.add(t.occurrenceKey!); return n; })} />
+                      Keep {shortDay(t.scheduledDate!)}{t.scheduledTime ? `, ${timeLabel(t.scheduledTime)}` : ''}{t.slotLabel ? ` (${t.slotLabel})` : ''} as a task
+                    </label>
+                  ))}
+                </fieldset>
+              )}
             </Panel>
           )}
           <FormError error={error ? new Error(error) : null} />

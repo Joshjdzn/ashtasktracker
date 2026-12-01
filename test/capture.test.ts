@@ -16,7 +16,7 @@ const ctx: CaptureContext = {
 type Expect = Partial<Omit<ParsedCapture, 'tokens' | 'project' | 'area' | 'people'>> & {
   project?: string | [string, number | null]; area?: string | [string, number | null]; people?: [string, string][];
 };
-const DATE_KEYS = ['scheduled', 'deadline', 'available'] as const;
+const DATE_KEYS = ['scheduled', 'deadline', 'available', 'followUp'] as const;
 
 function check(input: string, exp: Expect) {
   const p = parseCapture(input, ctx);
@@ -55,7 +55,13 @@ const CASES: [string, Expect][] = [
   // responding to people
   ['Reply to @Sam on whatsapp about saturday', { title: 'Reply to Sam about saturday', channel: 'whatsapp', people: [['Sam', 'involved']] }],
   ['Call @Mom back tonight', { title: 'Call Mom back', scheduled: at('2026-12-01'), people: [['Mom', 'involved']] }],
-  ['Send the recipe for @Mom tomorrow', { title: 'Send the recipe for Mom', scheduled: at('2026-12-02'), people: [['Mom', 'promised_to']] }],
+  ['Send the recipe for @Mom tomorrow', { title: 'Send the recipe for Mom', scheduled: at('2026-12-02'), people: [['Mom', 'for']] }],
+  // promises, what's owed, hand-offs and follow-ups (Phase 3)
+  ['Promised @Mom the photos by fri', { title: 'Promised Mom the photos', deadline: at('2026-12-04'), people: [['Mom', 'promised_to']] }],
+  ['Promise to @Dana the draft by monday', { title: 'Promise to Dana the draft', deadline: at('2026-12-07'), people: [['Dana', 'promised_to']] }],
+  ['@Sam owes me $20 for the tickets', { title: 'Sam owes me $20 for the tickets', people: [['Sam', 'waiting_on']], waiting: true }],
+  ['Ask @Sam to book the van follow up wed', { title: 'Ask Sam to book the van', followUp: at('2026-12-02'), people: [['Sam', 'responsible']] }],
+  ['Talk to @Dana about the contract, check back on mon', { title: 'Talk to Dana about the contract', followUp: at('2026-12-07'), people: [['Dana', 'involved']] }],
   ['Fix the printer from @Mom by sunday', { title: 'Fix the printer from Mom', deadline: at('2026-12-06'), people: [['Mom', 'requester']] }],
   ['Get the deposit back from @Landlord after dec 20', { title: 'Get the deposit back from Landlord', available: at('2026-12-20'), people: [['Landlord', 'involved']] }],
   ['Pick up keys from @Landlord fri 5pm', { title: 'Pick up keys from Landlord', scheduled: at('2026-12-04', '17:00'), people: [['Landlord', 'involved']] }],
@@ -65,11 +71,11 @@ const CASES: [string, Expect][] = [
   ['Text @Sam the address', { title: 'Text Sam the address', people: [['Sam', 'involved']] }],
   ['WhatsApp @Sam about dinner', { title: 'WhatsApp Sam about dinner', channel: 'whatsapp', people: [['Sam', 'involved']] }],
   ['Waiting on @Sam for the deposit', { title: 'Waiting on Sam for the deposit', people: [['Sam', 'waiting_on']], waiting: true }],
-  ['Thank-you card for @Mom !must', { title: 'Thank-you card for Mom', necessity: 'must', people: [['Mom', 'promised_to']] }],
+  ['Thank-you card for @Mom !must', { title: 'Thank-you card for Mom', necessity: 'must', people: [['Mom', 'for']] }],
   ['Reply to the landlord by email', { title: 'Reply to the landlord', channel: 'email' }],
   ['Check @Sam\'s availability', { title: 'Check Sam\'s availability', people: [['Sam', 'involved']] }],
   ['Lunch with @Sam Lee at noon', { title: 'Lunch with Sam Lee', scheduled: at('2026-12-01', '12:00'), people: [['Sam Lee', 'involved']] }],
-  ['Buy a gift for @Mom\'s birthday dec 20', { title: 'Buy a gift for Mom\'s birthday', scheduled: at('2026-12-20'), people: [['Mom', 'promised_to']] }],
+  ['Buy a gift for @Mom\'s birthday dec 20', { title: 'Buy a gift for Mom\'s birthday', scheduled: at('2026-12-20'), people: [['Mom', 'for']] }],
   ['Email sam@example.com the invoice', { title: 'Email sam@example.com the invoice' }],
   ['Pick up @Sam from the airport 12/22 at 6:45pm', { title: 'Pick up Sam from the airport', scheduled: at('2026-12-22', '18:45'), people: [['Sam', 'involved']] }],
   ['Get quotes for internet ~20m >call', { title: 'Get quotes for internet', estimateMin: 20, channel: 'call' }],

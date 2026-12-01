@@ -48,18 +48,29 @@ async function writeDeps(db: Db, id: number, value: unknown, userId: number) {
 }
 
 /** Keep a task's resolved instants in line with its civil dates, in the user's current zone. */
+/** A follow-up is due at this time on its day (your time). */
+export const FOLLOW_UP_TIME = '09:00';
+
 export async function resolveInstants(db: Db, id: number, userId: number) {
-  const r = await db.one<{ sd: string | null; st: string | null; dd: string | null; dt: string | null; ad: string | null; at: string | null; tz: string; roll: string }>(
+  const r = await db.one<{ sd: string | null; st: string | null; dd: string | null; dt: string | null; ad: string | null; at: string | null; fd: string | null; tz: string; roll: string }>(
     `SELECT t.scheduled_date AS sd, ${TIME('t.scheduled_time')} AS st, t.deadline_date AS dd, ${TIME('t.deadline_time')} AS dt,
-            t.available_date AS ad, ${TIME('t.available_time')} AS at, u.current_tz AS tz, ${TIME('u.day_rollover')} AS roll
+            t.available_date AS ad, ${TIME('t.available_time')} AS at, t.follow_up_date AS fd, u.current_tz AS tz, ${TIME('u.day_rollover')} AS roll
        FROM tasks t JOIN users u ON u.id = t.user_id WHERE t.id = $1 AND t.user_id = $2`, [id, userId]);
   if (!r) return;
   const sAt = r.sd && r.st ? resolve(r.sd, r.st, r.tz).toISOString() : null;
   const dAt = r.dd ? (r.dt ? resolve(r.dd, r.dt, r.tz) : new Date(resolve(r.dd, '23:59', r.tz).getTime() + 59_000)).toISOString() : null;
   const aAt = r.ad ? resolve(r.ad, r.at ?? r.roll, r.tz).toISOString() : null;
-  await db.query(`UPDATE tasks SET scheduled_at = $3, deadline_at = $4, available_at = $5
-                   WHERE id = $1 AND user_id = $2 AND (scheduled_at IS DISTINCT FROM $3::timestamptz OR deadline_at IS DISTINCT FROM $4::timestamptz OR available_at IS DISTINCT FROM $5::timestamptz)`,
-    [id, userId, sAt, dAt, aAt]);
+  const fAt = r.fd ? resolve(r.fd, FOLLOW_UP_TIME, r.tz).toISOString() : null;
+  await db.query(`UPDATE tasks SET scheduled_at = $3, deadline_at = $4, available_at = $5, next_follow_up_at = $6
+                   WHERE id = $1 AND user_id = $2 AND (scheduled_at IS DISTINCT FROM $3::timestamptz OR deadline_at IS DISTINCT FROM $4::timestamptz
+                     OR available_at IS DISTINCT FROM $5::timestamptz OR next_follow_up_at IS DISTINCT FROM $6::timestamptz)`,
+    [id, userId, sAt, dAt, aAt, fAt]);
+  // waiting since: from the moment it's delegated, owed to you, or marked waiting, until it isn't
+  await db.query(
+    `UPDATE tasks t SET waiting_since = CASE WHEN w.waiting THEN coalesce(t.waiting_since, now()) ELSE NULL END
+       FROM (SELECT (status = 'waiting' OR EXISTS (SELECT 1 FROM task_people p WHERE p.task_id = $1 AND p.role IN ('responsible','waiting_on'))) AS waiting
+               FROM tasks WHERE id = $1) w
+      WHERE t.id = $1 AND t.user_id = $2 AND (t.waiting_since IS NULL) = w.waiting`, [id, userId]);
 }
 
 export const TASK_FIELDS: Record<string, { read: string; label: string }> = {
@@ -84,6 +95,9 @@ export const TASK_FIELDS: Record<string, { read: string; label: string }> = {
   estimate_min: { read: 'estimate_min', label: 'the estimate' },
   waiting_for: { read: 'waiting_for', label: 'what it’s waiting for' },
   waiting_since: { read: 'waiting_since', label: 'waiting since' },
+  expected_by: { read: 'expected_by', label: 'when it’s expected' },
+  follow_up_date: { read: 'follow_up_date', label: 'the follow-up date' },
+  follow_up_every_days: { read: 'follow_up_every_days', label: 'how often to follow up' },
   rank: { read: 'rank', label: 'the order' },
   // routine occurrences
   progress_amount: { read: 'progress_amount', label: 'the progress' },

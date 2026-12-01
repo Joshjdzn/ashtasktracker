@@ -16,14 +16,14 @@ export const NECESSITIES = ['must', 'optional'] as const;
 export type Necessity = (typeof NECESSITIES)[number];
 export const CHANNELS = ['text', 'imessage', 'whatsapp', 'email', 'call', 'discord', 'other'] as const;
 export type Channel = (typeof CHANNELS)[number];
-export const ROLES = ['requester', 'promised_to', 'responsible', 'involved', 'waiting_on'] as const;
+export const ROLES = ['requester', 'promised_to', 'responsible', 'involved', 'waiting_on', 'for'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const CHANNEL_LABEL: Record<Channel, string> = {
   text: 'Text', imessage: 'iMessage', whatsapp: 'WhatsApp', email: 'Email', call: 'Call', discord: 'Discord', other: 'Other',
 };
 export const ROLE_LABEL: Record<Role, string> = {
-  requester: 'Asked by', promised_to: 'Promised to', responsible: 'Done by', involved: 'With', waiting_on: 'Waiting on',
+  requester: 'Asked by', promised_to: 'Promised to', responsible: 'Delegated to', involved: 'With', waiting_on: 'Owed by', for: 'For',
 };
 
 /**
@@ -61,6 +61,15 @@ export interface Task {
   availableTime: string | null;
   estimateMin: number | null;
   waitingFor: string | null;
+  /** when it started waiting on someone (delegated, or owed to you) */
+  waitingSince: string | null;
+  /** when what's owed to you is due */
+  expectedBy: string | null;
+  /** the day to follow up, and how often after that */
+  followUpDate: string | null;
+  followUpEveryDays: number | null;
+  /** minutes recorded with the timer or added by hand (a running timer adds to it on screen) */
+  trackedMin: number;
   tags: string[];
   people: TaskPerson[];
   checklist: ChecklistItem[];
@@ -140,11 +149,23 @@ export type SortBy = (typeof SORT_BYS)[number];
 
 /** Navigation: the order of sidebar items, hidden ones, and which four sit in the phone tab bar. */
 export interface NavPrefs { order: string[]; hidden: string[]; tabs: string[] }
-export const NAV_ITEMS = ['today', 'inbox', 'upcoming', 'routines', 'tasks', 'projects', 'areas', 'people', 'communications', 'archive'] as const;
+export const NAV_ITEMS = ['overview', 'today', 'inbox', 'upcoming', 'routines', 'tasks', 'waiting', 'projects', 'areas', 'people', 'communications', 'archive'] as const;
 export const DEFAULT_NAV: NavPrefs = { order: [...NAV_ITEMS], hidden: [], tabs: ['today', 'inbox', 'upcoming', 'routines'] };
+
+/** Overview: which widgets, in what order (ids from OVERVIEW_WIDGETS). */
+export const OVERVIEW_WIDGETS = ['capture', 'attention', 'due', 'routines', 'comms', 'waiting', 'upcoming', 'deadlines', 'projects', 'goals', 'wins'] as const;
+export type OverviewWidget = (typeof OVERVIEW_WIDGETS)[number];
+export interface OverviewPrefs { order: OverviewWidget[]; hidden: OverviewWidget[] }
+export const DEFAULT_OVERVIEW: OverviewPrefs = { order: [...OVERVIEW_WIDGETS], hidden: [] };
+/** Up to three tasks you picked for a day (in the end-of-day review, for tomorrow). */
+export interface Priorities { date: string; refs: Ref[] }
+/** The small settings that travel with your data. `reviewedOn`: the last day you finished the end-of-day review. */
+export interface SyncedSettings { overview: OverviewPrefs | null; priorities: Priorities | null; reviewedOn: string | null }
+export const NO_SETTINGS: SyncedSettings = { overview: null, priorities: null, reviewedOn: null };
 
 /** Everything a device keeps: sync's answer. */
 export interface WorkingSet {
+  settings: SyncedSettings;
   tasks: Task[];
   routines: Routine[];
   groups: RoutineGroup[];
@@ -188,6 +209,9 @@ export const TaskFields = z.object({
   availableTime: time,
   estimateMin: z.number().int().min(0).max(10000).nullable(),
   waitingFor: z.string().trim().max(200).nullable(),
+  expectedBy: date,
+  followUpDate: date,
+  followUpEveryDays: z.number().int().min(1).max(365).nullable(),
   tags: z.array(z.string().trim().min(1).max(60)).max(30),
   people: z.array(z.object({ personId: ref, role: z.enum(ROLES) })).max(30),
   rank: z.string().min(1).max(64),

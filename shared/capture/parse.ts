@@ -20,7 +20,7 @@
 import { addDays, fromParts, isRealDate, parts, weekdayOf, daysInMonth } from '../time/civil';
 import type { Channel, Necessity, Priority, Ref, Role } from '../tasks/model';
 
-export type DateKind = 'scheduled' | 'deadline' | 'available';
+export type DateKind = 'scheduled' | 'deadline' | 'available' | 'followUp';
 export type TokenKind = DateKind | 'tag' | 'project' | 'area' | 'person' | 'priority' | 'necessity' | 'estimate' | 'duration' | 'channel' | 'someday';
 
 export interface CaptureToken {
@@ -39,6 +39,8 @@ export interface ParsedCapture {
   scheduled?: When;
   deadline?: When;
   available?: When;
+  /** "follow up fri": when to come back to it */
+  followUp?: When;
   durationMin?: number;
   estimateMin?: number;
   priority?: Priority;
@@ -80,6 +82,7 @@ const PART_OF_DAY: Record<string, string> = { morning: '09:00', noon: '12:00', m
 const DEADLINE_MARKERS = ['due by', 'due on', 'due', 'by', 'before', 'deadline'];
 const AVAILABLE_MARKERS = ['not before', 'available from', 'available', 'starting', 'from', 'after'];
 const SCHEDULED_MARKERS = ['on', 'at', 'for'];
+const FOLLOW_UP_MARKERS = ['follow up on', 'follow up', 'follow-up', 'check back on', 'check back', 'chase'];
 /** "about Saturday" talks about a day; it doesn't schedule anything */
 const NOT_A_DATE = /(?:^|\s)(?:re|about|regarding|re:)\s+$/;
 const CHANNEL_WORDS: Record<string, Channel> = { whatsapp: 'whatsapp', imessage: 'imessage', text: 'text', sms: 'text', email: 'email', 'e-mail': 'email', discord: 'discord', phone: 'call', call: 'call' };
@@ -250,8 +253,10 @@ export function parseCapture(input: string, ctx: CaptureContext, opts: { ignore?
     // "from" is a request ("fix the printer from @Mom"), unless you're getting
     // something from them ("get the deposit back from @Landlord", "pick up keys from @Sam")
     const getting = /(?:^|\s)(?:get|got|getting|pick(?:ing)?\s+up|collect|borrow|receive|fetch|grab|buy)\b/.test(lower.slice(0, at));
-    const role: Role = /waiting\s+(?:on|for)\s+$/.test(before) ? 'waiting_on'
-      : /(?:^|\s)for\s+$/.test(before) ? 'promised_to'
+    const after = lower.slice(end, end + 12);
+    const role: Role = /waiting\s+(?:on|for)\s+$/.test(before) || /^\s+owes?\s+(?:me|us)\b/.test(after) ? 'waiting_on'
+      : /(?:^|\s)(?:promised(?:\s+to)?|promise(?:\s+to)?)\s+$/.test(before) ? 'promised_to'
+      : /(?:^|\s)for\s+$/.test(before) ? 'for'
       : /(?:^|\s)(?:asked\s+by|requested\s+by|request\s+from|for\s+request\s+of)\s+$/.test(before) ? 'requester'
       : /(?:^|\s)from\s+$/.test(before) && !getting ? 'requester'
       : /(?:^|\s)(?:ask|have|get|tell|delegate\s+to)\s+$/.test(before) ? 'responsible'
@@ -302,7 +307,8 @@ export function parseCapture(input: string, ctx: CaptureContext, opts: { ignore?
   const seen = new Set<DateKind>();
   for (const g of groups) {
     const marker = markerBefore(lower, g.s);
-    const kind: DateKind = marker && DEADLINE_MARKERS.includes(marker.word) ? 'deadline' : marker && AVAILABLE_MARKERS.includes(marker.word) ? 'available' : 'scheduled';
+    const kind: DateKind = marker && DEADLINE_MARKERS.includes(marker.word) ? 'deadline' : marker && AVAILABLE_MARKERS.includes(marker.word) ? 'available'
+      : marker && FOLLOW_UP_MARKERS.includes(marker.word) ? 'followUp' : 'scheduled';
     const atEnd = lower.slice(g.e).trim() === '' || /^[.,!?]/.test(lower.slice(g.e).trim());
     if (g.weak && !marker && !atEnd) continue; // "sun", "wed": ordinary words unless clearly a date
     if (NOT_A_DATE.test(lower.slice(0, g.s))) continue;
@@ -364,7 +370,7 @@ function extendName(text: string, from: number, names: string[]): { name: string
 
 function markerBefore(lower: string, at: number): { word: string; start: number } | null {
   const before = lower.slice(0, at);
-  for (const w of [...DEADLINE_MARKERS, ...AVAILABLE_MARKERS, ...SCHEDULED_MARKERS].sort((a, b) => b.length - a.length)) {
+  for (const w of [...DEADLINE_MARKERS, ...AVAILABLE_MARKERS, ...SCHEDULED_MARKERS, ...FOLLOW_UP_MARKERS].sort((a, b) => b.length - a.length)) {
     const m = new RegExp(`(?:^|\\s)(${w.replace(/ /g, '\\s+')})\\s+$`).exec(before);
     if (m) return { word: w, start: m.index + m[0].indexOf(m[1]!) };
   }
