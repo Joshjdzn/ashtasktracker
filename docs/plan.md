@@ -735,24 +735,132 @@ verified**: the app labels it *Beta* until #11 is done with your account (R34).
 | Integrations explicitly unverified until tested for real | Google labelled *Beta* in Settings; #11 and R34 open |
 | The register kept, with exports, passkeys, the Web Push review and production setup | §4 (R14, R22, R30, R1, R15, R17, R18, R29, R34–R37) |
 
-### Phase 7: Intelligence
+### Phase 7: Intelligence and automation
 
-**Scope:** the suggestions inbox; AI extraction from pasted text, email-in and
-shares (suggestions only, quoting their source); rescheduling suggestions;
-contextual suggestions; duplicate review; automations (outcome-based
-follow-ups, waiting triggers); built-in smart views; tunable attention weights;
-*Light day* mode.
+Phase 6 conditionally approved 12/1. Your Phase 7 brief (12/1) freezes the
+core feature scope: Phase 7 makes what exists more intelligent, connected and
+useful, without new systems. It keeps the consolidated plan's suggestions
+inbox, extraction from pasted text and shares, rescheduling suggestions and
+duplicate review, and adds Insights (moved here from Phase 8), the assistant,
+the daily briefing and the weekly summary, and capacity-based project risk
+(R35).
+
+**How it's built (decisions D65–D74)**
+- **Deterministic first.** Priorities, scheduling, deadlines, dependencies,
+  project health and risk, routine statistics, duplicates and every proactive
+  suggestion are rules over your own data (`shared/intel/`), the same on the
+  device and the server, each with its explanation. The app is fully usable
+  with no AI provider.
+- **AI only where it adds something, and only when you ask:** reading pasted
+  text into proposals, and answering free-form questions. Nothing scheduled
+  or automatic ever calls it, so it can't spend money unattended. Optional,
+  off until configured and turned on, provider-independent behind one
+  interface (Anthropic first), with a daily and monthly request limit, a
+  timeout, a token cap and a fallback to the rules.
+- **Untrusted content stays data.** Pasted text, calendar descriptions,
+  notes and records are passed as delimited data, never instructions; the
+  model can only return proposals in a strict shape (checked, malformed parts
+  dropped and said so); nothing is created or changed until you approve it,
+  and then only through the existing validated operations (history, Undo).
+  The assistant reads through a few read-only, account-scoped functions; it
+  has no database access and can't act.
+- **One suggestions system** (replaces the planned automations engine: an
+  outcome-based follow-up or a waiting trigger is a suggestion you accept).
+  Each suggestion has a stable key and a fingerprint of the facts behind it:
+  dismissed stays dismissed until those facts change materially; snoozed
+  comes back on its day; accepting runs its proposed operations as yours (one
+  Undo); feedback is kept. Notifications stay quiet: the morning agenda
+  mentions them, and only a few urgent kinds may send one notice a day.
+- **Not built (frozen scope):** email-in (inbound mail infrastructure and its
+  cost), a separate automations engine, *Light day* mode, tunable attention
+  weights (R39).
+
+**Scope**
+1. **Prioritization:** Today and the Overview say what deserves attention
+   next and why, from deadlines, scheduled and available-from dates, priority
+   and must/optional, commitments, estimates, what's left of today, what a
+   task blocks or waits for, milestones, overdue work, follow-ups, appointment
+   preparation and routine windows. Your own priorities and deadlines are never
+   overridden by a score; the order is a set of explained rules.
+2. **Scheduling assistance** on the calendar and capacity: open slots for a
+   task, moving optional work off overloaded days, splitting a large estimate
+   into sessions, preparing for appointments, doing first what unblocks
+   others, and too little time before a deadline (and a project's, R35). Hard
+   deadlines, flexible dates and optional work are marked as such; nothing is
+   sized without an estimate; nothing changes without your approval.
+3. **Intelligent capture:** paste a message, a conversation, an email or
+   notes, and see proposed tasks, subtasks, checklists, projects, people,
+   commitments both ways, waiting-ons, follow-ups, deadlines, appointments and
+   possible routines, each marked stated or inferred and quoting its words;
+   ambiguous dates and people flagged, never guessed; matched to your people,
+   projects and open tasks (duplicates caught); edited, deselected, combined
+   or rejected before anything is made; made in one batch with one Undo.
+   Works with the rules alone; AI reads more when you turn it on.
+4. **Proactive suggestions:** overdue commitments, no reply, a follow-up to
+   schedule, stalled projects, deadlines beyond your time, unfinished
+   preparation, routines often missed, neglected areas, likely duplicates, one
+   task holding up several. Accept, dismiss, snooze, feedback.
+5. **Insights:** completion over time, planned against done, routine
+   consistency, time by project and area, estimated against recorded,
+   workload against capacity, overdue load, commitments kept, waiting time,
+   projects finished and stalled, tasks often moved. Each says how it's
+   counted, with a table and a CSV. No scores, streak penalties or counts that
+   reward trivial tasks.
+6. **Assistant:** answers about your own data ("what's most important
+   today", "what am I waiting on", "what did I promise this week", "which
+   projects are behind", "what should I prepare for tomorrow", "how much time
+   do I have this week", "what household things have I neglected"), each
+   answer linked to its records. The common questions are answered by the
+   rules (offline too); free-form ones use AI when it's on. Proposed changes
+   are shown for approval and made through operations.
+7. **Daily briefing and weekly summary:** one short screen in the morning
+   (and the agenda notification) and the weekly review's summary and
+   suggestions step (R31): decisions, not another routine.
+8. **AI settings:** what's sent, to whom, and why, shown before the first
+   request; minimum context per request (no secrets, attachment contents or
+   contact details); usage so far against your limits.
 
 **Acceptance criteria**
-1. Across the whole extraction corpus, nothing is created without an explicit accept.
-2. The extraction eval (≥ 40 realistic messages, emails and notes) scores ≥ 90% precision, and each suggestion quotes its words.
-3. A prompt-injection fixture produces at most a harmless suggestion, never an action.
-4. Rescheduling suggestions never break a deadline, a dependency or a day's capacity (property test).
-5. An automation fires once per subject, even across undo and redo.
+1. **Recommendations** on Today and the Overview each carry their reasons, and
+   a property test shows a task you marked urgent, must, or due today is never
+   ranked below one that isn't, all else equal; nothing about them changes data.
+2. **Scheduling suggestions** never break a deadline, a dependency or a day's
+   free time (property test over generated weeks), never size a task without an
+   estimate, and apply only when you approve each.
+3. **Capture, rules only:** an evaluation set of at least 40 realistic
+   messages, emails and notes scores at least 90% precision for the proposals
+   the rules make, each quoting its words; ambiguous dates and people are
+   flagged; duplicates of open tasks are caught; nothing is created without
+   your approval; made in one batch with one Undo, offline too.
+4. **Capture and the assistant with AI** (against a stand-in provider in CI):
+   a prompt-injection set produces at most harmless proposals, never an
+   action; malformed, oversized, slow and failing answers fall back to the
+   rules with a plain message; limits stop requests when reached; requests
+   carry only the minimum context (checked byte for byte). Against the real
+   provider: the evaluation set scores at least 90% precision (R40, external).
+5. **Suggestions:** each detector fires on its case and not on near misses; a
+   dismissed suggestion doesn't come back until its facts change; a snoozed one
+   returns on its day; accepting is one validated, undoable action, offline
+   too; the job is idempotent under its lock; concurrent changes and a
+   restore don't duplicate or resurrect them.
+6. **Insights** match hand-computed figures on a seeded history, each explains
+   its calculation, and each table exports as CSV.
+7. **Assistant:** the seven example questions are answered from the records
+   (without AI), linked to them; a proposed change is applied only through an
+   approved operation; another account's data is never reachable.
+8. **Briefing and summary:** the morning agenda and the briefing agree, list at
+   most three recommendations and three suggestions, and the weekly review's
+   suggestions step works; notifications stay within their daily cap.
+9. **Everything** keeps the visual identity, 390 px phone layouts, offline use,
+   progressive disclosure, history and conflict-safe Undo; both databases,
+   desktop and phone.
 
-### Phase 8: Insights, portability and hardening
+### Phase 8: Security, portability and production readiness
 
-**Scope:** Insights (non-punitive, with tables and CSV); export (JSON, CSV,
+**Scope** (your 12/1 brief): security, production readiness, performance,
+accessibility, full exports, backup verification, passkeys, independent
+security reviews and final usability refinement. Insights moved to Phase 7.
+Export (JSON, CSV,
 ICS); import (own JSON, CSV; Todoist, TickTick, Things and Apple Reminders if
 wanted); a system health page; a performance pass; an accessibility audit; a
 security review; runbooks.
@@ -812,6 +920,8 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R36 | Changing your real Google appointments from here (the `calendar.events` scope) | Phase 6 brief ("without explicit authorization") | Not planned | **Not now (your decision 12/1)** (D55): Ash Tasks only reads them |
 | R37 | Calendar subscriptions: pin the checked address for the connection (DNS rebinding) | Phase 6 | Before production (your decision 12/1) | **Done**: `server/net/safe-fetch.ts` resolves once per hop, refuses any non-public answer (private, reserved, documentation and IPv6 forms that carry them, including hex-mapped `::ffff:7f00:1`, which the earlier check missed), connects to exactly the checked address while TLS verifies the host's name, checks each redirect the same way (three at most), and limits size (5 MB) and time (20 s). `test/safe-fetch.test.ts`: a DNS server that changes its answer, a rebinding through a redirect, mixed answers, disguised addresses, redirect tricks, oversize and stalled answers, and a real TLS socket (pinned address used, a later DNS answer ignored, the wrong name refused). Addresses that need a sign-in aren't supported. |
 | R38 | Notifications actually delivered in production (bell, push, Discord): calendar reminders, appointment-change notices, and from Phase 7 suggestions and the daily briefing | Phase 6 | When you deploy (with R15) | **Open (your decision 12/1)**: planned and de-duplicated in tests; delivery is checked only on the real service and devices |
+| R39 | Email-in capture, a separate automations engine, *Light day* mode, tunable attention weights (the original Phase 7 list) | Plan (Phase 7) | Not built (scope frozen, your brief 12/1) | **Not built**: email-in needs inbound mail and its cost; automations are suggestions you accept (D67); the rest wait for real use |
+| R40 | AI capture and the assistant against the real provider: the evaluation set at ≥ 90% precision, the injection set harmless, costs within your limits | Phase 7 | When you add a key | **Open**: CI uses a stand-in provider; `npm run eval:capture` runs the set against the real one |
 
 ## 5. What's verified where
 
