@@ -63,7 +63,7 @@ export async function signOut() {
 export function AppShell({ boot }: { boot: Bootstrap }) {
   return (
     <BootCtx.Provider value={boot}>
-      <StoreProvider userId={boot.me.id}>
+      <StoreProvider key={boot.me.id} userId={boot.me.id}>
         <SelectionProvider>
           <QuickAddProvider>
             <PaletteProvider>

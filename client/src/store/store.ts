@@ -5,9 +5,12 @@
 //     instantly and works offline. The server stays the source of truth: the
 //     copy is refreshed with deltas (GET /api/sync) and replaced when a restore
 //     changes the sync epoch.
-//   · A change is an op in the outbox: shown at once, written to IndexedDB at
-//     once, then sent (POST /api/ops) whenever the server can be reached. Ops are
-//     applied exactly once, however often they're sent.
+//   · A change is an op in the outbox: shown at once, written down at once, then
+//     sent (POST /api/ops) whenever the server can be reached. Ops are applied
+//     exactly once, however often they're sent. The outbox is written
+//     synchronously (localStorage, one key per change), so a change survives
+//     even if the tab closes the moment after; IndexedDB takes over if that's
+//     full. Your tasks themselves live on the server and in IndexedDB.
 //   · Several tabs share one outbox and one copy. Only the tab holding the lock
 //     talks to the server; the others reload when it tells them something changed.
 //   · Without IndexedDB (some private windows), it works from memory: changes
@@ -32,7 +35,7 @@ export interface SyncState {
   /** the last attempt couldn't reach the server */
   offline: boolean;
   lastSyncAt: string | null;
-  /** IndexedDB is unavailable: changes are kept in memory only */
+  /** this device can't store anything: changes are kept in memory only */
   memoryOnly: boolean;
   conflicts: ConflictNote[];
 }
@@ -40,6 +43,8 @@ export interface Notice { kind: 'ok' | 'error'; message: string }
 interface Undoable { opId: string; label: string; preview?: Op[] }
 
 const FULL_EVERY_MS = 24 * 3_600_000;
+/** A request that hasn't answered by then is given up on (and retried): networks drop requests silently. */
+const REQUEST_TIMEOUT_MS = 20_000;
 const SYNC_EVERY_MS = 60_000;
 const tab = Math.random().toString(36).slice(2, 8);
 let counter = 0;
@@ -66,12 +71,19 @@ export class Store {
   private epoch: string | null = null;
   private fullAt: string | null = null;
   private listeners = new Set<() => void>();
+  /** this instance, for messages between stores (two can briefly share a page) */
+  private readonly self = Math.random().toString(36).slice(2, 10);
   private idb: UseStore | null;
+  private ls: Storage | null = null;
+  /** changes still being written down (or that can't be): part of the outbox meanwhile */
+  private unsaved = new Map<string, Stored>();
   private channel: BroadcastChannel | null = null;
   private timers: number[] = [];
   private retryTimer = 0;
   private backoff = 0;
   private busy = false;
+  /** cancels the conversation in progress (on timeout, or when the network comes back) */
+  private abort: AbortController | null = null;
   private queued: 'sync' | 'flush' | null = null;
   private loaded: Promise<void> | null = null;
   private stopListening: (() => void) | null = null;
@@ -83,7 +95,32 @@ export class Store {
       try { idb = createStore('ash-tasks', 'state'); } catch { idb = null; }
     }
     this.idb = idb;
-    this.state = { ...this.state, memoryOnly: !idb };
+    if (opts.persist !== false) {
+      try { localStorage.setItem('at.probe', '1'); localStorage.removeItem('at.probe'); this.ls = localStorage; } catch { this.ls = null; }
+    }
+    this.state = { ...this.state, memoryOnly: !idb && !this.ls };
+  }
+
+  private get opPrefix() { return `op:${this.userId}:`; }
+  private get lsPrefix() { return `at.op:${this.userId}:`; }
+
+  /** Keep a change on this device, synchronously when possible. */
+  private writeEntry(e: Stored) {
+    if (this.ls) {
+      try { this.ls.setItem(this.lsPrefix + e.seq, JSON.stringify(e)); return; } catch { /* full: IndexedDB below */ }
+    }
+    if (this.idb) {
+      this.unsaved.set(e.seq, e);
+      set(this.opPrefix + e.seq, e, this.idb).then(
+        () => { this.unsaved.delete(e.seq); this.broadcast('outbox'); },
+        (err: unknown) => console.warn('[store] couldn’t keep a change on this device:', err),
+      );
+    } else this.unsaved.set(e.seq, e); // memory only: it lives until it's sent
+  }
+
+  private async removeEntries(list: Stored[]) {
+    for (const e of list) { this.unsaved.delete(e.seq); try { this.ls?.removeItem(this.lsPrefix + e.seq); } catch { /* gone already */ } }
+    if (this.idb && list.length) await delMany(list.map((e) => this.opPrefix + e.seq), this.idb).catch(() => undefined);
   }
 
   // ── subscriptions (useSyncExternalStore) ────────────────────────────────
@@ -104,7 +141,8 @@ export class Store {
     this.loaded ??= this.load();
     await this.loaded;
     if (this.stopListening) return;
-    const onOnline = () => { this.backoff = 0; void this.sync(); };
+    // back online: whatever was in flight was probably lost with the old network; start again
+    const onOnline = () => { this.backoff = 0; this.abort?.abort(); void this.sync(); };
     const onVisible = () => { if (document.visibilityState === 'visible') void this.sync(); };
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisible);
@@ -112,9 +150,12 @@ export class Store {
     this.timers.push(window.setInterval(() => { if (document.visibilityState === 'visible') void this.sync(); }, SYNC_EVERY_MS));
     if (typeof BroadcastChannel !== 'undefined') {
       this.channel = new BroadcastChannel(`ash-tasks:${this.userId}`);
-      this.channel.onmessage = (e: MessageEvent<{ type: string; from: string }>) => { if (e.data.from !== tab) void this.reload(e.data.type); };
+      this.channel.onmessage = (e: MessageEvent<{ type: string; from: string }>) => { if (e.data.from !== this.self) void this.reload(e.data.type); };
     }
+    const onStorage = (e: StorageEvent) => { if (e.key?.startsWith(this.lsPrefix)) void this.reload('outbox'); };
+    window.addEventListener('storage', onStorage);
     this.stopListening = () => {
+      window.removeEventListener('storage', onStorage);
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
@@ -133,7 +174,7 @@ export class Store {
   }
 
   private async load() {
-    if (!this.idb) return;
+    if (!this.idb) { this.outbox = await this.readOutbox(); this.recompute(); return; }
     try {
       const saved = await get<Saved>(`ws:${this.userId}`, this.idb);
       if (saved?.v === 1) {
@@ -146,24 +187,35 @@ export class Store {
       this.recompute();
       if (saved?.v === 1) this.setState({ ready: true });
     } catch (err) {
-      console.warn('[store] this device’s storage isn’t available; working from memory:', err);
+      console.warn('[store] this device’s database isn’t available:', err);
       this.idb = null;
-      this.setState({ memoryOnly: true });
+      this.outbox = await this.readOutbox();
+      this.recompute();
+      this.setState({ memoryOnly: !this.ls });
     }
   }
 
+  /** Every change waiting on this device, from both places, in the order made. */
   private async readOutbox(): Promise<Stored[]> {
-    if (!this.idb) return this.outbox;
-    const prefix = `op:${this.userId}:`;
-    const all = await entries<string, Stored>(this.idb);
-    return all.filter(([k]) => typeof k === 'string' && k.startsWith(prefix)).map(([, v]) => v).sort((a, b) => (a.seq < b.seq ? -1 : 1));
+    const bySeq = new Map<string, Stored>(this.unsaved);
+    if (this.ls) {
+      for (let i = 0; i < this.ls.length; i++) {
+        const k = this.ls.key(i);
+        if (!k?.startsWith(this.lsPrefix)) continue;
+        try { const e = JSON.parse(this.ls.getItem(k) ?? '') as Stored; bySeq.set(e.seq, e); } catch { /* unreadable: skip */ }
+      }
+    }
+    if (this.idb) {
+      const all = await entries<string, Stored>(this.idb);
+      for (const [k, v] of all) if (typeof k === 'string' && k.startsWith(this.opPrefix)) bySeq.set(v.seq, v);
+    }
+    return [...bySeq.values()].sort((a, b) => (a.seq < b.seq ? -1 : 1));
   }
 
   /** Another tab changed the shared copy or outbox. */
   private async reload(type: string) {
-    if (!this.idb) return;
     try {
-      if (type === 'confirmed') {
+      if (type === 'confirmed' && this.idb) {
         const saved = await get<Saved>(`ws:${this.userId}`, this.idb);
         if (saved?.v === 1) { this.confirmed = fromLists(saved.lists); this.cursor = saved.cursor; this.epoch = saved.epoch; this.fullAt = saved.fullAt; }
       }
@@ -173,7 +225,7 @@ export class Store {
     } catch { /* the next sync catches up */ }
   }
 
-  private broadcast(type: 'outbox' | 'confirmed') { this.channel?.postMessage({ type, from: tab }); }
+  private broadcast(type: 'outbox' | 'confirmed') { this.channel?.postMessage({ type, from: this.self }); }
 
   private async persist() {
     if (!this.idb) return;
@@ -184,10 +236,8 @@ export class Store {
   /** Remove everything this device keeps for the account (signing out). */
   async clear(): Promise<void> {
     this.close();
+    await this.removeEntries(await this.readOutbox());
     if (!this.idb) return;
-    const prefix = `op:${this.userId}:`;
-    const keys = (await entries<string, unknown>(this.idb)).map(([k]) => k).filter((k) => typeof k === 'string' && k.startsWith(prefix));
-    await delMany(keys, this.idb);
     await del(`ws:${this.userId}`, this.idb);
   }
 
@@ -197,11 +247,10 @@ export class Store {
   dispatch(op: Op, opts: { preview?: Op[] } = {}): Stored {
     const at = new Date().toISOString();
     const entry: Stored = { op: { ...op, at }, at, seq: nextSeq(), ...(opts.preview ? { preview: opts.preview } : {}) };
+    this.writeEntry(entry);
     this.outbox.push(entry);
     this.recompute();
-    if (this.idb) {
-      set(`op:${this.userId}:${entry.seq}`, entry, this.idb).then(() => this.broadcast('outbox'), (err: unknown) => console.warn('[store] couldn’t keep a change on this device:', err));
-    }
+    this.broadcast('outbox');
     this.schedule(0);
     return entry;
   }
@@ -249,8 +298,11 @@ export class Store {
   private async request(kind: 'sync' | 'flush'): Promise<void> {
     if (this.busy) { if (kind === 'sync' || !this.queued) this.queued = kind; return; }
     this.busy = true;
+    const abort = new AbortController();
+    this.abort = abort;
+    const timer = window.setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const work = () => (kind === 'sync' ? this.pull() : this.flush());
+      const work = () => (kind === 'sync' ? this.pull(abort.signal) : this.flush(abort.signal));
       const locks = (navigator as Navigator & { locks?: LockManager }).locks;
       if (locks) {
         await locks.request(`ash-tasks:${this.userId}`, { ifAvailable: true }, async (lock) => {
@@ -261,6 +313,8 @@ export class Store {
     } catch (err) {
       this.failed(err);
     } finally {
+      window.clearTimeout(timer);
+      if (this.abort === abort) this.abort = null;
       this.busy = false;
       const next = this.queued;
       this.queued = null;
@@ -268,12 +322,12 @@ export class Store {
     }
   }
 
-  private async pull(): Promise<void> {
+  private async pull(signal: AbortSignal): Promise<void> {
     this.setState({ syncing: true });
     try {
       const stale = !this.fullAt || Date.now() - Date.parse(this.fullAt) > FULL_EVERY_MS;
       const q = this.cursor && this.epoch && !stale ? `?since=${encodeURIComponent(this.cursor)}&epoch=${this.epoch}` : '';
-      const ws = await api<WorkingSet>(`/api/sync${q}`);
+      const ws = await api<WorkingSet>(`/api/sync${q}`, { signal });
       this.confirmed = ws.full ? fromLists(ws) : merge(this.confirmed, ws);
       this.cursor = ws.cursor;
       this.epoch = ws.epoch;
@@ -282,21 +336,24 @@ export class Store {
       this.recompute();
       this.setState({ ready: true, offline: false, lastSyncAt: new Date().toISOString() });
       await this.persist();
-      await this.flush();
+      await this.flush(signal);
     } finally {
       this.setState({ syncing: false });
     }
   }
 
-  private async flush(): Promise<void> {
+  private async flush(signal: AbortSignal): Promise<void> {
     for (;;) {
-      if (this.idb) this.outbox = await this.readOutbox();
+      const before = this.outbox.length;
+      this.outbox = await this.readOutbox();
       const batch = this.outbox.filter((e) => !this.inflight.has(e.op.id)).slice(0, MAX_OPS_PER_REQUEST);
+      // sent meanwhile by another tab (or another copy of the app): show it
+      if (this.outbox.length !== before) this.recompute();
       if (!batch.length) return;
       for (const e of batch) this.inflight.add(e.op.id);
       let results: OpResult[];
       try {
-        results = (await api<{ results: OpResult[] }>('/api/ops', { body: { ops: batch.map((e) => e.op) } })).results;
+        results = (await api<{ results: OpResult[] }>('/api/ops', { body: { ops: batch.map((e) => e.op) }, signal })).results;
       } catch (err) {
         for (const e of batch) this.inflight.delete(e.op.id);
         this.failed(err);
@@ -321,7 +378,7 @@ export class Store {
       }
       const gone = new Set(done.map((e) => e.seq));
       this.outbox = this.outbox.filter((e) => !gone.has(e.seq));
-      if (this.idb && done.length) await delMany(done.map((e) => `op:${this.userId}:${e.seq}`), this.idb).catch(() => undefined);
+      await this.removeEntries(done);
       this.recompute();
       await this.persist();
       this.broadcast('outbox');

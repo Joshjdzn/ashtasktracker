@@ -48,11 +48,17 @@ function Gate() {
     return () => { window.removeEventListener('auth:lost', lost); window.removeEventListener('online', back); };
   }, [status]);
 
-  if (status.isPending) return <Loading label="Opening Ash Tasks…" height={480} />;
   const offlineNow = (e: unknown) => e instanceof ApiError && (e.code === 'offline' || e.status >= 502);
-  // offline, but this device has been used before: open with its copy
+  // Signed out (the server said so): sign in, and forget this device's profile.
+  if (status.data && !signedIn) { keepBoot(null); return <SignIn status={status.data} onDone={() => void status.refetch()} />; }
+  // Once the app is open it stays open while the connection comes and goes (or
+  // a check is still running): it opens with this device's copy and catches up.
+  // Unmounting it would drop the changes it's in the middle of sending.
   const saved = cachedBoot();
-  if (saved && ((status.error && offlineNow(status.error)) || (signedIn && boot.error && offlineNow(boot.error)))) return <App boot={saved} />;
+  const known = boot.data ?? saved;
+  const hardError = (status.error && !offlineNow(status.error)) || (boot.error && !offlineNow(boot.error));
+  if (known && !hardError) return <App boot={known} />;
+  if (status.isPending || (signedIn && boot.isPending)) return <Loading label="Opening Ash Tasks…" height={480} />;
   if (status.error) {
     const offline = offlineNow(status.error);
     return (
@@ -66,10 +72,8 @@ function Gate() {
       </div></div>
     );
   }
-  if (!signedIn) { keepBoot(null); return <SignIn status={status.data} onDone={() => void status.refetch()} />; }
-  if (boot.isPending) return saved ? <App boot={saved} /> : <Loading height={480} />;
   if (boot.error) return <ErrorState error={boot.error} retry={() => void boot.refetch()} />;
-  return <App boot={boot.data} />;
+  return <Loading height={480} />;
 }
 
 function App({ boot }: { boot: Bootstrap }) {
