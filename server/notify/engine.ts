@@ -165,9 +165,12 @@ export async function planUser(db: Db, userId: number, now: Date, s: NotifySetti
       `INSERT INTO notifications (user_id, dedupe_key, category, priority, title, body, link, subject_ids, channels, fire_at, stale_after, parent_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (user_id, dedupe_key) DO NOTHING RETURNING id`,
       [userId, w.key, w.category, w.priority, w.title.slice(0, 300), w.body.slice(0, 2000), w.link, w.subjectIds, w.channels, w.fireAt.toISOString(), w.staleAfter?.toISOString() ?? null, w.parentId ?? null]);
-    if (row) created++;
+    if (row) { created++; continue; }
+    // wanted at another time now (your zone or the agenda, review or escalation time changed): a pending one moves
+    await db.query(`UPDATE notifications SET fire_at = $3, stale_after = $4 WHERE user_id = $1 AND dedupe_key = $2 AND state = 'pending' AND planned
+                     AND (fire_at <> $3::timestamptz OR stale_after IS DISTINCT FROM $4::timestamptz)`, [userId, w.key, w.fireAt.toISOString(), w.staleAfter?.toISOString() ?? null]);
     // a group's list can grow (another platform's occurrence made later): keep a pending one's subjects current
-    else if (w.subjectIds.length > 1) await db.query(`UPDATE notifications SET subject_ids = $3, body = $4 WHERE user_id = $1 AND dedupe_key = $2 AND state = 'pending'`, [userId, w.key, w.subjectIds, w.body.slice(0, 2000)]);
+    if (w.subjectIds.length > 1) await db.query(`UPDATE notifications SET subject_ids = $3, body = $4 WHERE user_id = $1 AND dedupe_key = $2 AND state = 'pending'`, [userId, w.key, w.subjectIds, w.body.slice(0, 2000)]);
   }
   const canceled = await db.query(
     `UPDATE notifications SET state = 'canceled', note = 'Not needed any more: it was changed, done or its reminders were turned off.'

@@ -15,7 +15,8 @@
 | AI | Every AI (and every other automated) change waits for approval | product.md §1 |
 | Front end | **React + Vite + Fastify**, following SCALE Media, evaluated on merit | ARCHITECTURE.md §2 |
 | Design | SCALE Media's tokens; Inter + Bricolage Grotesque, self-hosted | ARCHITECTURE.md §3 |
-| Second factor | TOTP is **mandatory** (an authenticator app). Passkeys can come later. | ARCHITECTURE.md §6 |
+| Second factor | TOTP is **mandatory** (an authenticator app). Passkeys: proposed for Phase 8 (R14, your call) | ARCHITECTURE.md §6 |
+| Notification delivery | At least once, never claimed exactly once: push replaces a repeat by tag; Discord can't | ARCHITECTURE.md §12 |
 
 ## 2. What still needs you
 
@@ -26,8 +27,10 @@ Nothing below blocks Phase 0 or Phase 1. Each item lists when it's needed.
 | 1 | **Make the GitHub repository private.** The session's GitHub access can't change repository settings: Settings → General → Danger zone → *Change visibility*. On GitHub Free, private repositories get 2,000 Actions minutes a month; this project's CI uses roughly 6 minutes per push. | Now | Privacy; only you can |
 | 2 | **Object storage for off-site backups:** recommended **Cloudflare R2** (no egress fees; the first 10 GB a month are free). Create a bucket and an API token limited to it. Backblaze B2 or AWS S3 work the same way. | Before relying on the app day to day (Phase 1) | Cost, privacy and an account in your name |
 | 3 | **Keep `BACKUP_ENCRYPTION_KEY` in your password manager.** Off-site copies can't be decrypted without it, by design. | When you deploy | Only you should hold it |
-| 4 | **Domain:** e.g. `tasks.<your domain>`. Push subscriptions and Google sign-in are tied to the address, so changing it later means re-subscribing devices. | Phase 3 | Your DNS |
-| 5 | **Discord:** a private channel and its webhook URL (Channel → Integrations → Webhooks) | Phase 3 | Your Discord |
+| 4 | **Domain and `PUBLIC_URL`:** e.g. `tasks.<your domain>` over HTTPS, set as `PUBLIC_URL`. Push needs it (and HTTPS); subscriptions and Google sign-in are tied to the address, so changing it later means turning push on again on each device. | **Now** (Phase 3's real-device checks) | Your DNS |
+| 5 | **Discord:** a private channel and its webhook URL (Channel → Integrations → Webhooks), pasted in Settings → Notifications | **Now** (R18) | Your Discord |
+| 8 | **The real-device checks** (Phase 3 #4, #5): push on desktop Chrome, Android Chrome and the iPhone Home Screen app; Done from an Android notification; the iPhone Shortcut. Steps: [setup.md](setup.md) | Before relying on notifications | Your devices |
+| 9 | **Two decisions:** when passkeys come (R14), and whether a daily notification cap is still wanted (R16) | Phase 4 planning | Security and functionality |
 | 6 | **Google Cloud project:** OAuth client, Calendar API, consent screen set to *In production* (instructions will be in Settings) | Phase 6 | Your Google account |
 | 7 | **Anthropic API key** (optional) | Phase 7 | Cost on your account |
 
@@ -256,8 +259,8 @@ proposed as the start of Phase 3 (below).
 | 4 | ✅ | `test/routines.test.ts` (S9): *Exercise 3×/week* reads 1 of 3 after one +1 and is done at the third; *Reading 30 min* completes from a 20-minute timer plus 10 typed minutes (entries recorded as timer and manual); *8 glasses* counts to 9, −2 reopens it at 7; a short week is missed with its 2 kept. Progress at 2 AM Sunday night counts for that week. |
 | 5 | Partly | Communications lists replies owed by channel; a check-in's sheet lists the replies owed on its channel and says ticking it won't complete them (`e2e/routines.spec.ts`: the WhatsApp reply stays owed after the WhatsApp check). Ticking a reply completes it. **Logging a note on the person** needs the notes log → Phase 4. |
 | 6 | Refined | Your brief asked that routines not crowd Today, so they're in one **Routines** lane (sessions first, finished ones folded), not mixed into *Must do* / *Could do*. Each routine is *must* or *optional* (communication and bills default to must, habits and goals to optional; you can change any), shown by the yellow ring. |
-| 7 | Not built | End of day review → proposed for the start of Phase 3. |
-| 8 | Partly | Upcoming: routines that happen every day are one line at the top; each day's others fold into one line that opens (`e2e/routines.spec.ts`). Empty lanes and folds hide themselves. **Overview** not built → Phase 3. |
+| 7 | ✅ in Phase 3 | See Phase 3 below (R8). |
+| 8 | ✅ (Overview in Phase 3) | Upcoming: routines that happen every day are one line at the top; each day's others fold into one line that opens (`e2e/routines.spec.ts`). Empty lanes and folds hide themselves. Overview: see Phase 3 below (R7). |
 
 **Your testing checklist (12/1), and where each is proven**
 
@@ -288,10 +291,23 @@ day; each depends on routines being settled first):
 
 ### Phase 3: Notifications, PWA and capture from anywhere
 
-**Scope:** **passkeys** (WebAuthn: Face ID / Touch ID as the second factor and quick sign-in on trusted devices; TOTP remains the fallback); reminders, the outbox and dispatcher; **Web Push**, **Discord** and
-the bell; quiet hours, digest and cap; notification actions; the full PWA
-(offline read of the main screens, install prompt with iPhone instructions);
-the iOS Shortcut via API token; the share target.
+**Scope** (the plan, plus your brief of 12/1):
+- **Start of Phase 3:** the Overview, the end-of-day review, Focus mode,
+  recorded time on ordinary tasks, and keeping a removed routine occurrence as
+  a task (R7–R11).
+- **People** (from Phase 4): the six kinds of commitment, promised and
+  follow-up dates, reminders, Waiting On, no duplicates.
+- **Notifications:** in-app, Web Push and Discord; timing, quiet hours,
+  bundling, snooze, escalation, the morning agenda and evening review, global
+  and per item settings, one grouped reminder per Messages session; retries,
+  duplicates, expired subscriptions, revoked permission, restarts and outages;
+  history and failed deliveries.
+- **The PWA:** every page offline, the install card, the share target, and the
+  iOS Shortcut through `POST /api/capture`.
+- **Security:** unsaved changes after sign-out or session expiry (sealed);
+  lazy pages verified offline.
+- **Passkeys** were in the plan's scope but not in your brief; they're proposed
+  for Phase 8 (R14, your decision).
 
 **Acceptance criteria**
 1. Rescheduling a task with 3 reminders leaves exactly 3 pending, at the new times. Completing it leaves 0.
@@ -305,7 +321,57 @@ the iOS Shortcut via API token; the share target.
 5. The iOS Shortcut adds a task from the share sheet. A revoked token is refused.
 6. A routine with *notify when due* sends one push when its window opens, and none if done early.
 
+**Status: built, awaiting your review.** Criteria 1–3 and 6 pass. Criteria 4
+and 5 need your devices and a deployed address. Everything they depend on is
+built and tested against mock services, but they stay open (R15, R17) until
+they're recorded.
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✅ | `test/notify.test.ts`: a task with 3 reminders has exactly 3 pending; rescheduled, 3 at the new times; done, none. |
+| 2 | ✅ | `test/notify.test.ts`: quiet hours (the bell at once, push at 07:00, two held arrive as one); a send cut off by a crash is retried with the same tag and Topic; after a long outage, stale reminders aren't sent. `test/day.test.ts`: the same through a whole day of real job runs. |
+| 3 | ✅ | `test/notify.test.ts`: RFC 8291's worked example byte for byte; a fresh message decrypts as a browser would; the VAPID signature verifies with the public key (RFC 8292); Discord's documented format with mentions off. |
+| 4 | **Open** (R15) | Needs a deployed HTTPS address (`PUBLIC_URL`) and your devices. Steps and what to record: [setup.md](setup.md). |
+| 5 | Partly (R17) | `test/tasks-api.test.ts`: `POST /api/capture` with a capture-scoped token parses like quick add, is safe to retry, can't read anything else, and is refused once the token is revoked. The Shortcut itself on your iPhone: [setup.md](setup.md). |
+| 6 | ✅ | `test/notify.test.ts`: your Messages session is one reminder for three platforms, shrinks as you tick them, and none if all are done early. `test/day.test.ts`: the evening session lists only the two still open. |
+
+**Carried from Phase 2 (R7–R11), now done**
+
+| Phase 2 criterion | Result | Evidence |
+|---|---|---|
+| 7 End of day | ✅ (refined) | `e2e/phase3.spec.ts`, `e2e/workday.spec.ts` (desktop and phone): decide one, several together, or leave them. Nothing moves on its own (checked on the server). You pick tomorrow's priorities, and each decision has Undo. **Refined:** Undo is per decision rather than for the whole pass. It isn't timed with a person; with bulk, 15 items take three taps. |
+| 8 Overview < 1 s | ✅ | Every widget, arranged, hidden, restored, and the same on another device (`e2e/phase3.spec.ts`). First paint with 200 tasks on a phone profile slowed 4× (CPU and network), measured once: 0.46 s cold, 0.2–0.26 s warm; widgets ready in 0.8 s cold, 0.5 s warm. Not a CI gate (timings are noisy there). |
+| Focus mode | ✅ | `e2e/phase3.spec.ts`: the timer survives a reload; *Interrupted* notes what came up; pause keeps the time; done moves on. `test/phase3.test.ts`: a later start wins, and a stop sent late from an offline device never ends a newer timer. |
+| Recorded time | ✅ | `test/phase3.test.ts`: the timer and typed time add up, and a correction never goes below zero. Shown on rows and in the panel (`e2e/phase3.spec.ts`). |
+| Keep as a task | ✅ | `test/routines.test.ts` (E18); in the editor, `e2e/routines.spec.ts` (last test): a schedule change drops today's open one, kept as an ordinary task. |
+
+**Your Phase 3 brief (12/1), and where each is proven**
+
+| Asked | Where |
+|---|---|
+| Overview widgets: rearrange, hide, restore; no clutter | `e2e/phase3.spec.ts`; empty widgets say so in one line; the layout syncs (D31) |
+| End of day: accomplishments, incomplete items, reschedule/defer/delegate/cancel, individually or in bulk, routines without backlog, outstanding responses, tomorrow's priorities; quick, optional, nothing moved silently | `e2e/phase3.spec.ts`, `e2e/workday.spec.ts`; the server check that untouched items stayed put |
+| Focus: one task or a sequence, timer, notes, subtasks, checklist, estimate, recorded time, quick complete, interruptions, pause/resume, timers right across devices, reloads and disconnections | `e2e/phase3.spec.ts`; `test/phase3.test.ts` (timers across devices) |
+| People: for, requested, promised (with dates), owed, delegated, follow-up conversations; reminders; Waiting On; no duplicates | `test/phase3.test.ts` (one bucket per person; Waiting On order); `e2e/phase3.spec.ts`, `e2e/workday.spec.ts`; follow-up reminders in `test/day.test.ts` |
+| Notifications: Discord, Web Push, in-app; timing, quiet hours, bundling, snooze, escalation, agenda, review; global and per item | `test/notify.test.ts` (13 tests); `test/day.test.ts`; settings and history in `e2e/phase3.spec.ts` |
+| One grouped morning and one grouped evening comms reminder | `test/notify.test.ts`, `test/day.test.ts` |
+| Retries, duplicates, expired subscriptions, revoked permissions, restarts, outages | `test/notify.test.ts`: Retry-After; 410 switches the subscription off; a crash mid-send; stale after an outage; the job twice in one minute. `test/day.test.ts`: a busy push service, an unsubscribed laptop, a 3-hour outage. Turning push off, or the browser revoking permission, removes the subscription (or the service answers 410). |
+| No exactly-once claim | ARCHITECTURE.md §12, product.md §14, the settings page's wording |
+| History and failed deliveries | `/notifications` (each channel's outcome and error; failures flagged), `e2e/phase3.spec.ts` |
+| Unsynced changes after sign-out or expiry: not readable by another account or the signed-out screen | `e2e/security.spec.ts`: sealed, with no task text in storage or on screen. Another account's sealed changes are removed unopened; the same account's are sent on sign-in. `test/outbox-seal.test.ts`: another account's key opens nothing; a changed byte opens nothing. |
+| Lazy pages offline under their caching conditions | `e2e/app.spec.ts`: after one online visit, each lazy page opens offline. Pages whose data lives on the server say they can't reach it. |
+| Off-site criterion kept open | R1 |
+| PGlite and Postgres; desktop and mobile; realistic full days | Unit suites on both (CI too); Playwright desktop and phone; `test/day.test.ts` and `e2e/workday.spec.ts` |
+
 ### Phase 4: People, commitments and Waiting On
+
+**Already built in Phase 3:**
+- the six kinds of commitment, one bucket per person;
+- promised and follow-up dates, follow-up reminders;
+- the Waiting On page, derived from roles, with no duplicates.
+
+**Still here:** the notes log (R2, R5), *Nudge*, the commitments ledger,
+*keep in touch* and birthdays.
 
 **Scope:** person pages (*I owe them*, *They owe me*, history), the
 **commitments ledger** (requests and promises), Waiting On (derived),
@@ -386,13 +452,21 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R4 | Drag to reorder within a list (with the Board) | Phase 1 | Phase 5 | Open |
 | R5 | *Replied* logs a note on the person (Phase 2 #5) | Phase 2 | Phase 4 (with R2) | Open |
 | R6 | Recurring projects (E43, E44), the *ask* missed policy and `carry_cap` | Phase 2 | Phase 5 | Open |
-| R7 | Overview (Phase 2 #8) | Phase 2 | Phase 3 | In progress |
-| R8 | End of day review (Phase 2 #7) | Phase 2 | Phase 3 | In progress |
-| R9 | Focus mode | Phase 2 | Phase 3 | In progress |
-| R10 | Recorded time shown on ordinary tasks | Phase 2 | Phase 3 | In progress |
-| R11 | Keep a removed routine occurrence as a standalone task (from the editor) | Phase 2 | Phase 3 | In progress |
+| R7 | Overview (Phase 2 #8) | Phase 2 | Phase 3 | **Done**: `e2e/phase3.spec.ts`; first paint measured (Phase 3 table) |
+| R8 | End of day review (Phase 2 #7) | Phase 2 | Phase 3 | **Done** (Undo per decision): `e2e/phase3.spec.ts`, `e2e/workday.spec.ts` |
+| R9 | Focus mode | Phase 2 | Phase 3 | **Done**: `e2e/phase3.spec.ts`, `test/phase3.test.ts` |
+| R10 | Recorded time shown on ordinary tasks | Phase 2 | Phase 3 | **Done**: `test/phase3.test.ts`, `e2e/phase3.spec.ts` |
+| R11 | Keep a removed routine occurrence as a standalone task (from the editor) | Phase 2 | Phase 3 | **Done**: `test/routines.test.ts` E18, `e2e/routines.spec.ts` |
 | R12 | Routines in *Must do* / *Could do* (Phase 2 #6), "completes when all ticked" (Phase 2 #3) | Phase 2 | — | **Closed**: refined, approved 12/1 (own lane; a tick per platform) |
 | R13 | Background Sync API | Phase 1 | — | **Closed**: not needed (the outbox sends on reconnect, focus, open and every minute) |
+| R14 | Passkeys (WebAuthn) as the second factor and quick sign-in; TOTP stays as the fallback | Phase 3 scope | Proposed: Phase 8 (with the security review) | **Open: your decision.** Not in your Phase 3 brief; security-sensitive (attestation and assertion verification), so built and reviewed as one piece. TOTP with 90-day trusted devices covers sign-in until then. |
+| R15 | Real-device push: desktop Chrome, Android Chrome, the iPhone Home Screen app and Discord, within 60 s; Done from an Android notification (Phase 3 #4) | Phase 3 | When you deploy | **Open**: needs `PUBLIC_URL` over HTTPS and your devices; steps in setup.md |
+| R16 | A daily notification cap with overflow to a digest (plan and product.md §14) | Phase 3 scope | — | **Open: your decision.** Proposed: not needed; bundling, quiet hours, one reminder per Messages session and *done means none* keep volume low. The day test sends 12 messages. Revisit after a week of real use. |
+| R17 | The iOS Shortcut on your iPhone (Phase 3 #5) | Phase 3 | When you deploy | **Open**: the API and revocation are tested; the Shortcut steps are in setup.md |
+| R18 | Discord's real-world check: a message reaches your channel, and a deleted webhook is reported | Phase 3 | When you deploy | **Open**: needs your webhook (§2 #5) |
+| R19 | Appointments in the Overview, and the week's load against capacity | Phase 3 (Overview brief) | Phase 6 (calendar), capacity with it | Open |
+| R20 | Calendar-change and suggestion notifications | Phase 3 scope | Phases 6 and 7 | Open |
+| R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | Open |
 
 ## 5. What's verified where
 

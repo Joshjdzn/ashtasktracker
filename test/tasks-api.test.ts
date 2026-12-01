@@ -266,6 +266,12 @@ describe('capture from outside (Shortcuts, Siri)', () => {
     expect((await t.db.query(`SELECT 1 FROM people WHERE name = 'Landlord'`)).length).toBe(1);
     // a capture token can't read or change anything else
     expect((await call(t.app, { url: '/api/sync', headers })).status).toBe(403);
+    // revoked (Settings → API tokens): the Shortcut is refused from then on
+    const id = ((await call(t.app, { url: '/api/tokens', cookie })).json.tokens as { id: number; name: string }[]).find((x) => x.name === 'iPhone Shortcut')!.id;
+    expect((await call(t.app, { method: 'DELETE', url: `/api/tokens/${id}`, cookie })).status).toBe(200);
+    const refused = await call(t.app, { url: '/api/capture', body: { text: 'Anything at all' }, headers: { authorization: headers.authorization }, csrf: false });
+    expect(refused.status).toBe(401);
+    expect((await t.db.query(`SELECT 1 FROM tasks WHERE title = 'Anything at all'`)).length).toBe(0);
   });
 });
 

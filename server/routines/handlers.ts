@@ -67,7 +67,7 @@ async function restartFrom(c: OpCtx, routineId: number, u: UserTime, date: Civil
   const cur = await c.db.one<{ t: string | null }>(`SELECT materialized_through AS t FROM routines WHERE id = $1`, [routineId]);
   const want = Math.max(c.now.getTime(), dayBounds(date, u.zone, u.rollover).start.getTime());
   const start = cur?.t && !jump ? Math.min(Date.parse(cur.t), want) : want;
-  await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine', id: routineId, values: { materialized_through: new Date(start).toISOString() } });
+  await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'routine', id: routineId, values: { materialized_through: new Date(start).toISOString() } });
 }
 
 /**
@@ -95,7 +95,7 @@ async function reconcile(c: OpCtx, r: Routine, u: UserTime, from: CivilDate, unt
       const s = p.slot.version.spec;
       const shown = p.window.at ? civilOf(p.window.at, u.zone) : null;
       await writeWithHistory(c.db, {
-        userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: row.id, values: {
+        userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: row.id, values: {
           window_start: p.window.start.toISOString(), window_end: p.window.end?.toISOString() ?? null, scheduled_date: shown?.date ?? p.slot.date,
           scheduled_time: shown?.time ?? null, deadline_date: p.window.deadlineDate,
         },
@@ -103,9 +103,9 @@ async function reconcile(c: OpCtx, r: Routine, u: UserTime, from: CivilDate, unt
       await c.db.query(`UPDATE tasks SET rule_id = $2, measure = $3, target_amount = $4, stretch_amount = $5, unit = $6, slot_label = $7 WHERE id = $1`,
         [row.id, typeof p.slot.version.id === 'number' ? p.slot.version.id : null, s.measure, s.target, s.stretch, s.unit, p.slot.label]);
     } else if (keepAsTasks.includes(row.occurrence_key)) {
-      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: row.id, values: { kind: 'task', routine_id: null, occurrence_key: null } });
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: row.id, values: { kind: 'task', routine_id: null, occurrence_key: null } });
     } else {
-      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: row.id, action: 'completed', values: { status: 'canceled', completed_at: c.now.toISOString() } });
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: row.id, action: 'completed', values: { status: 'canceled', completed_at: c.now.toISOString() } });
     }
     touched.push(row.id);
   }
@@ -155,7 +155,7 @@ async function addProgress(c: OpCtx, taskId: number, amount: number, source: 'ma
   const values: Fields = { progress_amount: total };
   if (total >= t.target && !TERMINAL.has(t.status)) { values.status = 'done'; values.completed_at = c.now.toISOString(); }
   else if (total < t.target && t.status === 'done') { values.status = 'open'; values.completed_at = null; }
-  await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: taskId, action: values.status === 'done' ? 'completed' : values.status === 'open' ? 'reopened' : 'updated', values });
+  await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: taskId, action: values.status === 'done' ? 'completed' : values.status === 'open' ? 'reopened' : 'updated', values });
   if (values.status === 'done' && t.routineId != null) await c.db.query(`UPDATE routines SET last_completed_at = $2 WHERE id = $1`, [t.routineId, c.now.toISOString()]);
 }
 
@@ -173,9 +173,9 @@ async function afterFinishing(c: OpCtx, id: number, routine: Routine, u: UserTim
     const cur = versions.filter((v) => v.layer === 'base' && v.effectiveFrom <= today && (!v.effectiveUntil || today < v.effectiveUntil)).sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
     if (cur && cur.spec.mode === 'schedule' && cur.effectiveFrom < today) {
       // the interval counts from today, the day it was actually done; nothing between is ever recorded as missed
-      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine_rule', id: Number(cur.id), values: { effective_until: today } });
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'routine_rule', id: Number(cur.id), values: { effective_until: today } });
       await insertRule(c, Number(routine.id), randomUUID(), 'base', today, null, { ...cur.spec, startDate: today, count: null });
-      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine', id: Number(routine.id), values: { materialized_through: dayBounds(today, u.zone, u.rollover).end.toISOString() } });
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'routine', id: Number(routine.id), values: { materialized_through: dayBounds(today, u.zone, u.rollover).end.toISOString() } });
     }
   }
   await materializeRoutine(c.db, c.userId, Number(routine.id), c.now, u);
@@ -238,16 +238,16 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
     const values = await routineColumns(c, apply);
     const touched: number[] = [];
     if (Object.keys(values).length) {
-      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine', id, values });
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'routine', id, values });
       // what's still to come follows the routine (what's past keeps what it was)
       const carry: Fields = {};
       for (const k of ['title', 'priority', 'necessity', 'channel', 'area_id', 'project_id']) if (k in values) carry[k] = values[k];
       const future = await c.db.query<{ id: number }>(
         `SELECT id FROM tasks WHERE routine_id = $1 AND completed_at IS NULL AND deleted_at IS NULL AND NOT detached AND (window_end IS NULL OR window_end > $2)`, [id, c.now.toISOString()]);
-      if (Object.keys(carry).length) for (const f of future) { await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: f.id, values: carry }); touched.push(f.id); }
+      if (Object.keys(carry).length) for (const f of future) { await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: f.id, values: carry }); touched.push(f.id); }
       if (values.status === 'ended') {
         for (const f of future) {
-          await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: f.id, action: 'completed', values: { status: 'canceled', completed_at: c.now.toISOString() } });
+          await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: f.id, action: 'completed', values: { status: 'canceled', completed_at: c.now.toISOString() } });
         }
       }
       const u = await userTime(c.db, c.userId);
@@ -267,7 +267,7 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
         await c.db.query(`UPDATE routine_rules SET deleted_at = now() WHERE id = $1`, [v.id]);
         await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine_rule', entityId: Number(v.id), action: 'deleted' });
       } else if (!v.effectiveUntil || v.effectiveUntil > D) {
-        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine_rule', id: Number(v.id), values: { effective_until: D } });
+        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'routine_rule', id: Number(v.id), values: { effective_until: D } });
       }
     }
     await insertRule(c, id, op.ruleKey, 'base', D, null, op.rule);
@@ -329,7 +329,7 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
   },
   async 'group.update'(c, op) {
     const id = await resolveRoutineRef(c.db, c.userId, 'routine_groups', op.ref);
-    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine_group', id, values: op.changes as Fields });
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'routine_group', id, values: op.changes as Fields });
     return { groups: await loadGroups(c.db, c.userId, 'id = $2', [id]) };
   },
   async 'group.delete'(c, op) {
@@ -361,7 +361,7 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
         `SELECT t.id FROM tasks t JOIN routines r ON r.id = t.routine_id
           WHERE t.routine_id = ANY($1::bigint[]) AND t.completed_at IS NULL AND t.deleted_at IS NULL AND r.missed_policy = 'expire'
             AND t.scheduled_date BETWEEN $2 AND $3`, [which, op.fields.startsOn, op.fields.endsOn]);
-      for (const o of open) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: o.id, action: 'completed', values: { status: 'skipped', completed_at: c.now.toISOString() } });
+      for (const o of open) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: o.id, action: 'completed', values: { status: 'skipped', completed_at: c.now.toISOString() } });
       touched = open.map((o) => o.id);
     }
     return { pauses: await loadPauses(c.db, c.userId, 'id = $2', [row!.id]), ...(touched.length ? { tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [touched]) } : {}) };
@@ -378,7 +378,7 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
       values.except_routines = except;
     }
     try {
-      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'pause', id, values });
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'pause', id, values });
     } catch (err) {
       if ((err as { code?: string }).code === '23514') throw badRequest('The pause ends before it starts.');
       throw err;
@@ -403,7 +403,7 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
         if (t.status === 'done') break;
         // "I did do it" after it was missed counts as done late, now
         if (t.status === 'missed' || t.status === 'skipped') {
-          await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, action: 'completed', values: { status: 'done', completed_at: c.now.toISOString() } });
+          await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id, action: 'completed', values: { status: 'done', completed_at: c.now.toISOString() } });
         } else await updateTask(c, id, { status: 'done' }, {});
         await c.db.query(`UPDATE routines SET last_completed_at = $2 WHERE id = $1`, [routine.id, c.now.toISOString()]);
         await afterFinishing(c, id, routine, u);
@@ -414,7 +414,7 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
         await afterFinishing(c, id, routine, u);
         break;
       case 'reopen':
-        if (TERMINAL.has(t.status)) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, action: 'reopened', values: { status: 'open', completed_at: null } });
+        if (TERMINAL.has(t.status)) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id, action: 'reopened', values: { status: 'open', completed_at: null } });
         break;
       case 'progress':
         if (!op.amount) throw badRequest('Say how much.');
@@ -438,7 +438,7 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
           if (t.windowStart) values.window_start = new Date(Date.parse(t.windowStart) + delta).toISOString();
           if (t.windowEnd) values.window_end = new Date(Date.parse(t.windowEnd) + delta).toISOString();
         }
-        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, values });
+        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id, values });
         break;
       }
     }

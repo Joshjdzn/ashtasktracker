@@ -113,6 +113,9 @@ describe('people, hand-offs and follow-ups', () => {
     expect(new Date(at!.at).toISOString()).toBe('2026-12-03T14:00:00.000Z'); // 09:00 New York
     const [back] = await run({ type: 'task.update', ref: van.id, changes: { people: [] }, base: {} });
     expect(back!.tasks![0]!.waitingSince).toBeNull();
+    // handed off on a phone offline yesterday evening, sent this morning: waiting since yesterday evening
+    const [late] = await run({ type: 'task.update', ref: van.id, changes: { people: [{ personId: samId, role: 'responsible' }] }, base: {}, at: '2026-11-30T23:30:00.000Z' });
+    expect(new Date(late!.tasks![0]!.waitingSince!).toISOString()).toBe('2026-11-30T23:30:00.000Z');
   });
 });
 

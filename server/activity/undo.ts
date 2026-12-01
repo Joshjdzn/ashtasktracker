@@ -40,7 +40,7 @@ export interface EntitySpec {
   linked?: string[][];
   softDelete?: boolean;
   /** derived values to bring back in line after a write (resolved instants) */
-  afterWrite?: (db: Db, id: number, userId: number) => Promise<void>;
+  afterWrite?: (db: Db, id: number, userId: number, at?: Date) => Promise<void>;
 }
 
 export const UNDOABLE: Record<string, EntitySpec> = {
@@ -78,6 +78,8 @@ export async function readFields(db: Db, spec: EntitySpec, id: number, userId: n
  */
 export async function writeWithHistory(db: Db, o: {
   userId: number; actor: Actor; batchId: string; entity: string; id: number; action?: string; values: Fields; extraSql?: string;
+  /** when the change was made (a device's time for a change sent later); derived values use it */
+  at?: Date;
 }): Promise<{ before: Fields; after: Fields }> {
   const spec = UNDOABLE[o.entity];
   if (!spec) throw new Error(`no undo spec for ${o.entity}`);
@@ -89,7 +91,7 @@ export async function writeWithHistory(db: Db, o: {
     await db.query(`UPDATE ${spec.table} SET ${sets} WHERE id = $1 AND ${spec.owner}`, [o.id, o.userId, ...cols.map((c) => o.values[c])]);
   }
   for (const [name, v] of Object.entries(spec.virtual ?? {})) if (name in o.values) await v.write(db, o.id, o.values[name], o.userId);
-  await spec.afterWrite?.(db, o.id, o.userId);
+  await spec.afterWrite?.(db, o.id, o.userId, o.at);
   const after = (await readFields(db, spec, o.id, o.userId))!;
   const b: Fields = {}, a: Fields = {};
   for (const k of [...Object.keys(spec.fields), ...Object.keys(spec.virtual ?? {})]) {

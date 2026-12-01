@@ -47,11 +47,15 @@ async function writeDeps(db: Db, id: number, value: unknown, userId: number) {
   }
 }
 
-/** Keep a task's resolved instants in line with its civil dates, in the user's current zone. */
 /** A follow-up is due at this time on its day (your time). */
 export const FOLLOW_UP_TIME = '09:00';
 
-export async function resolveInstants(db: Db, id: number, userId: number) {
+/**
+ * Keep a task's resolved instants in line with its civil dates, in the user's current zone,
+ * and *waiting since* with its roles. `at` is when the change was made (a change sent later
+ * from an offline device keeps its own time, so "since" isn't the moment it arrived).
+ */
+export async function resolveInstants(db: Db, id: number, userId: number, at: Date = new Date()) {
   const r = await db.one<{ sd: string | null; st: string | null; dd: string | null; dt: string | null; ad: string | null; at: string | null; fd: string | null; tz: string; roll: string }>(
     `SELECT t.scheduled_date AS sd, ${TIME('t.scheduled_time')} AS st, t.deadline_date AS dd, ${TIME('t.deadline_time')} AS dt,
             t.available_date AS ad, ${TIME('t.available_time')} AS at, t.follow_up_date AS fd, u.current_tz AS tz, ${TIME('u.day_rollover')} AS roll
@@ -67,10 +71,10 @@ export async function resolveInstants(db: Db, id: number, userId: number) {
     [id, userId, sAt, dAt, aAt, fAt]);
   // waiting since: from the moment it's delegated, owed to you, or marked waiting, until it isn't
   await db.query(
-    `UPDATE tasks t SET waiting_since = CASE WHEN w.waiting THEN coalesce(t.waiting_since, now()) ELSE NULL END
+    `UPDATE tasks t SET waiting_since = CASE WHEN w.waiting THEN coalesce(t.waiting_since, $3::timestamptz) ELSE NULL END
        FROM (SELECT (status = 'waiting' OR EXISTS (SELECT 1 FROM task_people p WHERE p.task_id = $1 AND p.role IN ('responsible','waiting_on'))) AS waiting
                FROM tasks WHERE id = $1) w
-      WHERE t.id = $1 AND t.user_id = $2 AND (t.waiting_since IS NULL) = w.waiting`, [id, userId]);
+      WHERE t.id = $1 AND t.user_id = $2 AND (t.waiting_since IS NULL) = w.waiting`, [id, userId, at.toISOString()]);
 }
 
 export const TASK_FIELDS: Record<string, { read: string; label: string }> = {

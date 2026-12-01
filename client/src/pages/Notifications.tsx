@@ -51,7 +51,7 @@ export function NotificationsPage() {
           <div className="device-alert bad" role="alert"><AlertTriangle aria-hidden /><div><b>{failing} {failing === 1 ? 'delivery' : 'deliveries'} failed this week.</b><p>See which below. A device that unsubscribed needs push turned on again; a Discord webhook that stopped working needs setting again.</p><Link className="link" to="/settings/notifications">Notification settings</Link></div></div>
         )}
         {upcoming.length > 0 && (
-          <Panel title="Coming up today" sub="Planned from your tasks, routines and settings; they change if those do.">
+          <Panel title="Coming up" sub="The next 24 hours, planned from your tasks, routines and settings; they change if those do.">
             <ul className="notif-list">{upcoming.map((n) => <li key={n.id} className="notif upcoming"><Clock3 aria-hidden /><span className="nf-main"><b>{n.title}</b>{n.body && <span className="muted">{n.body}</span>}</span><span className="dim small">{when(n.fireAt)}</span></li>)}</ul>
           </Panel>
         )}

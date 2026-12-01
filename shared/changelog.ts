@@ -21,7 +21,7 @@ export const CHANGELOG: Change[] = [
     date: '2026-12-01',
     title: 'Unsaved changes are locked when you’re signed out',
     body:
-      'If a session ends before this device could save everything, what’s left is now locked so only your account can open it: the sign-in screen shows how many changes are waiting and nothing else. Sign back in and they’re saved straight away. Another account signing in on the same device can’t open or send them. Notifications now opens offline too, and says it can’t reach the server rather than looking empty. Two fixes: a reminder held for quiet hours now says when it was due, rather than “Now”; and typing a new schedule for a habit (“every day”) no longer keeps the preset’s “3 times” target.',
+      'If a session ends before this device could save everything, what’s left is now locked so only your account can open it: the sign-in screen shows how many changes are waiting and nothing else. Sign back in and they’re saved straight away. Another account signing in on the same device can’t open or send them. Notifications now opens offline too, and says it can’t reach the server rather than looking empty. Fixes: a reminder held for quiet hours now says when it was due, rather than “Now”; typing a new schedule for a habit (“every day”) no longer keeps the preset’s “3 times” target; the morning agenda and evening review move when you change their time or your time zone; and something you hand off while offline is waiting from when you did it, not from when it was sent.',
   },
   {
     id: 6,

@@ -113,7 +113,7 @@ export async function createTask(c: OpCtx, key: string, fields: TaskChanges, sou
   const id = row!.id;
   if (tags) await SPECS.task!.virtual!.tags!.write(c.db, id, tags, c.userId);
   if (people) await SPECS.task!.virtual!.people!.write(c.db, id, people, c.userId);
-  await resolveInstants(c.db, id, c.userId);
+  await resolveInstants(c.db, id, c.userId, c.now);
   await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id });
   return id;
 }
@@ -142,14 +142,14 @@ export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, bas
     const action = apply.status && TERMINAL.has(apply.status) && !TERMINAL.has(current.status) ? 'completed'
       : apply.status && !TERMINAL.has(apply.status) && TERMINAL.has(current.status) ? 'reopened' : 'updated';
     try {
-      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, action, values: vals, extraSql: postponed ? 'times_postponed = times_postponed + 1' : undefined });
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id, action, values: vals, extraSql: postponed ? 'times_postponed = times_postponed + 1' : undefined });
     } catch (err) {
       throw friendly(err);
     }
     if (opts.completeSubtasks && apply.status && TERMINAL.has(apply.status)) {
       const subs = await c.db.query<{ id: number }>(`SELECT id FROM tasks WHERE parent_id = $1 AND user_id = $2 AND deleted_at IS NULL AND completed_at IS NULL`, [id, c.userId]);
       for (const s of subs) {
-        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: s.id, action: 'completed', values: { status: apply.status, completed_at: c.now.toISOString() } });
+        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: s.id, action: 'completed', values: { status: apply.status, completed_at: c.now.toISOString() } });
         touched.push(s.id);
       }
     }
@@ -254,7 +254,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
       if (k === 'done') values.done_at = mine ? c.now.toISOString() : null;
       else values[k] = mine;
     }
-    if (Object.keys(values).length) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'checklist_item', id, values });
+    if (Object.keys(values).length) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'checklist_item', id, values });
     return { ...(await taskResult(c, [taskId])), conflicts: conflicts.length ? conflicts : undefined };
   },
   async 'checklist.delete'(c, op) {
@@ -271,7 +271,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
     const deps = (await loadTask(c.db, c.userId, id)).dependsOn.map(Number);
     if (!deps.includes(dep)) {
       try {
-        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, values: { depends_on: [...deps, dep] } });
+        await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id, values: { depends_on: [...deps, dep] } });
       } catch (err) { throw friendly(err); }
     }
     return taskResult(c, [id]);
@@ -280,7 +280,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
     const id = await resolveRef(c.db, c.userId, 'tasks', op.taskRef);
     const dep = await resolveRef(c.db, c.userId, 'tasks', op.dependsOnRef);
     const deps = (await loadTask(c.db, c.userId, id)).dependsOn.map(Number);
-    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id, values: { depends_on: deps.filter((d) => d !== dep) } });
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id, values: { depends_on: deps.filter((d) => d !== dep) } });
     return taskResult(c, [id]);
   },
 
@@ -311,7 +311,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
       else if (k === 'status') { values.status = mine; values.completed_at = mine === 'done' ? c.now.toISOString() : null; }
       else values[k] = mine;
     }
-    if (Object.keys(values).length) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'project', id, values });
+    if (Object.keys(values).length) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'project', id, values });
     return { projects: await loadProjects(c.db, c.userId, 'id = $2', [id]), conflicts: conflicts.length ? conflicts : undefined };
   },
   async 'project.delete'(c, op) {
@@ -336,14 +336,14 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
   async 'section.update'(c, op) {
     const projectId = await resolveRef(c.db, c.userId, 'projects', op.projectRef);
     const id = await resolveSection(c.db, projectId, op.ref);
-    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'section', id, values: op.changes as Fields });
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'section', id, values: op.changes as Fields });
     return { projects: await loadProjects(c.db, c.userId, 'id = $2', [projectId]) };
   },
   async 'section.delete'(c, op) {
     const projectId = await resolveRef(c.db, c.userId, 'projects', op.projectRef);
     const id = await resolveSection(c.db, projectId, op.ref);
     const tasks = await c.db.query<{ id: number }>(`SELECT id FROM tasks WHERE section_id = $1 AND user_id = $2`, [id, c.userId]);
-    for (const t of tasks) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id: t.id, values: { section_id: null } });
+    for (const t of tasks) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: t.id, values: { section_id: null } });
     await c.db.query(`UPDATE project_sections SET deleted_at = now() WHERE id = $1`, [id]);
     await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'section', entityId: id, action: 'deleted' });
     return { projects: await loadProjects(c.db, c.userId, 'id = $2', [projectId]), ...(await taskResult(c, tasks.map((t) => t.id))) };
@@ -363,7 +363,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
     const { archived, ...rest } = op.changes;
     const values: Fields = { ...rest };
     if (archived !== undefined) values.archived_at = archived ? c.now.toISOString() : null;
-    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'area', id, values });
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'area', id, values });
     return { areas: await loadAreas(c.db, c.userId, 'id = $2', [id]) };
   },
   async 'area.delete'(c, op) {
@@ -387,7 +387,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
     if (op.changes.name !== undefined) values.name = op.changes.name;
     if (op.changes.relationship !== undefined) values.relationship = op.changes.relationship;
     if (op.changes.preferredChannel !== undefined) values.preferred_channel = op.changes.preferredChannel;
-    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'person', id, values });
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'person', id, values });
     return { people: await loadPeople(c.db, c.userId, 'id = $2', [id]) };
   },
   async 'view.create'(c, op) {
@@ -404,7 +404,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
   async 'view.update'(c, op) {
     const id = await resolveRef(c.db, c.userId, 'saved_views', op.ref);
     const { groupBy, ...rest } = op.changes;
-    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'view', id, values: { ...rest, ...(groupBy ? { group_by: groupBy } : {}) } });
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'view', id, values: { ...rest, ...(groupBy ? { group_by: groupBy } : {}) } });
     return { views: await loadViews(c.db, c.userId, 'id = $2', [id]) };
   },
   async 'view.delete'(c, op) {

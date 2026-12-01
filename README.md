@@ -15,19 +15,30 @@ application with its own database.
 |---|---|
 | [docs/product.md](docs/product.md) | What it does: principles, scenarios, the task model, Today's lanes, Communications, capture, routines, people, projects, calendar, reviews, navigation |
 | [docs/recurrence.md](docs/recurrence.md) | The recurrence engine: rules, DST, windows, goals and measures, missed policies, edits, 45 edge cases |
-| [docs/plan.md](docs/plan.md) | Decisions made, what still needs you, the nine phases and their acceptance criteria |
+| [docs/plan.md](docs/plan.md) | Decisions made, what still needs you, the nine phases and their acceptance criteria, and the register of everything deferred or open |
+| [docs/setup.md](docs/setup.md) | What only you can set up: deploying with its address, push on each device, Discord, the iPhone Shortcut, sharing from Android, and the real-world checks to record |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it's built and why: React vs server-rendered, the design system, data, offline sync, undo, jobs, calendar, notifications, backups, security |
-| [docs/schema.sql](docs/schema.sql) | The target data model (47 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (56 checks) |
+| [docs/schema.sql](docs/schema.sql) | The target data model (48 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (57 checks) |
 | [CLAUDE.md](CLAUDE.md) | Working rules for anyone (or any agent) changing the code |
 
 ## Status
 
-**Phase 0 (Foundation) is built and verified:** sign-in with mandatory two-step
-verification, devices, API tokens, conflict-safe undo, background jobs,
-encrypted backups with restore and an off-site uploader, and the app shell in
-the ecosystem's design on desktop and phone, installable and usable offline.
-Results per acceptance criterion are in [docs/plan.md](docs/plan.md#phase-0-foundation).
-**Next: Phase 1:** tasks, capture (including bulk) and offline sync.
+- **Phases 0–2 are built and approved:**
+  - sign-in with mandatory two-step verification, devices, API tokens,
+    conflict-safe undo, background jobs, encrypted backups;
+  - tasks, capture (bulk too) and offline sync;
+  - routines, Today and Communications.
+- **Phase 3 is built and awaiting review:**
+  - the Overview, the end-of-day review and Focus mode;
+  - recorded time;
+  - people, hand-offs and follow-ups with a Waiting On page;
+  - notifications (in the app, Web Push, Discord);
+  - unsaved changes sealed when a session ends;
+  - sharing from other apps and the install card.
+- **Results:** per acceptance criterion in
+  [docs/plan.md](docs/plan.md#phase-3-notifications-pwa-and-capture-from-anywhere),
+  which also tracks everything deferred or still open (§4).
+- **What you set up yourself:** [docs/setup.md](docs/setup.md).
 
 ## Running it
 

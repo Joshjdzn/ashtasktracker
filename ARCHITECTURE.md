@@ -210,7 +210,7 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 ## 7. Data
 
 The full target model is [docs/schema.sql](docs/schema.sql): 48 tables,
-validated by [docs/schema-checks.sql](docs/schema-checks.sql) (56 checks, all
+validated by [docs/schema-checks.sql](docs/schema-checks.sql) (57 checks, all
 passing on Postgres 16) plus a two-session race showing dependency cycles are
 refused even under concurrency. Each phase moves its tables into
 `server/db/migrations/`. The migrations are the truth for what exists.

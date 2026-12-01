@@ -352,4 +352,21 @@ describe('sending', () => {
     expect(await t.db.one(`SELECT 1 FROM notifications WHERE dedupe_key = 'review:2026-12-08' AND state = 'sent'`)).toBeFalsy();
     await saveNotifySettings(t.db, userId, settings());
   });
+
+  it('the agenda and review move when you change their time or your zone (a pending one isn’t left at the old time)', async () => {
+    const s = settings({ agenda: { on: true, at: '07:30' }, review: { on: true, at: '21:00' } });
+    at('2026-12-10T13:00:00Z'); // 08:00 New York
+    await plan(s);
+    const review = () => t.db.one<{ fire_at: string; state: string }>(`SELECT fire_at, state FROM notifications WHERE dedupe_key = 'review:2026-12-10'`);
+    expect(await review()).toEqual({ fire_at: '2026-12-11T02:00:00.000Z', state: 'pending' });
+    // an earlier review
+    await plan({ ...s, review: { on: true, at: '20:00' } });
+    expect(await review()).toEqual({ fire_at: '2026-12-11T01:00:00.000Z', state: 'pending' });
+    // travelling: 20:00 is now London's
+    await t.db.query(`UPDATE users SET current_tz = 'Europe/London' WHERE id = $1`, [userId]);
+    await plan({ ...s, review: { on: true, at: '20:00' } });
+    expect(await review()).toEqual({ fire_at: '2026-12-10T20:00:00.000Z', state: 'pending' });
+    await t.db.query(`UPDATE users SET current_tz = 'America/New_York' WHERE id = $1`, [userId]);
+    await t.db.query(`DELETE FROM notifications WHERE category IN ('agenda','review')`);
+  });
 });
