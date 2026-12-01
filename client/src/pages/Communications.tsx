@@ -9,7 +9,7 @@ import { MessagesSquare, Plus } from 'lucide-react';
 import { addDays } from '../../../shared/time/civil';
 import { CHANNEL_LABEL, TERMINAL, type Channel, type Routine, type Task } from '../../../shared/tasks/model';
 import { useData, useDay } from '../store/react';
-import { CLOSED, groupOf, type Occ, occState, sessionsOf, useAgenda } from '../store/routines';
+import { CLOSED, groupOf, type Occ, occState, sessionRank, sessionsOf, useAgenda } from '../store/routines';
 import { liveTasks, routineList, rowsByRoutine } from '../store/select';
 import { ChannelIcon, OccRow, SessionCard } from '../components/Occurrences';
 import { Rows } from '../components/Lists';
@@ -36,7 +36,8 @@ export function CommunicationsPage() {
       byGroup.get(String(g.id))!.items.push(o);
     }
     const sessions = [...byGroup.values()].flatMap((g) => sessionsOf(g.items).map((s) => ({ name: g.name, s })));
-    sessions.sort((a, b) => Number(a.s.items.every((o) => CLOSED.has(occState(o.task, day.now)))) - Number(b.s.items.every((o) => CLOSED.has(occState(o.task, day.now)))) || a.s.start.localeCompare(b.s.start));
+    const closed = (s: (typeof sessions)[number]) => Number(s.s.items.every((o) => CLOSED.has(occState(o.task, day.now))));
+    sessions.sort((a, b) => closed(a) - closed(b) || sessionRank(a.s, day.now) - sessionRank(b.s, day.now) || a.s.start.localeCompare(b.s.start));
     return { sessions, solo };
   }, [items, data, day.now]);
 

@@ -151,6 +151,15 @@ Every item visible today lands in exactly **one** lane:
 Below them: **Done today** (collapsed), and the day's timeline (events, time
 blocks and timed occurrences) as a toggle (List or Timeline).
 
+**As built in Phase 2 (your 12/1 brief: routines must not crowd Today):**
+routine occurrences aren't mixed into the lanes above. They have one
+**Routines** lane after *Now*: a group's routines as session cards (*Messages ·
+Morning* with a tick per platform), others as rows; sessions open now come
+first, then any-time ones, then later today; finished ones fold into one line;
+anything still owed from earlier days comes first. *Must* and *optional* show
+on each (the yellow ring). Upcoming shows the every-day routines once, and folds
+each day's others into one line.
+
 ### 5.2 Necessity: must or optional
 
 Mandatory against optional is **derived by default** and can be overridden on
@@ -198,7 +207,7 @@ easy to lose and expensive to forget.
 
 | Section | Contents |
 |---|---|
-| **Check-ins** | Today's communication routine occurrences (*Morning messages*, *Evening messages*, *Check email*) with their per-channel checklist and window. Ticking all items completes the check. |
+| **Check-ins** | Today's communication sessions (*Messages · Morning*, *Messages · Evening*, email any time), each with a tick per platform (each platform is its own routine, so each is completed and recorded on its own) and its window. A check-in's details list the replies owed on its channel; ticking it never completes them. |
 | **Replies I owe** | Every open task with a channel, grouped by channel (WhatsApp, iMessage, Text, Email, Call, Discord). Each shows person, age, deadline, and **Open** (a deep link to that person on that channel) and **Replied** (completes it and logs a note on the person). |
 | **Waiting for replies** | Waiting items on a channel: who, since when, **Nudge** |
 | **Keep in touch** | People whose *keep in touch every N days* has lapsed, with **Message** |
@@ -259,8 +268,11 @@ engine, see [recurrence.md](recurrence.md)). Supported:
 - **Flexible windows** ("around the 15th, any time 10th–20th").
 - Start and end dates, a count, skipping one, moving one, editing *this / this and future / all*.
 - Pause and resume (a routine, a group, or everything), temporary exceptions, vacation mode.
-- **Per-routine missed policy:** *expire* (message checks), *carry one*
-  (chores), *carry each* (payments), *ask*.
+- **Per-routine missed policy:** *expire* (message checks), *keep the latest*
+  (`carry_one`, chores), *carry each forward* (payments), *shift the schedule*
+  (the next is counted from when you did it), and *ask* (Phase 5, with
+  recurring projects). A grace period after the window makes a late tick
+  count as late, not missed.
 - Necessity (*must* / *optional*), channel (for communication routines), groups.
 - **Recurring project templates:** a routine can create a whole project from a
   template on each occurrence (Monthly finances, Quarterly taxes, Seasonal

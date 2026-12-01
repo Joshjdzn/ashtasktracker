@@ -929,6 +929,10 @@ dialog.capture-dialog, dialog.palette { margin: 11vh auto auto; width: min(660px
 .section-title h3 { font-size: 15px; font-weight: 700; }
 .section-title svg { width: 16px; height: 16px; color: var(--pink); }
 
+/* replies owed, in a check-in's sheet */
+.owed { display: flex; flex-direction: column; gap: 8px; }
+.owed .plain-list li { padding: 8px 12px; min-height: 44px; }
+
 /* the timer */
 .timer-chip { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 4px 4px 12px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--cyan) 14%, var(--panel-2)); color: var(--text); font-size: 13px; margin-bottom: 8px; }
 .timer-chip > svg { width: 16px; height: 16px; color: var(--cyan); flex: none; }
@@ -962,5 +966,7 @@ dialog.capture-dialog, dialog.palette { margin: 11vh auto auto; width: min(660px
   .sticky-actions { position: sticky; bottom: calc(var(--tabbar-h) + 8px + env(safe-area-inset-bottom)); z-index: 5; padding: 10px; border-radius: 18px; background: color-mix(in srgb, var(--panel-2) 92%, transparent); backdrop-filter: blur(8px); }
   .sticky-actions .btn { flex: 1; }
   .timer-chip.compact b { font-size: 12.5px; }
+  .trow.occ .tside { display: none; }
+  .app:has(.sticky-actions) .fab { display: none; }
   .preview-list li b { min-width: 0; }
 }

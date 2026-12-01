@@ -9,7 +9,7 @@ import { Link } from 'react-router-dom';
 import {
   Ban, CalendarClock, Check, Clock3, Mail, MessageCircle, MessageSquare, MessagesSquare, Minus, Phone, Play, Plus, Repeat, SkipForward, Square, Undo2,
 } from 'lucide-react';
-import { CHANNEL_LABEL, type Channel, type Routine, type Task } from '../../../shared/tasks/model';
+import { CHANNEL_LABEL, TERMINAL, type Channel, type Routine, type Task } from '../../../shared/tasks/model';
 import { describe, measurePhrase } from '../../../shared/recurrence/describe';
 import { POLICY_LABEL } from '../../../shared/recurrence/rule';
 import { STEP } from '../../../shared/recurrence/progress';
@@ -18,7 +18,8 @@ import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
 import { planFor, plannedTask } from '../../../shared/recurrence/agenda';
 import { CLOSED, ctxOfDay, type Occ, occState, type OccState, scheduleOf, type Session, windowText } from '../store/routines';
-import { pauseList, rowsByRoutine } from '../store/select';
+import { liveTasks, pauseList, rowsByRoutine } from '../store/select';
+import { useOpenTask } from './TaskRow';
 import { dayLabel, minutesLabel, timeLabel } from '../format';
 import { Button, Dialog, Field } from './ui';
 
@@ -133,6 +134,7 @@ function OccurrenceSheet({ routineId, occKey, onClose }: { routineId: Task['rout
             ? <Button variant="ghost" icon={<Square aria-hidden />} onClick={() => act.timer.stop('Timer stopped.')}>Stop timer</Button>
             : <Button variant="ghost" icon={<Clock3 aria-hidden />} onClick={() => act.timer.start(t)}>Time it</Button>)}
         </div>
+        {routine.channel && <RepliesOwed channel={routine.channel} onOpen={onClose} />}
         {moving && (
           <form className="stack s3" onSubmit={(e) => { e.preventDefault(); act.occurrence.edit(t, { scheduledDate: date, scheduledTime: time || null }); setMoving(false); }}>
             <div className="fields g-2">
@@ -145,6 +147,22 @@ function OccurrenceSheet({ routineId, occKey, onClose }: { routineId: Task['rout
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** What you owe on this check-in's channel: shown so you can answer them, never ticked off by the check-in. */
+function RepliesOwed({ channel, onOpen }: { channel: Channel; onOpen: () => void }) {
+  const data = useData();
+  const openTask = useOpenTask();
+  const owed = liveTasks(data).filter((t) => t.channel === channel && !TERMINAL.has(t.status) && t.status !== 'someday');
+  if (!owed.length) return <p className="dim small">No {CHANNEL_LABEL[channel]} replies owed.</p>;
+  return (
+    <div className="owed">
+      <div className="small muted">{owed.length} {CHANNEL_LABEL[channel]} {owed.length === 1 ? 'reply' : 'replies'} owed. Ticking this check-in doesn’t complete {owed.length === 1 ? 'it' : 'them'}.</div>
+      <ul className="plain-list">
+        {owed.slice(0, 6).map((t) => <li key={String(t.id)}><button className="link" onClick={() => { onOpen(); openTask(t.id); }}>{t.title}</button></li>)}
+      </ul>
+    </div>
   );
 }
 
@@ -190,7 +208,7 @@ export function OccRow({ o, showDay }: { o: Occ; showDay?: boolean }) {
         <div className="ttitle">{t.title}</div>
         <div className="tmeta">
           {t.slotLabel && <span className="mchip plain">{t.slotLabel}</span>}
-          {when && !closed && <span className={`mchip ${s === 'now' ? 'cyan' : s === 'overdue' ? 'salmon' : ''}`}><Clock3 aria-hidden />{showDay && t.scheduledDate && !t.scheduledTime ? dayLabel(t.scheduledDate, day.today) : when}</span>}
+          {when && !closed && <span className={`mchip ${s === 'now' ? 'cyan' : s === 'overdue' ? 'salmon' : ''}`}><Clock3 aria-hidden />{t.occurrenceKey?.startsWith('g:') ? (s === 'now' ? when : `Week of ${dayLabel(t.occurrenceKey.slice(2), day.today)}`) : showDay && t.scheduledDate && !t.scheduledTime ? dayLabel(t.scheduledDate, day.today) : when}</span>}
           {measured && <span className="mchip plain tnum"><Meter t={t} />{progressText(t)}</span>}
           {t.missedCount > 0 && !closed && <span className="mchip salmon">{t.missedCount} earlier not done</span>}
           <StateChip t={t} now={day.now} zone={day.tz} />
@@ -239,7 +257,7 @@ export function SessionCard({ group, session, compact }: { group: string; sessio
           );
         })}
       </div>
-      {!compact && <div className="session-foot dim small">{allClosed && done < session.items.length ? 'This session’s window has closed. It’s kept in each routine’s history.' : 'Tap one when you’ve checked it. Each counts on its own.'} <button className="link" onClick={() => openOcc(first)}>Details</button></div>}
+      {!compact && <div className="session-foot dim small">{allClosed && done < session.items.length ? 'This session’s window has closed. It’s kept in each routine’s history.' : null} <button className="link" onClick={() => openOcc(first)}>Details{first.channel ? ' and replies owed' : ''}</button></div>}
     </section>
   );
 }

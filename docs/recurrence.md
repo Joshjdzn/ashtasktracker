@@ -27,10 +27,20 @@ preview, and offline display of upcoming occurrences.
 
 ```
 shared/time/        civil.ts (date arithmetic on 'YYYY-MM-DD'), zone.ts (DST-safe resolve), logicalday.ts
-shared/recurrence/  rule.ts (types + zod), expand.ts, window.ts, keys.ts, policy.ts, progress.ts,
-                    describe.ts (plain English), parse.ts (natural language), rrule.ts (RFC 5545 interop)
-server/routines/    SQL + the materialiser job + project spawning (the only parts with I/O)
+shared/recurrence/  rule.ts (RuleSpec, zod, policies), expand.ts (slots and keys), window.ts, next.ts (after completion),
+                    plan.ts (slots + windows), agenda.ts (rows + what's planned, for a range of days; pauses; the
+                    first-run rule), progress.ts, describe.ts (plain English), parse.ts (natural language),
+                    rrule.ts (RFC 5545 interop)
+server/routines/    load.ts, engine.ts (the materialiser and missed policies), handlers.ts (the ops): the only parts with I/O
+client/src/store/   local.ts applies routine ops on the device (as the server does); routines.ts reads the agenda
 ```
+
+**As built (Phase 2):** the device shows occurrences the server hasn't made
+yet with `agenda()`, from the same engine: the server only makes rows 6 hours
+ahead, so tonight's session at breakfast, Upcoming's two weeks and everything
+offline come from the plan. Acting on a planned one makes its row on both sides
+with the same key, so a device and the server never disagree about which
+occurrence it is.
 
 **Why build it rather than use an RRULE library:** the requirements go beyond
 RRULE (labelled slots with windows, completion-based and goal modes, measures,
@@ -69,6 +79,13 @@ interface GoalRule {                                   // "3× a week", "150 min
   startDate: CivilDate; endDate?: CivilDate;
 }
 ```
+
+**As built:** one flat `RuleSpec` (shared/recurrence/rule.ts), validated by zod
+and stored whole as `routine_rules.spec` (jsonb), with the mode's fields set and
+the others null. Times are `{ at, label?, before?, after? }` in minutes, and
+`graceMin` (minutes after the window closes before the missed policy applies;
+done then counts as late) sits on the rule. A version's range is `[effectiveFrom,
+effectiveUntil)` on the row, not in the spec.
 
 There's deliberately no hourly frequency. "Every 4 hours" is explicit times
 (`08:00, 12:00, 16:00, 20:00`), which reads clearly, handles DST correctly and
@@ -232,7 +249,8 @@ same transaction:
               missed policy:  expire     → missed (terminal, kept for history)
                               carry_one  → stays open until the next opens, then merges into it
                               carry_each → stays open and overdue; the next opens beside it
-                              ask        → stays open + a suggestion "Missed: … do it, skip, or move?"
+                              shift      → stays open; nothing new opens until it's done, then
+                                           the schedule restarts from the day it was done
 ```
 
 **The job** runs every minute under an advisory lock:
@@ -259,7 +277,12 @@ upserts it first (same key), then applies the action.
 | **expire** (default) | → `missed` | History only. **Never in Today.** | Message and email checks, habits, goals | Communication, Habit/goal |
 | **carry_one** | Stays open. When the next opens, the old one becomes missed (`carried_into_id`) and the new one carries `missed_count + 1`. **Never more than one open.** | *"Water plants · overdue since Tue · 2 missed"* | Chores, maintenance | Chore, Maintenance |
 | **carry_each** | Stays open and overdue against its own deadline. The next opens beside it. Past `carry_cap`, an *ask* suggestion appears. | Each one | Payments, obligations | Bill |
-| **ask** | Stays open, plus an Inbox suggestion: **Do it now** · **Skip** · **Move to…** | The item plus the suggestion | Your choice per routine | Recurring project |
+| **shift** | Stays open, and nothing new opens while it's overdue. Done late, the schedule restarts from that day ("every 3 days" counts from when you did it); nothing in between is ever recorded as missed. | The one item | Deep cleans, haircuts | — |
+| **ask** | *Deferred to Phase 5, with recurring projects* (it needs Inbox suggestions). Stays open, plus an Inbox suggestion: **Do it now** · **Skip** · **Move to…** | The item plus the suggestion | Your choice per routine | Recurring project |
+
+In the app these read **Expire**, **Keep the latest** (`carry_one`), **Carry
+each forward** (`carry_each`) and **Shift the schedule** (`shift`), each with a
+one-line explanation in the editor. `carry_cap` isn't built (no *ask* yet).
 
 A reminder fires at most once per occurrence. *expire* never notifies about a
 miss. Overdue notifies once. **Adherence** = done ÷ (done + missed); skipped and
@@ -271,15 +294,21 @@ as done.
 | Scope | Effect | Past rows | Future materialised rows |
 |---|---|---|---|
 | **This occurrence** | Only that row (materialised first). The key stays the original slot. | — | — |
-| **This and future** from D | Close the base version at D; open a new one | Untouched (`rule_id` → the old version) | Untouched pending rows whose key still exists are updated. Pending rows whose key disappears are cancelled, after a confirm dialog offering to keep them as one-off tasks. Done, skipped and individually edited rows are kept. |
-| **All** | Same, from the first unmaterialised date | Untouched | As above |
+| **This and future** from D | Close the base version at D; open a new one | Untouched (`rule_id` → the old version) | Untouched pending rows whose key still exists are updated. Pending rows whose key disappears are cancelled (the op can keep them as one-off tasks instead; the editor doesn't offer that yet). Done, skipped and individually edited rows are kept. |
+| **All** | Same, from today (the editor's default; any later date can be chosen) | Untouched | As above |
+
+The watermark only ever moves back for a schedule change (to the later of now
+and the start of D), so slots before D that weren't made yet still come in the
+usual way; restarting an ended routine jumps it forward (no backlog).
 
 - **Temporary exception** (*"12/20–1/2: messages at 12 and 8 only"*): an
   `override` version with an end date. The base resumes by itself.
 - **Pause** (a routine, group or everything; open-ended or a date range):
   open *expire* occurrences close as skipped. No slots in the range, **no
-  backlog** on resume, adherence excludes the range. **Vacation mode** asks
-  before pausing *must* bills.
+  backlog** on resume, adherence excludes the range. **Away Mode** (vacation
+  mode) pauses everything for the dates except the routines you keep going;
+  bills are ticked to keep going by default. "None on these days" in the
+  exception dialog is a pause for that range.
 
 ## 14. Test strategy
 
@@ -332,7 +361,7 @@ as done.
 | E32 | Tomorrow's occurrence completed today | Materialised and done; the job later inserts nothing |
 | E33 | Two devices complete the same occurrence | Same key upserted; one version-checked update wins; the other sees "already done" |
 | E34 | Materialiser on two instances | The advisory lock admits one; `ON CONFLICT` keeps one row regardless |
-| E35 | A routine created at 23:00 for "daily at 22:00" | Starts tomorrow (default) |
+| E35 | A new routine's first run | A slot whose window is still open when you create it counts (made at 10:30, the 10:00–13:00 session is today's; made at 23:00 for 22:00, tonight's is open until 4 AM); one whose window had closed doesn't. *Changed in Phase 2 from "starts tomorrow", so a routine made mid-session shows that session.* |
 | E36 | Rollover changed 04:00 → 02:00 | Applies from the next logical day; stored windows unchanged |
 | E37 | An occurrence soft-deleted | The key stays taken, so it's never recreated; restore brings it back |
 | E38 | Birthday 2/29, year unknown (stored 1904) | 2/28 in common years |
@@ -366,9 +395,14 @@ occurrences before saving.
 
 ## 17. Your routines, as rules
 
-1. **Messages** (preset Communication, *must*, *expire*): daily,
-   `times: [{10:00 "Morning messages", window 180 min}, {22:00 "Evening messages"}]`,
-   checklist Texts / WhatsApp / iMessage, all ticks complete it.
+1. **Messages** (a group, preset Communication, *must*, *expire*): **Texts,
+   WhatsApp and iMessage are each their own routine** in the group, daily,
+   `times: [{10:00 "Morning", after 180}, {22:00 "Evening"}]`. Each platform
+   is ticked on its own and has its own history; Today and Communications show
+   each session as one card with a tick per platform. *(Changed in Phase 2 from
+   one routine with a checklist, so each platform is independently completable
+   and its history is its own.)* A check-in never completes a reply: replies are
+   ordinary tasks with a channel.
 2. **Email** (Communication, channel email): daily, untimed `day` window, *expire*.
 3. **Rent** (Bill, *must*, fixed New York): monthly on the 1st, `deadlineDays: 4`, *carry_each*, a reminder 2 days before the deadline.
 4. **HVAC filter** (Maintenance): after completion, 90 days, *carry_one*.

@@ -17,7 +17,7 @@ application with its own database.
 | [docs/recurrence.md](docs/recurrence.md) | The recurrence engine: rules, DST, windows, goals and measures, missed policies, edits, 45 edge cases |
 | [docs/plan.md](docs/plan.md) | Decisions made, what still needs you, the nine phases and their acceptance criteria |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it's built and why: React vs server-rendered, the design system, data, offline sync, undo, jobs, calendar, notifications, backups, security |
-| [docs/schema.sql](docs/schema.sql) | The target data model (47 tables), checked by [schema-checks.sql](docs/schema-checks.sql) |
+| [docs/schema.sql](docs/schema.sql) | The target data model (47 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (56 checks) |
 | [CLAUDE.md](CLAUDE.md) | Working rules for anyone (or any agent) changing the code |
 
 ## Status

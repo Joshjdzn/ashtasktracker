@@ -45,31 +45,25 @@ SELECT expect_fail('same idempotency key twice for one user', $q$INSERT INTO tas
 INSERT INTO tasks (user_id, title, idempotency_key) VALUES (usr('other@example.com'), 'Theirs', '00000000-0000-0000-0000-000000000001');
 SELECT 'PASS  idempotency keys are scoped per user';
 
--- routines: groups, versions, goals and measures
-INSERT INTO routine_groups (user_id, name) VALUES (usr('me@example.com'), 'Communication');
-INSERT INTO routines (user_id, title, group_id, preset, missed_policy, channel, template)
-  VALUES (usr('me@example.com'), 'Check messages', (SELECT id FROM routine_groups WHERE name='Communication'), 'communication', 'expire', NULL,
-          '{"checklist":["Texts","WhatsApp","iMessage"]}');
-INSERT INTO routine_rules (routine_id, effective_from, freq, start_date, times)
-  VALUES ((SELECT id FROM routines WHERE title='Check messages'), '2026-12-01', 'daily', '2026-12-01',
-          '[{"at":"10:00","label":"Morning messages","window_after_min":180},{"at":"22:00","label":"Evening messages"}]');
-SELECT expect_fail('override rule must have an end', $q$INSERT INTO routine_rules (routine_id, layer, effective_from, freq, start_date) VALUES ((SELECT id FROM routines WHERE title='Check messages'),'override','2026-12-20','daily','2026-12-20')$q$);
-SELECT expect_fail('schedule mode needs freq', $q$INSERT INTO routine_rules (routine_id, effective_from, start_date) VALUES ((SELECT id FROM routines WHERE title='Check messages'),'2027-01-01','2027-01-01')$q$);
+-- routines: groups, versions, pauses (the rule's own validation is the app's: test/recurrence.test.ts)
+INSERT INTO routine_groups (user_id, name) VALUES (usr('me@example.com'), 'Messages');
+INSERT INTO routines (user_id, title, group_id, preset, missed_policy, channel)
+  VALUES (usr('me@example.com'), 'Check messages', (SELECT id FROM routine_groups WHERE name='Messages'), 'communication', 'expire', 'whatsapp');
+INSERT INTO routine_rules (routine_id, effective_from, spec)
+  VALUES ((SELECT id FROM routines WHERE title='Check messages'), '2026-12-01',
+          '{"mode":"schedule","freq":"daily","interval":1,"startDate":"2026-12-01","times":[{"at":"10:00","label":"Morning","after":180},{"at":"22:00","label":"Evening"}]}');
+SELECT expect_fail('override rule must have an end', $q$INSERT INTO routine_rules (routine_id, layer, effective_from, spec) VALUES ((SELECT id FROM routines WHERE title='Check messages'),'override','2026-12-20','{"mode":"schedule","startDate":"2026-12-20"}')$q$);
+SELECT expect_fail('a rule needs a mode and a start', $q$INSERT INTO routine_rules (routine_id, effective_from, spec) VALUES ((SELECT id FROM routines WHERE title='Check messages'),'2027-01-01','{"freq":"daily"}')$q$);
+SELECT expect_fail('unknown missed policy', $q$INSERT INTO routines (user_id, title, missed_policy) VALUES (usr('me@example.com'),'x','forget')$q$);
 INSERT INTO routines (user_id, title, preset, necessity) VALUES (usr('me@example.com'), 'Exercise', 'habit', 'optional');
-INSERT INTO routine_rules (routine_id, effective_from, mode, goal_period, measure, target_amount, stretch_amount, start_date, preferred_days)
-  VALUES ((SELECT id FROM routines WHERE title='Exercise'), '2026-11-30', 'goal', 'week', 'count', 3, 4, '2026-11-30', '{MO,WE,FR}');
+INSERT INTO routine_rules (routine_id, effective_from, spec)
+  VALUES ((SELECT id FROM routines WHERE title='Exercise'), '2026-11-30', '{"mode":"goal","goalPeriod":"week","measure":"count","target":3,"stretch":4,"startDate":"2026-11-30","preferredDays":["MO","WE","FR"]}');
 SELECT 'PASS  flexible weekly goal: 3 a week, aim for 4';
 INSERT INTO routines (user_id, title, preset, necessity) VALUES (usr('me@example.com'), 'Read', 'habit', 'optional');
-INSERT INTO routine_rules (routine_id, effective_from, freq, measure, target_amount, start_date, times)
-  VALUES ((SELECT id FROM routines WHERE title='Read'), '2026-12-01', 'daily', 'duration', 30, '2026-12-01', '[{"at":"21:00"}]');
-SELECT 'PASS  duration-based routine: 30 min daily';
-INSERT INTO routines (user_id, title, preset, necessity) VALUES (usr('me@example.com'), 'Water', 'habit', 'optional');
-SELECT expect_fail('goal mode needs a period', $q$INSERT INTO routine_rules (routine_id, effective_from, mode, start_date) VALUES ((SELECT id FROM routines WHERE title='Water'),'2026-12-01','goal','2026-12-01')$q$);
-SELECT expect_fail('quantity needs a unit', $q$INSERT INTO routine_rules (routine_id, effective_from, freq, measure, target_amount, start_date) VALUES ((SELECT id FROM routines WHERE title='Water'),'2026-12-01','daily','quantity',8,'2026-12-01')$q$);
-SELECT expect_fail('stretch below target', $q$INSERT INTO routine_rules (routine_id, effective_from, mode, goal_period, measure, target_amount, stretch_amount, start_date) VALUES ((SELECT id FROM routines WHERE title='Water'),'2026-12-01','goal','day','count',8,6,'2026-12-01')$q$);
-INSERT INTO routine_rules (routine_id, effective_from, freq, measure, target_amount, unit, start_date)
-  VALUES ((SELECT id FROM routines WHERE title='Water'), '2026-12-01', 'daily', 'quantity', 8, 'glasses', '2026-12-01');
-SELECT 'PASS  quantity-based routine: 8 glasses daily';
+SELECT expect_fail('a pause ends after it starts', $q$INSERT INTO routine_pauses (user_id, routine_id, starts_on, ends_on) VALUES (usr('me@example.com'), (SELECT id FROM routines WHERE title='Read'), '2026-12-10', '2026-12-09')$q$);
+SELECT expect_fail('a pause is a routine or a group, not both', $q$INSERT INTO routine_pauses (user_id, routine_id, group_id, starts_on, ends_on) VALUES (usr('me@example.com'), (SELECT id FROM routines WHERE title='Read'), (SELECT id FROM routine_groups WHERE name='Messages'), '2026-12-10', '2026-12-12')$q$);
+INSERT INTO routine_pauses (user_id, starts_on, ends_on, reason, except_routines) VALUES (usr('me@example.com'), '2026-12-20', '2027-01-02', 'Away', ARRAY[(SELECT id FROM routines WHERE title='Read')]);
+SELECT 'PASS  Away Mode keeping one routine going';
 SELECT expect_fail('recurring project needs a template', $q$INSERT INTO routines (user_id, title, creates) VALUES (usr('me@example.com'),'Monthly close','project')$q$);
 INSERT INTO templates (user_id, name, kind, payload) VALUES (usr('me@example.com'), 'Monthly finances', 'project', '{"name":"Finances {{month}}"}');
 INSERT INTO routines (user_id, title, creates, template_id) VALUES (usr('me@example.com'), 'Monthly close', 'project', (SELECT id FROM templates WHERE name='Monthly finances'));

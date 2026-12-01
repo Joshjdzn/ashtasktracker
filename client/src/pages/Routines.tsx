@@ -127,7 +127,7 @@ function RoutineLine({ r, next }: { r: Routine; next?: Occ }) {
 function nextText(t: Task, today: string, now: Date): string {
   if (t.windowStart && Date.parse(t.windowStart) <= now.getTime()) return t.slotLabel ? `${t.slotLabel.toLowerCase()}, now` : 'now';
   const date = t.occurrenceKey?.startsWith('g:') ? t.occurrenceKey.slice(2) : t.scheduledDate ?? today;
-  return whenLabel(date, t.scheduledTime, today).replace(/^Today /, 'today ').replace(/^Today$/, 'today');
+  return whenLabel(date, t.scheduledTime, today).replace(/^(Today|Tomorrow|Yesterday)\b/, (w) => w.toLowerCase());
 }
 
 /** The last few occurrences as dots: filled done, ringed skipped, faint not done in its window. Not a score. */
@@ -233,7 +233,8 @@ export function RoutinePage() {
 }
 
 function windowsText(s: RuleSpec): string {
-  return s.times.map((t) => `${t.label ? `${t.label}: ` : ''}${timeLabel(t.at)}${t.after ? ` to ${timeLabel(addMinutes(t.at, t.after))}` : ' until the next one'}`).join('; ');
+  const sorted = [...s.times].sort((a, b) => a.at.localeCompare(b.at));
+  return sorted.map((t, i) => `${t.label ? `${t.label}: ` : ''}${timeLabel(t.at)}${t.after ? ` to ${timeLabel(addMinutes(t.at, t.after))}` : i < sorted.length - 1 ? ' until the next one' : ' until your day ends'}`).join('; ');
 }
 const addMinutes = (hhmm: string, n: number) => { const [h, m] = hhmm.split(':').map(Number) as [number, number]; const x = (h * 60 + m + n) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
 

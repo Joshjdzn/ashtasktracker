@@ -86,7 +86,7 @@ checks the core values.
 
 ## 4. Where things live
 
-Built in Phases 0 and 1, plus (marked) where later phases add theirs:
+Built in Phases 0–2, plus (marked) where later phases add theirs:
 
 ```
 shared/                 domain rules for both sides (no imports from server/ or client/)
@@ -99,7 +99,9 @@ shared/                 domain rules for both sides (no imports from server/ or 
   tasks/                model.ts (Task, Project… and TaskFields), state.ts (derived state, Today's lanes, attention),
                         filter.ts (the filter language, sort, group)
   search/fuzzy.ts       trigram similarity, like pg_trgm, for search on the device
-  recurrence/           the engine (docs/recurrence.md)                         [Phase 2]
+  recurrence/           the engine (docs/recurrence.md): rule.ts (RuleSpec, zod, policies), expand.ts (slots, keys),
+                        window.ts, next.ts (after completion), plan.ts (slots + windows), agenda.ts (rows + what's
+                        planned for a range of days, pauses, the first-run rule), progress.ts, describe.ts, parse.ts, rrule.ts
 server/
   index.ts              start: config → db → migrate → owner → startup snapshot → jobs → listen
   app.ts                buildApp(): headers + CSP, CSRF + Origin, auth → req.auth, routes, the built client, errors;
@@ -114,12 +116,15 @@ server/
   activity/             record.ts (history in batches, diff), undo.ts (writeWithHistory, conflict-safe undoBatch; EntitySpec)
   tasks/                load.ts (records as the API sends them; resolveRef for "k:<key>" references),
                         specs.ts (each entity's history spec; resolveInstants)
-  ops/                  handlers.ts (what each op does), run.ts (exactly once, in order, stored results)
+  ops/                  handlers.ts (task, project… ops), all.ts (HANDLERS), run.ts (exactly once, in order, stored results)
+  routines/             load.ts (routines with their rule versions, groups, pauses, the timer), engine.ts (the materialiser,
+                        missed policies, re-resolving floating times after travel), handlers.ts (routine, group, pause,
+                        occurrence, progress and timer ops)
   jobs/                 runner.ts (period-keyed runs in job_runs under advisory locks), index.ts (JOBS)
   backup/               crypto.ts (ATB1 file format), snapshot.ts (BACKUP_TABLES / NOT_BACKED_UP, createSnapshot),
                         restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload)
   routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices),
-                        tokens.ts, backups.ts, data.ts (ops, sync, search, history, archive, capture)
+                        tokens.ts, backups.ts, data.ts (ops, sync, search, history, a routine's history, archive, capture)
 client/
   index.html, public/   manifest, icons
   sw.js                 the service worker template; vite.config.ts writes dist/client/sw.js with the build's file list
@@ -127,17 +132,22 @@ client/
   src/api.ts            api() (CSRF header, errors with fields), queryClient, useSave
   src/reauth.tsx        withReauth: asks for a code when the server answers "reauth", then retries
   src/format.ts         dates (M/D/YYYY, task day labels, times with their zone), sizes, device names
-  src/store/            local.ts (the device's copy and what an op does to it; pure), store.ts (outbox, sync, tabs),
-                        react.tsx (StoreProvider, useData, useDay, useFilterCtx), actions.ts (every user action),
-                        select.ts (cached lists and indexes)
+  src/store/            local.ts (the device's copy and what an op does to it, routine ops included; pure),
+                        store.ts (outbox, sync, tabs), react.tsx (StoreProvider, useData, useDay, useFilterCtx),
+                        actions.ts (every user action), select.ts (cached lists and indexes), routines.ts (useAgenda,
+                        sessions of a group, how an occurrence's window and state read)
   src/components/       Shell.tsx (sidebar, phone tab bar, shortcuts), ui.tsx (Button, PageHead, Panel, Dialog, toasts…),
                         TaskRow, Lists, TaskDetail (panel / sheet), QuickAdd (capture + bulk), Palette (⌘K), Popover,
-                        Picker, DatePanel, MovePicker, Selection, BulkBar, Conflicts
+                        Picker, DatePanel, MovePicker, Selection, BulkBar, Conflicts, Occurrences (row, session card,
+                        the occurrence sheet), Timer (the running timer, start/stop on a task)
   src/pages/            SignIn, Today, Inbox, Upcoming, Tasks (and saved views), Projects, Areas, People, Archive,
-                        Settings (profile, navigation, security, devices, tokens, backups), WhatsNew
+                        Settings (profile, navigation, security, devices, tokens, backups), WhatsNew,
+                        Routines (list, a routine, Away Mode), RoutineEditor, Communications; Routines, the editor,
+                        Communications, Settings, Archive and What's new load as their own chunks (React.lazy)
   src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens)
 test/                   vitest: unit and API suites (PGlite, or real PostgreSQL with TEST_DATABASE_URL); fixtures/
-e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks) and phone specs, on the production build
+e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks, security, routines) and phone specs,
+                        on the production build
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
@@ -188,7 +198,7 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 ## 7. Data
 
 The full target model is [docs/schema.sql](docs/schema.sql): 47 tables,
-validated by [docs/schema-checks.sql](docs/schema-checks.sql) (57 checks, all
+validated by [docs/schema-checks.sql](docs/schema-checks.sql) (56 checks, all
 passing on Postgres 16) plus a two-session race showing dependency cycles are
 refused even under concurrency. Each phase moves its tables into
 `server/db/migrations/`. The migrations are the truth for what exists.
@@ -226,7 +236,12 @@ source of truth; each device keeps **a copy** and **an outbox**
 
 - **The copy** (the *working set*): open tasks, plus those finished in the
   last 14 days, and every project, area, person, saved view and the
-  navigation, all in IndexedDB. The app opens from it at once, online or not.
+  navigation, all in IndexedDB. Since Phase 2 also every routine (with its
+  rule versions), group and pause, the running timer, and routine occurrences
+  as task rows (`kind = 'occurrence'`). Occurrences the server hasn't made yet
+  are planned on the device by `agenda()` (shared/recurrence), and routine ops
+  apply locally like any other, so ticking a session works offline; a routine's
+  older history comes from `GET /api/routines/:ref/history` when online. The app opens from it at once, online or not.
   `GET /api/sync` sends everything (`full`) the first time, then only rows
   changed since the last cursor (overlapping by 60 s, so a slow transaction
   is never missed). A full sync also runs once a day, and whenever the
@@ -330,7 +345,7 @@ same period, finds the row and skips it.
 | Backup snapshot (if anything changed) | every 3 h, and at startup | 0 |
 | Off-site backup copy | nightly, 03:17 ET | 0 |
 | Expired sessions, old login attempts and request keys pruned | daily | 0 |
-| Materialise routines, apply missed policies, spawn recurring projects | every minute | 2 |
+| Materialise routines (6 h ahead, catching up at most 31 days after downtime) and apply missed policies; a quick check skips routines with nothing due; recurring projects join in Phase 5 | every minute | 2 |
 | Notification dispatcher (Web Push, Discord, bell) | every minute | 3 |
 | Google Calendar sync, link propagation, channel renewal | push-triggered + every 10 min + daily | 6 |
 | Trash purge (30 days) | daily | 1 |
@@ -459,3 +474,10 @@ settable in Settings, where they're stored sealed.
 | D17 | The outbox is written synchronously (localStorage, per op), the copy to IndexedDB; the server stays the source of truth | Decided |
 | D18 | Search on the device (trigrams, like pg_trgm) first, then the server for older and finished work | Decided |
 | D19 | A page's context (Today, a project, a person) is the default for quick add, shown as a removable chip; a page's date only fills lines without one | Decided |
+| D20 | A rule version stores its RuleSpec whole (`routine_rules.spec`, jsonb, validated by zod) rather than one column per field | Decided |
+| D21 | Each messaging platform is its own routine, in a group; a group's slot shows as one session card with a tick per routine (independent completion and history) | Decided |
+| D22 | The server makes occurrences 6 h ahead; devices plan the rest with the same engine (`agenda()`), and acting on a planned one makes its row on both sides with the same key | Decided |
+| D23 | Occurrences stay out of task lists (All Tasks, Inbox, projects, search, the archive): Today has one Routines lane, Upcoming folds them, Routines holds history; `is:routine` finds them | Decided |
+| D24 | First run: a slot counts if its window is still open when you create the routine (recurrence.md E35, changed) | Decided |
+| D25 | A schedule change only moves the watermark back (to the later of now and the change's start); restarting an ended routine jumps forward | Decided |
+| D26 | Routes you don't need at launch load as separate chunks; the service worker precaches every chunk, so they work offline | Decided |

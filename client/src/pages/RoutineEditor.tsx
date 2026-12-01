@@ -382,7 +382,7 @@ function ScheduleControls({ spec, patch }: { spec: RuleSpec; patch: (p: Partial<
         <div className="row-flex">
           <label className="inline-label" htmlFor="r-mday">On day</label>
           <input id="r-mday" className="input num" type="number" min={1} max={31} value={spec.byMonthDay[0] ?? 1} onChange={(e) => patch({ byMonthDay: [Math.max(1, Math.min(31, Number(e.target.value) || 1))] })} />
-          <span className="dim small">(the last day, in shorter months)</span>
+          {(spec.byMonthDay[0] ?? 1) > 28 && <span className="dim small">(the last day, in shorter months)</span>}
         </div>
       )}
       {mode === 'after' && (

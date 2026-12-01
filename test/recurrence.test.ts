@@ -151,6 +151,26 @@ group('edge cases the engine owns (docs/recurrence.md §15)', () => {
     expect(made('2026-12-01T18:30:00Z')).toEqual(['2026-12-01T22:00']); // 13:30 ET: the morning window has closed
     expect(made('2026-12-02T04:00:00Z')).toEqual(['2026-12-01T22:00']); // 23:00 ET: tonight's is open until 4 AM
   });
+  it('a goal week shows on every day of it: on Tuesday, this week’s (from Monday) is today’s, planned or not', () => {
+    const ctx = { zone: 'America/New_York', rollover: '04:00', weekStart: 1 };
+    const r = { id: 2, key: null, title: 'Gym', description: '', groupId: null, areaId: null, projectId: null, preset: 'habit' as const, status: 'active' as const,
+      priority: 'normal' as const, necessity: 'optional' as const, channel: null, missedPolicy: 'expire' as const, template: {}, estimateMin: null, lastCompletedAt: null,
+      lastOccurrence: null, rank: 'm', createdAt: '2026-11-20T12:00:00.000Z', updatedAt: '2026-11-20T12:00:00.000Z', deletedAt: null, version: 1,
+      rules: [{ id: 2, key: null, layer: 'base' as const, effectiveFrom: '2026-11-20', effectiveUntil: null, spec: spec({ startDate: '2026-11-20', mode: 'goal', freq: null, goalPeriod: 'week', measure: 'count', target: 4 }) }] };
+    const keys = (from: string, to: string) => agenda({ routines: [r], pauses: [], rows: new Map(), from, to, now: new Date('2026-12-01T15:00:00Z'), ctx }).map((o) => o.task.occurrenceKey);
+    expect(keys('2026-12-01', '2026-12-01')).toEqual(['g:2026-11-30']);
+    expect(keys('2026-12-01', '2026-12-14')).toEqual(['g:2026-11-30', 'g:2026-12-07', 'g:2026-12-14']);
+  });
+  it('a rule says what it needs, in plain words (moved here from docs/schema-checks.sql)', () => {
+    const issue = (p: Partial<RuleSpec>) => RuleSpecSchema.safeParse(spec({ startDate: '2026-12-01', ...p })).error?.issues[0]?.message;
+    expect(issue({ freq: null })).toBe('Choose how often it repeats.');
+    expect(issue({ mode: 'goal', freq: null, measure: 'count', target: 3 })).toBe('Choose a day, a week or a month for the goal.');
+    expect(issue({ measure: 'quantity', target: 8 })).toBe('Say what you’re counting (glasses, pages…).');
+    expect(issue({ mode: 'goal', freq: null, goalPeriod: 'day', measure: 'count', target: 8, stretch: 6 })).toBe('The stretch goal is at least the target.');
+    expect(issue({ mode: 'after_completion', freq: null })).toBe('Say how long after it’s done the next one is due.');
+    expect(issue({ times: [{ at: '10:00' }, { at: '10:00' }] })).toBe('Each time can appear once.');
+    expect(issue({ mode: 'goal', freq: null, goalPeriod: 'week', measure: 'count', target: 3, stretch: 4 })).toBeUndefined();
+  });
   it('E38 a 2/29 birthday with the year unknown (stored as 1904): 2/28 in common years', () => {
     expect(dates(base({ startDate: '1904-02-29', freq: 'yearly' }), '2027-01-01', '2029-01-01')).toEqual(['2027-02-28', '2028-02-29']);
   });

@@ -229,123 +229,109 @@ CREATE TABLE custom_fields (
 );
 
 -- ── Routines: definitions, rule versions, groups, pauses ───────────────────
+-- Built in Phase 2 (server/db/migrations/006_routines.ts); columns for later
+-- phases are marked. docs/recurrence.md is the engine's contract.
 
 CREATE TABLE routine_groups (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id          bigserial PRIMARY KEY,
-  name        text NOT NULL,                    -- "Communication", "Household"
+  client_key  uuid,                             -- the key the device that made it chose
+  name        text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),   -- "Messages", "Household"
   color       text,
   rank        text COLLATE "C" NOT NULL DEFAULT 'm',
-  created_at  timestamptz NOT NULL DEFAULT now()
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  deleted_at  timestamptz,
+  UNIQUE (user_id, client_key)
 );
+CREATE TRIGGER routine_groups_touch BEFORE UPDATE ON routine_groups FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 CREATE TABLE routines (
-  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id               bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                    bigserial PRIMARY KEY,
+  client_key            uuid,
   title                 text NOT NULL CHECK (length(title) BETWEEN 1 AND 500),
-  description           text NOT NULL DEFAULT '',
+  description           text NOT NULL DEFAULT '' CHECK (length(description) <= 20000),
   group_id              bigint REFERENCES routine_groups(id) ON DELETE SET NULL,
   area_id               bigint REFERENCES areas(id) ON DELETE SET NULL,
   project_id            bigint REFERENCES projects(id) ON DELETE SET NULL,
-  person_id             bigint REFERENCES people(id) ON DELETE CASCADE,   -- set for generated birthdays
+  person_id             bigint REFERENCES people(id) ON DELETE CASCADE,   -- Phase 4: set for generated birthdays
   preset                text NOT NULL DEFAULT 'custom'
-                        CHECK (preset IN ('communication','chore','bill','maintenance','habit','anniversary','custom')),
-  status                text NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','ended')),
-  paused_at             timestamptz,
-  resume_on             date,                   -- auto-resume (a job flips it back to active)
+                        CHECK (preset IN ('communication','chore','bill','maintenance','habit','work','admin','anniversary','custom')),
+  status                text NOT NULL DEFAULT 'active' CHECK (status IN ('active','ended')),   -- pausing is routine_pauses
   priority              text NOT NULL DEFAULT 'normal' CHECK (priority IN ('urgent','high','normal','low')),
   necessity             text NOT NULL DEFAULT 'must' CHECK (necessity IN ('must','optional')),   -- habits default optional
   channel               text CHECK (channel IN ('text','imessage','whatsapp','email','call','discord','other')),
-  creates               text NOT NULL DEFAULT 'task' CHECK (creates IN ('task','project')),
-  template_id           bigint,                 -- FK added after templates: a recurring project template
+  creates               text NOT NULL DEFAULT 'task' CHECK (creates IN ('task','project')),   -- Phase 5: recurring projects
+  template_id           bigint,                 -- Phase 5 (FK added after templates): a recurring project template
   estimate_min          integer CHECK (estimate_min >= 0),
   missed_policy         text NOT NULL DEFAULT 'expire'
-                        CHECK (missed_policy IN ('expire','carry_one','carry_each','ask')),
-  carry_cap             integer CHECK (carry_cap > 0),            -- carry_each: most open at once before asking
-  notify_on_open        boolean NOT NULL DEFAULT false,
+                        CHECK (missed_policy IN ('expire','carry_one','carry_each','shift','ask')),   -- 'ask' arrives in Phase 5
+  carry_cap             integer CHECK (carry_cap > 0),            -- Phase 5, with 'ask'
+  notify_on_open        boolean NOT NULL DEFAULT false,           -- Phase 3, with notifications
   template              jsonb NOT NULL DEFAULT '{}',
                         -- copied onto each occurrence as it materialises:
-                        -- {"checklist":["Texts","WhatsApp","iMessage"],"tags":[3],"people":[{"id":4,"role":"involved"}],
-                        --  "location_id":null,"description":"","custom":{"7":125.00}}
+                        -- {"checklist":["…"],"tags":["…"],"people":[{"personId":4,"role":"involved"}],"description":""}
   materialized_through  timestamptz,            -- watermark: every slot with window_start ≤ this exists as a row
-  last_completed_at     timestamptz,            -- drives after_completion rules
+  last_completed_at     timestamptz,
   rank                  text COLLATE "C" NOT NULL DEFAULT 'm',
-  created_at            timestamptz NOT NULL DEFAULT now(),
+  created_at            timestamptz NOT NULL DEFAULT now(),   -- when you made it (an offline device's time): the first run counts from it
   updated_at            timestamptz NOT NULL DEFAULT now(),
   deleted_at            timestamptz,
-  version               integer NOT NULL DEFAULT 1
+  version               integer NOT NULL DEFAULT 1,
+  UNIQUE (user_id, client_key)
 );
-CREATE INDEX routines_active ON routines (status) WHERE deleted_at IS NULL;
+CREATE INDEX routines_active ON routines (user_id) WHERE deleted_at IS NULL AND status = 'active';
+CREATE INDEX routines_sync ON routines (user_id, updated_at);
 CREATE TRIGGER routines_touch BEFORE UPDATE ON routines FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 -- A routine's schedule, versioned. "This and future" edits close the current
 -- base version and open a new one. A temporary exception is an `override`
--- version for a date range, and it wins over the base inside that range.
+-- version for a date range, and it wins over the base inside that range. The
+-- rule itself (shared/recurrence/rule.ts RuleSpec: mode, freq, interval,
+-- by_* lists, start/end/count, times with labels and windows, untimed and flex
+-- windows, deadline days, after-completion and goal fields, measure, target,
+-- stretch, unit, tz, grace) is validated by the app and stored whole.
 CREATE TABLE routine_rules (
   id               bigserial PRIMARY KEY,
   routine_id       bigint NOT NULL REFERENCES routines(id) ON DELETE CASCADE,
+  client_key       uuid,
   layer            text NOT NULL DEFAULT 'base' CHECK (layer IN ('base','override')),
   effective_from   date NOT NULL,               -- first civil date this version governs
   effective_until  date,                        -- exclusive; null = open-ended
-  mode             text NOT NULL DEFAULT 'schedule' CHECK (mode IN ('schedule','after_completion','goal')),
-  -- schedule mode (an RFC 5545 RRULE subset, stored structurally)
-  freq             text CHECK (freq IN ('daily','weekly','monthly','yearly')),
-  "interval"       integer NOT NULL DEFAULT 1 CHECK ("interval" BETWEEN 1 AND 1000),
-  by_weekday       text[],                      -- {'MO','WE'}; with ordinals for monthly/yearly {'2TU','-1FR'}
-  by_month_day     integer[],                   -- {1,15,-1}  (-1 = last day)
-  by_month         integer[],                   -- {1..12}
-  by_set_pos       integer[],                   -- {-1} = last of the set (e.g. last weekday of the month)
-  start_date       date NOT NULL,               -- anchor for intervals (week parity, month steps)
-  end_date         date,                        -- inclusive
-  count            integer CHECK (count > 0),   -- total occurrences, counted from start_date
-  overflow         text NOT NULL DEFAULT 'clamp' CHECK (overflow IN ('clamp','skip')),   -- the 31st in short months, 2/29
-  -- slots within a day: [] = untimed (one occurrence per matched date)
-  times            jsonb NOT NULL DEFAULT '[]',
-                   -- [{"at":"10:00","label":"Morning messages","window_before_min":0,"window_after_min":180}]
-  untimed_window   text NOT NULL DEFAULT 'day' CHECK (untimed_window IN ('day','week','month','flex')),
-  window_before_days integer CHECK (window_before_days BETWEEN 0 AND 366),   -- flex: "around the 15th, 10th–20th"
-  window_after_days  integer CHECK (window_after_days  BETWEEN 0 AND 366),
-  deadline_days    integer CHECK (deadline_days >= 0),   -- occurrence deadline = its date + N days (bills)
-  -- after_completion mode
-  after_interval   integer CHECK (after_interval > 0),
-  after_unit       text CHECK (after_unit IN ('day','week','month','year')),
-  after_anchor     text NOT NULL DEFAULT 'completion' CHECK (after_anchor IN ('completion','due')),
-  -- goal mode ("3× a week", "150 min a week", "20 pages a day"): one occurrence per period, filled by progress
-  goal_period      text CHECK (goal_period IN ('day','week','month')),
-  preferred_days   text[],                      -- a planning hint, never the schedule
-  -- how an occurrence is completed, in any mode
-  measure          text NOT NULL DEFAULT 'check' CHECK (measure IN ('check','count','duration','quantity')),
-  target_amount    numeric CHECK (target_amount > 0),     -- count, minutes, or quantity in `unit`
-  stretch_amount   numeric CHECK (stretch_amount > 0),    -- "3, aim for 4"
-  unit             text,                                   -- quantity: 'glasses', 'pages', 'km'
-  -- time zone: null = floating (users.current_tz at materialisation); else a fixed IANA zone
-  tz               text,
+  spec             jsonb NOT NULL CHECK (spec ? 'mode' AND spec ? 'startDate'),
+                   -- {"mode":"schedule","freq":"daily","interval":1,"startDate":"2026-12-01",
+                   --  "times":[{"at":"10:00","label":"Morning","after":180},{"at":"22:00","label":"Evening"}],
+                   --  "measure":"check","tz":null,"graceMin":0,…}
   created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  deleted_at       timestamptz,
   CHECK (effective_until IS NULL OR effective_until > effective_from),
-  CHECK (mode <> 'schedule'         OR freq IS NOT NULL),
-  CHECK (mode <> 'after_completion' OR (after_interval IS NOT NULL AND after_unit IS NOT NULL)),
-  CHECK (mode <> 'goal'             OR goal_period IS NOT NULL),
-  CHECK (measure = 'check'          OR target_amount IS NOT NULL),
-  CHECK (measure <> 'quantity'      OR unit IS NOT NULL),
-  CHECK (stretch_amount IS NULL     OR stretch_amount >= target_amount),
-  CHECK (untimed_window <> 'flex'   OR (window_before_days IS NOT NULL AND window_after_days IS NOT NULL)),
-  CHECK (layer = 'base' OR effective_until IS NOT NULL),           -- overrides are always temporary
-  UNIQUE (routine_id, layer, effective_from)
+  CHECK (layer = 'base' OR effective_until IS NOT NULL),           -- exceptions are always temporary
+  UNIQUE (routine_id, client_key)
 );
+CREATE INDEX routine_rules_routine ON routine_rules (routine_id, effective_from) WHERE deleted_at IS NULL;
 
--- Pauses: a routine, a whole group, or (both null) every routine, e.g. vacation mode.
+-- Pauses: a routine, a whole group, or (both null) every routine: Away Mode,
+-- which can keep some going (bills). ends_on 9999-12-31 = until you resume.
 CREATE TABLE routine_pauses (
-  id          bigserial PRIMARY KEY,
-  routine_id  bigint REFERENCES routines(id) ON DELETE CASCADE,
-  group_id    bigint REFERENCES routine_groups(id) ON DELETE CASCADE,
-  starts_on   date NOT NULL,
-  ends_on     date NOT NULL,                    -- inclusive
-  reason      text NOT NULL DEFAULT '',
-  created_at  timestamptz NOT NULL DEFAULT now(),
+  user_id          bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id               bigserial PRIMARY KEY,
+  client_key       uuid,
+  routine_id       bigint REFERENCES routines(id) ON DELETE CASCADE,
+  group_id         bigint REFERENCES routine_groups(id) ON DELETE CASCADE,
+  starts_on        date NOT NULL,
+  ends_on          date NOT NULL,               -- inclusive
+  reason           text NOT NULL DEFAULT '' CHECK (length(reason) <= 200),
+  except_routines  bigint[] NOT NULL DEFAULT '{}',
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  deleted_at       timestamptz,
   CHECK (ends_on >= starts_on),
-  CHECK (routine_id IS NULL OR group_id IS NULL)
+  CHECK (routine_id IS NULL OR group_id IS NULL),
+  UNIQUE (user_id, client_key)
 );
-CREATE INDEX routine_pauses_range ON routine_pauses (starts_on, ends_on);
+CREATE INDEX routine_pauses_user ON routine_pauses (user_id, starts_on, ends_on) WHERE deleted_at IS NULL;
 
 -- ── Tasks (including materialised routine occurrences) ─────────────────────
 
@@ -399,6 +385,8 @@ CREATE TABLE tasks (
   window_start         timestamptz,
   window_end           timestamptz,
   carried_into_id      bigint REFERENCES tasks(id) ON DELETE SET NULL,   -- carry_one: merged into this newer one
+  slot_label           text CHECK (length(slot_label) <= 60),            -- "Morning", "Evening"
+  detached             boolean NOT NULL DEFAULT false,                   -- edited on its own: schedule changes leave it alone
   missed_count         integer NOT NULL DEFAULT 0 CHECK (missed_count >= 0),
   -- measured completion (routine goals, "read 30 min", "8 glasses"): done when progress ≥ target
   measure              text NOT NULL DEFAULT 'check' CHECK (measure IN ('check','count','duration','quantity')),
@@ -627,7 +615,8 @@ CREATE TABLE progress_entries (
   amount      numeric NOT NULL CHECK (amount <> 0),        -- negative corrects a mistake
   at          timestamptz NOT NULL DEFAULT now(),
   source      text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual','timer','check','import')),
-  note        text NOT NULL DEFAULT ''
+  note        text NOT NULL DEFAULT '',
+  deleted_at  timestamptz                        -- undone (Undo removes the entry and its effect together)
 );
 CREATE INDEX progress_entries_task ON progress_entries (task_id, at);
 

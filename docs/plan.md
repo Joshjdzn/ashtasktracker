@@ -176,7 +176,7 @@ palette · **offline outbox and field-level sync** · undo everywhere · Archive
 10. Phone: capture, complete, reschedule and open detail are reachable with
     one thumb at 390 px. The ＋ button is always within reach.
 
-**Status: built, awaiting your review.** All 10 criteria are met. What moved
+**Status: approved (12/1/2026).** All 10 criteria are met. What moved
 to a later phase, and why, is listed under the table.
 
 | # | Result | Evidence |
@@ -208,7 +208,9 @@ the device copy is removed on sign-out, session expiry or revocation and when
 another account signs in, unsaved changes wait for you to sign back in, and after a
 restore they're held for your decision (`e2e/security.spec.ts`); storage
 failures and refused changes are shown, never silent (ARCHITECTURE.md §8).
-Route-level code splitting: scheduled within Phase 2, as the bundle grows.
+Route-level code splitting: done in Phase 2 (Routines, the routine editor,
+Communications, Settings, Archive and What's new load on first use and are
+precached for offline).
 
 ### Phase 2: Routines, Today and Communications
 
@@ -239,6 +241,50 @@ groups and vacation mode · Today with routines in all lanes · the
    under 2 minutes on a 15-item fixture, and Undo reverses it.
 8. Upcoming shows one line per routine by default. Overview first paint is < 1 s
    on a mid-range phone profile, and empty sections hide themselves.
+
+**Status: built, awaiting your review.** The recurrence engine, routines,
+Today's Routines lane, Upcoming, Communications and the timer are done; your
+Phase 2 brief (12/1) refined three criteria (3, 5, 6), noted in the table.
+The **Overview**, **End of day** and **Focus mode** aren't built: they're
+proposed as the start of Phase 3 (below).
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✅ (E43, E44 → Phase 5) | `test/recurrence.test.ts`: E1–E3, E5–E15, E17, E21/22, E26–E31, E35, E38–E42, E45, the DST matrix in nine zones, and four properties at 10,000 cases (seed 42). `test/routines.test.ts` (server, fake clock): E4, E16, E18–E20, E23–E25, E32–E34, E36, E37. E43/E44 are recurring projects, which arrive with templates in Phase 5. |
+| 2 | ✅ | `test/routines.test.ts`: 10 simulated days at minute granularity (14,400 minutes), each step run twice, with full comparisons sampled every 97 minutes and one row per slot at the end; the job claims each minute once, also with two running at once (E34). A 3-day outage catches up as missed rows, no duplicates, today normal. There are no notifications yet (Phase 3), so none can fire. |
+| 3 | ✅ (refined) | Your schedule, on a fake clock (`test/routines.test.ts`) and in the browser (`e2e/routines.spec.ts`). **Refined:** Texts, WhatsApp and iMessage are each their own routine in a Messages group (each ticked on its own, each with its own history), and Today and Communications show each session as one card with a tick per platform. The morning session exists before 10:00; ticking WhatsApp completes WhatsApp only; at 13:00 the rest are *not done in their window*; the evening session appears for 22:00 and a tick at 00:30 is on time (4 AM rollover); after a week, at most one per platform is open and every one is in its history. When all three are ticked the card reads 3 of 3 and folds into *Finished today*. |
+| 4 | ✅ | `test/routines.test.ts` (S9): *Exercise 3×/week* reads 1 of 3 after one +1 and is done at the third; *Reading 30 min* completes from a 20-minute timer plus 10 typed minutes (entries recorded as timer and manual); *8 glasses* counts to 9, −2 reopens it at 7; a short week is missed with its 2 kept. Progress at 2 AM Sunday night counts for that week. |
+| 5 | Partly | Communications lists replies owed by channel; a check-in's sheet lists the replies owed on its channel and says ticking it won't complete them (`e2e/routines.spec.ts`: the WhatsApp reply stays owed after the WhatsApp check). Ticking a reply completes it. **Logging a note on the person** needs the notes log → Phase 4. |
+| 6 | Refined | Your brief asked that routines not crowd Today, so they're in one **Routines** lane (sessions first, finished ones folded), not mixed into *Must do* / *Could do*. Each routine is *must* or *optional* (communication and bills default to must, habits and goals to optional; you can change any), shown by the yellow ring. |
+| 7 | Not built | End of day review → proposed for the start of Phase 3. |
+| 8 | Partly | Upcoming: routines that happen every day are one line at the top; each day's others fold into one line that opens (`e2e/routines.spec.ts`). Empty lanes and folds hide themselves. **Overview** not built → Phase 3. |
+
+**Your testing checklist (12/1), and where each is proven**
+
+| Asked | Where |
+|---|---|
+| Duplicate prevention across devices | Two devices tick the same occurrence offline: one row, done once (`test/routines.test.ts` E33, `e2e/routines.spec.ts`); racing materialisers (E34); one row per slot after 14,400 minutes |
+| Offline completion, then sync | `e2e/routines.spec.ts` (ticked offline, saved on reconnect, still ticked after reload); `test/store.test.ts`: the device's guess for a day of routine ops equals the server's rows |
+| Concurrent edits to definitions and occurrences | A stale change to the same routine field comes back as a conflict, other fields merge (`test/routines.test.ts`); two devices on one occurrence (E33) |
+| Server downtime and recovery | E4 (3-day outage), the 10-day minute run |
+| Missed occurrences across several days | E4, the week of your schedule, keep-the-latest (E24) and carry-each (E25) |
+| DST and travel | The DST matrix (nine zones), spring forward in the materialiser, E16 (New York → London: today's untouched floating 10:00 moves, history stays) |
+| 4 AM rollover | The 00:30 evening tick is on time; Sunday 2 AM progress counts for that week; E36 (changing the rollover leaves stored windows alone) |
+| Editing or pausing with an active occurrence | E18 (removed slot cancelled, or kept as a task), E19, E20 (a one-off move survives a schedule change), E23 (pausing closes the open one as skipped; resuming brings no backlog), pause and resume in the browser |
+| Before or after the window | E32 (tomorrow's done today), early and late (tonight's done at 8 AM; a missed one done later counts as done late), grace (late, not missed, within it) |
+| Weekly quotas across week boundaries | The goal week ends at Monday 04:00: a short week is missed with its progress, the next opens; Sunday-night progress counts for that week |
+| History preserved when definitions change | Past rows keep their version and status through a reschedule (`test/routines.test.ts`); restarting an ended routine owes nothing |
+| Backup restore and reconciliation | A restore is reconciled by the next run: the gap caught up, nothing duplicated, sync sends the routines (`test/routines.test.ts`); changes made before a restore wait for your decision (`e2e/security.spec.ts`) |
+| Realistic scenarios | Communications, chores (bins, plants), fitness (gym goal, reading, water), admin and payments (rent, credit card), work (weekly report), maintenance (water filter): unit, API and browser tests, and the screenshots' seeded week |
+
+**Proposed for the start of Phase 3** (not needed to live in Ash Tasks day to
+day; each depends on routines being settled first):
+
+- **End of day**: each leftover decided in one tap, Undo for the pass.
+- **Overview**: one screen across areas, with first paint under 1 s on a phone.
+- **Focus mode**: one task full screen with its timer (the timer itself is built).
+- From the engine: the *ask* missed policy (with recurring projects, Phase 5)
+  and keeping removed slots as tasks from the editor (the op supports it).
 
 ### Phase 3: Notifications, PWA and capture from anywhere
 

@@ -112,6 +112,16 @@ export interface AgendaInput {
 
 const dateOf = (t: Task) => (t.occurrenceKey?.startsWith('g:') ? t.occurrenceKey.slice(2) : t.scheduledDate ?? (t.windowStart ? t.windowStart.slice(0, 10) : ''));
 
+/** On these days: its day, or for a goal (a week, a month) any part of its period. */
+function inRange(t: Task, a: AgendaInput): boolean {
+  if (t.occurrenceKey?.startsWith('g:')) {
+    const last = t.windowEnd ? logicalDate(new Date(Date.parse(t.windowEnd) - 1), a.ctx.zone, a.ctx.rollover) : a.to;
+    return t.occurrenceKey.slice(2) <= a.to && last >= a.from;
+  }
+  const d = dateOf(t);
+  return d >= a.from && d <= a.to;
+}
+
 /**
  * Every occurrence on [from, to]: rows whose day falls in it, and planned
  * ones that haven't closed yet. A planned one is left out when its window
@@ -128,10 +138,7 @@ export function agenda(a: AgendaInput): Occ[] {
     if (r.deletedAt) continue;
     const rows = (a.rows.get(String(r.id)) ?? []).filter((t) => !t.deletedAt);
     const taken = new Set(rows.map((t) => t.occurrenceKey));
-    for (const t of rows) {
-      const d = dateOf(t);
-      if (d >= a.from && d <= a.to) out.push({ routine: r, task: t, planned: false });
-    }
+    for (const t of rows) if (inRange(t, a)) out.push({ routine: r, task: t, planned: false });
     if (r.status !== 'active') continue;
     const versions = versionsOf(r);
     if (!versions.length) continue;
@@ -147,8 +154,11 @@ export function agenda(a: AgendaInput): Occ[] {
     const grace = current.spec.graceMin * 60_000;
     if (r.missedPolicy === 'shift' && open.some((t) => t.windowEnd && Date.parse(t.windowEnd) + grace <= nowMs)) continue;
     const created = Date.parse(r.createdAt);
-    for (const p of plan(versions, pausesFor(r, a.pauses), a.from, addDays(a.to, 1), a.ctx)) { // plan's range is end-exclusive
+    // a goal's period can start before `from` (this week began on Monday); plan's range is end-exclusive
+    const lo = versions.some((v) => v.spec.mode === 'goal') ? addDays(a.from, -31) : a.from;
+    for (const p of plan(versions, pausesFor(r, a.pauses), lo, addDays(a.to, 1), a.ctx)) {
       if (taken.has(p.slot.key)) continue;
+      if (p.slot.key.startsWith('g:') && !inRange({ occurrenceKey: p.slot.key, windowEnd: p.window.end?.toISOString() ?? null } as Task, a)) continue;
       const end = p.window.end?.getTime() ?? Infinity;
       if (end <= nowMs) continue;
       const start = p.window.start.getTime();

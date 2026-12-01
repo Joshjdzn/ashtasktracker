@@ -26,12 +26,13 @@ export function useAgenda(from: string, to: string, opts: { owed?: boolean } = {
     const list = agenda({ routines: routineList(data), pauses: pauseList(data), rows: rowsByRoutine(data), from, to, now: day.now, ctx });
     if (!opts.owed) return list;
     const byId = new Map(routineList(data).map((r) => [String(r.id), r]));
+    const listed = new Set(list.map((o) => `${String(o.routine.id)}|${o.task.occurrenceKey ?? ''}`));
     const owed: Occ[] = [];
     for (const [rid, rows] of rowsByRoutine(data)) {
       const routine = byId.get(rid);
       if (!routine) continue;
       for (const t of rows) {
-        if (!t.deletedAt && !t.completedAt && (t.scheduledDate ?? '') < from && !(t.occurrenceKey?.startsWith('g:') && t.occurrenceKey.slice(2) >= from)) owed.push({ routine, task: t, planned: false });
+        if (!t.deletedAt && !t.completedAt && (t.scheduledDate ?? '') < from && !listed.has(`${rid}|${t.occurrenceKey ?? ''}`)) owed.push({ routine, task: t, planned: false });
       }
     }
     return [...owed.sort((a, b) => (a.task.windowStart ?? '').localeCompare(b.task.windowStart ?? '')), ...list];
@@ -96,6 +97,13 @@ export function scheduleOf(r: Routine, today: string) {
 
 /** A group's sessions on a day: occurrences of its routines that share a slot (Morning, Evening, any time). */
 export interface Session { key: string; label: string; start: string; items: Occ[] }
+
+/** Sessions in the order you'd do them: one open now at a set time, then any-time ones, then later ones. */
+export function sessionRank(s: Session, now: Date): number {
+  const t = s.items[0]!.task;
+  if (s.start && Date.parse(s.start) > now.getTime()) return 2;
+  return t.scheduledTime ? 0 : 1;
+}
 
 export function sessionsOf(items: Occ[]): Session[] {
   const m = new Map<string, Session>();

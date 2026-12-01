@@ -16,7 +16,7 @@ import { useBoot } from '../components/Shell';
 import { Empty, PageHead } from '../components/ui';
 import { clock, longDate } from '../format';
 import { OccRow, SessionCard } from '../components/Occurrences';
-import { CLOSED, groupOf, type Occ, occState, sessionsOf, useAgenda } from '../store/routines';
+import { CLOSED, groupOf, type Occ, occState, sessionRank, sessionsOf, useAgenda } from '../store/routines';
 
 export function TodayPage() {
   const { me } = useBoot();
@@ -120,7 +120,7 @@ function TodayRoutines() {
     }
     const isClosed = (o: Occ) => CLOSED.has(occState(o.task, day.now));
     const sessions = [...groups.values()].flatMap(({ group, items: list }) => sessionsOf(list).map((s) => ({ group, s, closed: s.items.every(isClosed) })));
-    const openSessions = sessions.filter((x) => !x.closed).sort((a, b) => a.s.start.localeCompare(b.s.start));
+    const openSessions = sessions.filter((x) => !x.closed).sort((a, b) => sessionRank(a.s, day.now) - sessionRank(b.s, day.now) || a.s.start.localeCompare(b.s.start));
     const closedSessions = sessions.filter((x) => x.closed);
     const openSolo = solo.filter((o) => !isClosed(o));
     const closedSolo = solo.filter(isClosed);
@@ -131,7 +131,7 @@ function TodayRoutines() {
   const closedCount = model.closedSessions.length + model.closedSolo.length;
   return (
     <Lane title="Routines" tone="pink" count={model.left} id="lane-routines"
-      sub={`${model.done} of ${model.total} done today. Each one counts on its own; anything not done in its window is kept in its history.`}
+      sub={`${model.done} of ${model.total} done today. Tap each one when you’ve done it; anything not done in its window is kept in its history.`}
       tools={<Link className="link small" to="/routines">All routines</Link>}>
       <div className="stack s3">
         {model.openSessions.map(({ group, s }) => <SessionCard key={`${String(group.id)}|${s.key}`} group={group.name} session={s} />)}

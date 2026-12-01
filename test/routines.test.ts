@@ -133,6 +133,20 @@ describe('the materialiser is idempotent, minute by minute', () => {
     await w.close();
   }, 600_000);
 
+  it('E34 two instances at once: the job runs once per minute, and racing materialisers still leave one row per slot', async () => {
+    const w = await world('2026-12-01T09:00:00Z');
+    const r = await w.routine('Messages', { freq: 'daily', times: msgTimes });
+    w.at('2026-12-04T15:00:00Z');
+    const ctx = { db: w.t.db, config: w.t.config, now: w.clock.now };
+    const outcomes = await Promise.all([runJob(ctx, routinesJob), runJob(ctx, routinesJob)]);
+    expect(outcomes.filter((o) => o === 'ran')).toHaveLength(1);
+    await Promise.all([w.tick(), w.tick(), w.tick()]);
+    const keys = (await w.occ(Number(r.id))).map((o) => o.occurrence_key);
+    expect(keys.length).toBe(new Set(keys).size);
+    expect(keys).toContain('2026-12-04T10:00');
+    await w.close();
+  });
+
   it('E4: three days of downtime catch up as missed rows, no duplicates, and today is normal', async () => {
     const w = await world('2026-12-05T13:00:00Z'); // Saturday 8 AM
     const r = await w.routine('Messages', { startDate: '2026-12-05', freq: 'daily', times: msgTimes });
@@ -468,3 +482,19 @@ describe('sync, backups and restore', () => {
 async function signIn(w: Awaited<ReturnType<typeof world>>): Promise<string> {
   return (await signInFully(w.t)).cookie;
 }
+
+describe('the database holds the line too', () => {
+  it('an exception has an end, a slot is one row, a pause ends after it starts, one timer runs at a time', async () => {
+    const w = await world();
+    const r = await w.routine('Texts', { freq: 'daily', times: msgTimes });
+    const fails = async (sql: string, params: unknown[]) => { await expect(w.t.db.query(sql, params)).rejects.toThrow(); };
+    await fails(`INSERT INTO routine_rules (routine_id, layer, effective_from, spec) VALUES ($1, 'override', '2026-12-20', '{"mode":"schedule","startDate":"2026-12-20"}')`, [r.id]);
+    await fails(`INSERT INTO routine_rules (routine_id, effective_from, spec) VALUES ($1, '2027-01-01', '{"freq":"daily"}')`, [r.id]);
+    const row = (await w.occ(Number(r.id)))[0]!;
+    await fails(`INSERT INTO tasks (user_id, kind, title, routine_id, occurrence_key) VALUES ($1, 'occurrence', 'again', $2, $3)`, [w.userId, r.id, row.occurrence_key]);
+    await fails(`INSERT INTO routine_pauses (user_id, routine_id, starts_on, ends_on) VALUES ($1, $2, '2026-12-10', '2026-12-09')`, [w.userId, r.id]);
+    await w.t.db.query(`INSERT INTO time_entries (user_id, task_id) VALUES ($1, $2)`, [w.userId, row.id]);
+    await fails(`INSERT INTO time_entries (user_id, task_id) VALUES ($1, $2)`, [w.userId, row.id]);
+    await w.close();
+  });
+});
