@@ -246,7 +246,7 @@ groups and vacation mode · Today with routines in all lanes · the
 8. Upcoming shows one line per routine by default. Overview first paint is < 1 s
    on a mid-range phone profile, and empty sections hide themselves.
 
-**Status: built, awaiting your review.** The recurrence engine, routines,
+**Status: approved (12/1/2026).** The recurrence engine, routines,
 Today's Routines lane, Upcoming, Communications and the timer are done; your
 Phase 2 brief (12/1) refined three criteria (3, 5, 6), noted in the table.
 The **Overview**, **End of day** and **Focus mode** aren't built: they're
@@ -322,7 +322,7 @@ day; each depends on routines being settled first):
 5. The iOS Shortcut adds a task from the share sheet. A revoked token is refused.
 6. A routine with *notify when due* sends one push when its window opens, and none if done early.
 
-**Status: built, awaiting your review.** Criteria 1–3 and 6 pass. Criteria 4
+**Status: approved (12/1/2026).** Criteria 1–3 and 6 pass. Criteria 4
 and 5 need your devices and a deployed address. Everything they depend on is
 built and tested against mock services, but they stay open (R15, R17) until
 they're recorded.
@@ -439,6 +439,36 @@ Timeline, custom fields and the weekly review.
     notification actions, history, archive and a backup restore, on both
     databases and both screen sizes.
 
+**Status: built, awaiting your review.** All ten criteria pass, with one
+refinement (#1, Nudge as your brief defines it).
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✅ (refined) | `test/phase4.test.ts` (Nudge): a note on Sam and on the task, the next follow-up moved, no task made, nothing queued to send; one Undo reverses both. `e2e/settle-in.spec.ts` (the landlord): the promise in *You owe*, the hand-off in *owes you*, Nudge with a note and a week's wait adds a note and nothing else. **Refined:** no drafted message in their app (R23). |
+| 2 | ✅ | `test/phase3.test.ts` (one bucket per person, Waiting On); `e2e/phase3.spec.ts`, `e2e/workday.spec.ts`. |
+| 3 | ✅ | `test/phase4.test.ts` (the ledger): both sides from the same tasks, outstanding, overdue, renegotiated (was 12/5), kept, cancelled; oldest first; each person's page is the same ledger filtered to them; moving back to the first date clears "renegotiated". `e2e/settle-in.spec.ts` (money owed). |
+| 4 | ✅ | `test/phase4.test.ts` (important dates): a 2/29 birthday through 2027 and 2028 with the real jobs on a fake clock. The prep reminder ("Buy a gift…, by Sun, Feb 28") and the day itself are each sent once (the job run twice a minute), and the occurrences are 2/28 then 2/29, the prep open from 2/21 and 2/22. A prep done early sends nothing. |
+| 5 | ✅ | `test/phase4.test.ts` (notes): made once per key, edited and re-dated with history, a stale edit from another device is a conflict, delete and Undo, server search (with a typo), sync keeps the offline time. Device search in ⌘K (`e2e/settle-in.spec.ts`); notes made offline saved on reconnect, and two devices adding at once both kept. |
+| 6 | ✅ | `test/phase4.test.ts` (progress): counts with milestones apart; effort shown only when estimates cover 80% of the work, and hidden when one big task has none. The pips UI in `e2e/settle-in.spec.ts` ("0 of 4 tasks done · 0 of 1 milestone"). |
+| 7 | ✅ | `test/phase4.test.ts`: overdue, a late milestone, deadline at risk, stalled, and no next action (waiting, or blocked by an unfinished task) each fire on their own fixture. A healthy project fires none; on hold and archived aren't checked. |
+| 8 | ✅ | `test/phase4.test.ts` (archive keeps the status and history; the project's history lists its tasks' changes). `e2e/settle-in.spec.ts`: archived, its tasks leave All tasks, restored from the Archive's Projects tab, back as they were. A backup restore keeps archived projects. |
+| 9 | ✅ | `test/phase4.test.ts` (areas): due at once if never reviewed, a review resets the clock (next in 30 days), Undo. `e2e/settle-in.spec.ts`: the review lists the overdue registration; *Reviewed*. |
+| 10 | ✅ | `e2e/settle-in.spec.ts`: moving in, furniture delivery and assembly, the landlord, money owed, a birthday, a neglected area, offline, two devices. Concurrent edits: `test/phase4.test.ts`. Notification interactions: birthday reminders on the fake clock. History, archive, and a backup restore that keeps notes, categories, important dates with their prep, archived projects and first due dates. Phone at 390 px: `e2e/phone.spec.ts`. Both databases, locally and in CI. |
+
+**Your Phase 4 brief (12/1), and where each is proven**
+
+| Asked | Where |
+|---|---|
+| Person profile as a central place: notes log, active and completed tasks, promises both ways, requests, delegated, responses owed, expected and follow-up dates, important dates, activity | The person page (`e2e/settle-in.spec.ts`, `e2e/phone.spec.ts`). "Replied" logs on the person (`test/phase4.test.ts`, R5). History fetches everything finished with them. |
+| Notes searchable, editable, timestamped; no task needed | `test/phase4.test.ts` (notes), ⌘K and server search |
+| Optional categories | The person page's category; filters on People (`e2e/settle-in.spec.ts` sets *Services*) |
+| Ledger from tasks and people; owe vs owed; no duplicates; outstanding, fulfilled, cancelled, overdue, renegotiated with dates and history | `shared/tasks/commitments.ts`, `test/phase4.test.ts`, the Commitments page |
+| Nudge: record, optional note, next date; no messages, no duplicate tasks; visibility of long waits, overdue, follow-ups | `test/phase4.test.ts`, Waiting On's marks, `e2e/settle-in.spec.ts` |
+| Birthdays and dates: advance reminders, optional prep, through the existing recurrence and notifications | `shared/people/dates.ts` (routines and 'day' reminders), `test/phase4.test.ts` |
+| Projects: milestones, deadlines and outcomes, sections, progress, dependencies, next actions, stalled and overdue, history, archive and restore; no misleading percentages | `shared/tasks/projects.ts`, `test/phase4.test.ts`, `e2e/settle-in.spec.ts` |
+| Areas: dashboards, periodic reviews | The area page; `test/phase4.test.ts`, `e2e/settle-in.spec.ts` |
+| Simple creation, quick capture, shortcuts, mobile, offline, history, Undo | A person, note, project or commitment takes one line. `g k` opens Commitments. Every change is an op (offline, Undo, history). Phone checks. |
+
 ### Phase 5: Projects, templates and the weekly review
 
 **Scope:** **Board** and **Timeline** views, templates with variables,
@@ -506,10 +536,10 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | ID | Requirement | From | Now in | Status |
 |---|---|---|---|---|
 | R1 | Off-site backup: a real encrypted backup uploaded to your bucket, downloaded, decrypted and restored (Phase 0 #10) | Phase 0 | When you deploy | **Open**: needs your bucket (§2 #2) |
-| R2 | Notes log: dated notes on a task or person | Phase 1 | Phase 4 | In progress |
+| R2 | Notes log: dated notes on a task or person | Phase 1 | Phase 4 | **Done**: notes on people, tasks and projects (`test/phase4.test.ts`, `e2e/settle-in.spec.ts`) |
 | R3 | Attachments | Phase 1 | Phase 5 | Open |
 | R4 | Drag to reorder within a list (with the Board) | Phase 1 | Phase 5 | Open |
-| R5 | *Replied* logs a note on the person (Phase 2 #5) | Phase 2 | Phase 4 (with R2) | In progress |
+| R5 | *Replied* logs a note on the person (Phase 2 #5) | Phase 2 | Phase 4 (with R2) | **Done**: finishing a reply logs it, in the same Undo (`test/phase4.test.ts`) |
 | R6 | Recurring projects (E43, E44), the *ask* missed policy and `carry_cap` | Phase 2 | Phase 5 | Open |
 | R7 | Overview (Phase 2 #8) | Phase 2 | Phase 3 | **Done**: `e2e/phase3.spec.ts`; first paint measured (Phase 3 table) |
 | R8 | End of day review (Phase 2 #7) | Phase 2 | Phase 3 | **Done** (Undo per decision): `e2e/phase3.spec.ts`, `e2e/workday.spec.ts` |
@@ -525,10 +555,12 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R18 | Discord's real-world check: a message reaches your channel, and a deleted webhook is reported | Phase 3 | When you deploy | **Open**: needs your webhook (§2 #5) |
 | R19 | Appointments in the Overview, and the week's load against capacity | Phase 3 (Overview brief) | Phase 6 (calendar), capacity with it | Open |
 | R20 | Calendar-change and suggestion notifications | Phase 3 scope | Phases 6 and 7 | Open |
-| R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | In progress |
+| R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | **Done**: Nudge logs on the person and the task |
 | R22 | An independent review of the whole Web Push implementation, beyond the RFC 8291 vector (your request 12/1) | Phase 3 | Phase 8 (#6) | Open |
 | R23 | *Nudge* opening their app with a drafted message (the plan's S8). Your brief defines Nudge as recording the follow-up, sending nothing; a deep link would need their phone number or address kept here | Phase 4 scope | Proposed: later, if you want it | Open: your call when it matters |
 | R24 | Templates, recurring projects (with R6), Board and Timeline, custom fields, the weekly review | Phase 5 | Phase 5 | Open |
+| R25 | A project's stall threshold per project (`stall_after_days`) and capacity-based "deadline at risk" (fixed at 14 days and "a week, more than half open" for now) | Phase 4 | Phase 5 or later, if wanted | Open |
+| R26 | Contact details on a person (phones, emails), needed only for R23 | Phase 4 | With R23 | Open: your call |
 
 ## 5. What's verified where
 

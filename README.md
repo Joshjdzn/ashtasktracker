@@ -18,7 +18,7 @@ application with its own database.
 | [docs/plan.md](docs/plan.md) | Decisions made, what still needs you, the nine phases and their acceptance criteria, and the register of everything deferred or open |
 | [docs/setup.md](docs/setup.md) | What only you can set up: deploying with its address, push on each device, Discord, the iPhone Shortcut, sharing from Android, and the real-world checks to record |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it's built and why: React vs server-rendered, the design system, data, offline sync, undo, jobs, calendar, notifications, backups, security |
-| [docs/schema.sql](docs/schema.sql) | The target data model (48 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (57 checks) |
+| [docs/schema.sql](docs/schema.sql) | The target data model (48 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (60 checks) |
 | [CLAUDE.md](CLAUDE.md) | Working rules for anyone (or any agent) changing the code |
 
 ## Status

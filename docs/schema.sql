@@ -182,6 +182,7 @@ CREATE TABLE people (
   relationship        text,                             -- "Mom", "Landlord", "Accountant"
   contact             jsonb NOT NULL DEFAULT '{}',      -- {"phones":[…],"emails":[…],"whatsapp":"+1…"}
   preferred_channel   text CHECK (preferred_channel IN ('text','imessage','whatsapp','email','call','discord','other')),
+  category            text CHECK (category IN ('family','friend','work','contractor','service','other')),   -- optional
   birthday            date,                             -- year 1904 = year unknown (leap year, so 2/29 fits)
   notes               text NOT NULL DEFAULT '',
   keep_in_touch_days  integer CHECK (keep_in_touch_days > 0),
@@ -255,7 +256,9 @@ CREATE TABLE routines (
   group_id              bigint REFERENCES routine_groups(id) ON DELETE SET NULL,
   area_id               bigint REFERENCES areas(id) ON DELETE SET NULL,
   project_id            bigint REFERENCES projects(id) ON DELETE SET NULL,
-  person_id             bigint REFERENCES people(id) ON DELETE CASCADE,   -- Phase 4: set for generated birthdays
+  person_id             bigint REFERENCES people(id) ON DELETE SET NULL,  -- Phase 4: an important date of theirs (a birthday)
+  prep_for              bigint REFERENCES routines(id) ON DELETE CASCADE, -- a prep routine ("buy a gift") for that date's routine
+  origin_date           date,                                             -- the original date (year 1904 when unknown), for "turns 61"
   preset                text NOT NULL DEFAULT 'custom'
                         CHECK (preset IN ('communication','chore','bill','maintenance','habit','work','admin','anniversary','custom')),
   status                text NOT NULL DEFAULT 'active' CHECK (status IN ('active','ended')),   -- pausing is routine_pauses
@@ -378,6 +381,7 @@ CREATE TABLE tasks (
   expected_by          date,
   follow_up_every_days integer CHECK (follow_up_every_days > 0),
   follow_up_date       date,                    -- when to follow up (civil); next_follow_up_at is its instant (09:00 your time)
+  first_due_date       date,                    -- a commitment's first due date, kept when it moves ("renegotiated")
   next_follow_up_at    timestamptz,
   blocked_note         text,                    -- a manual block (dependency blocks are derived)
   -- routine occurrence identity
@@ -531,22 +535,30 @@ END $$;
 CREATE TRIGGER task_dependencies_cycle BEFORE INSERT OR UPDATE ON task_dependencies
   FOR EACH ROW EXECUTE FUNCTION prevent_dependency_cycle();
 
--- Running notes: on a task, project, area or person (a follow-up note on a task names its person too).
+-- The notes log (as built, migration 009): a dated note on a person, a task or a
+-- project; a follow-up on Sam's task names both. Links are SET NULL so purging a
+-- task keeps the note on the person; a note with nothing left is purged.
 CREATE TABLE notes (
   id          bigserial PRIMARY KEY,
-  task_id     bigint REFERENCES tasks(id) ON DELETE CASCADE,
-  project_id  bigint REFERENCES projects(id) ON DELETE CASCADE,
-  area_id     bigint REFERENCES areas(id) ON DELETE CASCADE,
-  person_id   bigint REFERENCES people(id) ON DELETE CASCADE,
-  kind        text NOT NULL DEFAULT 'note' CHECK (kind IN ('note','follow_up','call','message','meeting')),
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_key  uuid,
+  person_id   bigint REFERENCES people(id) ON DELETE SET NULL,
+  task_id     bigint REFERENCES tasks(id) ON DELETE SET NULL,
+  project_id  bigint REFERENCES projects(id) ON DELETE SET NULL,
+  kind        text NOT NULL DEFAULT 'note' CHECK (kind IN ('note','follow_up','call','message','meeting','replied')),
   body        text NOT NULL CHECK (length(body) BETWEEN 1 AND 20000),
+  noted_at    timestamptz NOT NULL DEFAULT now(),
   created_at  timestamptz NOT NULL DEFAULT now(),
   updated_at  timestamptz NOT NULL DEFAULT now(),
-  CHECK (num_nonnulls(task_id, project_id, area_id, person_id) >= 1)
+  deleted_at  timestamptz,
+  UNIQUE (user_id, client_key)
 );
-CREATE INDEX notes_task ON notes (task_id, created_at) WHERE task_id IS NOT NULL;
-CREATE INDEX notes_person ON notes (person_id, created_at) WHERE person_id IS NOT NULL;
-CREATE INDEX notes_project ON notes (project_id, created_at) WHERE project_id IS NOT NULL;
+CREATE INDEX notes_user ON notes (user_id, updated_at);
+CREATE INDEX notes_person ON notes (person_id, noted_at) WHERE person_id IS NOT NULL;
+CREATE INDEX notes_task ON notes (task_id, noted_at) WHERE task_id IS NOT NULL;
+CREATE INDEX notes_project ON notes (project_id, noted_at) WHERE project_id IS NOT NULL;
+CREATE INDEX notes_body_trgm ON notes USING gin (body gin_trgm_ops);
+CREATE TRIGGER notes_touch BEFORE UPDATE ON notes FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 -- Attachments: files stored in Postgres (deduplicated by hash) or, later, object storage; or plain links.
 CREATE TABLE blobs (

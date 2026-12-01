@@ -118,7 +118,12 @@ SELECT expect_fail('reminder needs exactly one owner', $q$INSERT INTO reminders 
 SELECT expect_fail('unknown reminder channel', $q$INSERT INTO reminders (task_id, anchor, channels) VALUES (tsk('Sign lease'),'deadline','{sms}')$q$);
 INSERT INTO reminders (task_id, anchor, offset_min, channels) VALUES (tsk('Sign lease'), 'deadline', -60, '{push,discord}');
 SELECT 'PASS  Discord is a reminder channel';
-SELECT expect_fail('note needs a subject', $q$INSERT INTO notes (body) VALUES ('orphan')$q$);
+-- a note's subject (a person, a task or a project) is checked by the app, so purging a task can keep the note on its person
+SELECT expect_fail('note needs an owner', $q$INSERT INTO notes (body) VALUES ('orphan')$q$);
+SELECT expect_fail('note needs words', $q$INSERT INTO notes (user_id, task_id, body) VALUES (usr('me@example.com'), tsk('Sign lease'), '')$q$);
+SELECT expect_fail('unknown note kind', $q$INSERT INTO notes (user_id, task_id, kind, body) VALUES (usr('me@example.com'), tsk('Sign lease'), 'gossip', 'x')$q$);
+INSERT INTO notes (user_id, task_id, kind, body) VALUES (usr('me@example.com'), tsk('Sign lease'), 'call', 'Landlord says Thursday');
+SELECT 'PASS  a dated note on a task';
 
 -- calendar: one write target per user, appointment-relative behaviour
 INSERT INTO calendars (user_id, source, name, is_write_target) VALUES (usr('me@example.com'), 'local', 'Ash Tasks', true);

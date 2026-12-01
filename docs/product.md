@@ -314,43 +314,112 @@ never count against you.
 
 ## 9. People, commitments and delegation
 
-- **Profile:** name, relationship, contact methods, preferred channel, birthday,
-  notes, optional *keep in touch every N days*.
+Built in Phases 3 and 4. Adding someone takes a name; everything else is there
+when you need it.
+
+- **Profile:** name; optional category (family, friends, work, contractors,
+  services, other); relationship ("Landlord"); preferred channel; a few lines
+  *about them*; optional *keep in touch* (every two weeks, month, three or six
+  months), which says when it's time to catch up, counting from your last
+  note or anything done with them.
 - **Roles** (several people per role): requester · promised to · responsible ·
   involved · waiting on · for (doing it for them).
-- **Six things kept apart** (built in Phase 3), each task listed **once** per
-  person, by the first that applies: what you **promised** them (by when) ·
-  what they **asked** of you · what you're doing **for** them · what you
-  **handed off** to them · what they **owe you** (expected by) · conversations
-  to **follow up**. A follow-up date (`follow up fri`) reminds you at 09:00
-  and moves on by its cadence when you mark *Followed up*.
-- **A person's page:** **I owe them** (requests and promises, oldest first) ·
-  **They owe me** (delegated and waiting) · *Involved* · appointments ·
-  history (completed items, notes, past events) · notes.
-- **Commitments ledger:** everything you owe anyone, across people, in one
-  list. It's a step in the weekly review.
-- **Waiting On** (built in Phase 3) is derived: status *waiting*, plus every
-  open task whose responsible person isn't you. There's no double entry. Its
-  sections: *Follow up today* · *You handed off* · *Owed to you* ·
-  *Conversations to follow up* · *Waiting for something*. Each item shows its
-  age and expected-by date. *Followed up* moves the next follow-up on.
-- **Nudge:** one tap opens the person's channel with a drafted message
-  (`sms:`, `wa.me`, `mailto:`) and logs a follow-up note.
-- **Birthdays** become yearly occurrences automatically, with optional prep ("buy a gift", 7 days before).
+- **Six things kept apart**, each task listed **once** per person, by the
+  first that applies:
+  - what you **promised** them (by when);
+  - what they **asked** of you;
+  - what you're doing **for** them;
+  - what you **handed off** to them;
+  - what they **owe you** (expected by);
+  - conversations to **follow up**.
+
+  A follow-up date (`follow up fri`) reminds you at 09:00.
+- **A person's page** is the one place for them:
+  - a dated **notes log** (a line and Enter; a call, a message, what they
+    said; editable, re-datable, deletable with Undo; searchable, here and
+    from ⌘K);
+  - **you owe them / they owe you**, with due and expected dates, overdue
+    ones and when a promise moved;
+  - other things with them, and follow-ups;
+  - **important dates**;
+  - about them, and keep in touch;
+  - **history**: kept and cancelled commitments, and everything finished
+    with them.
+- **Commitments** (its own page, `g k`): every promise and request, both
+  ways, derived from your tasks (no double entry). Each is outstanding,
+  **overdue**, **moved** (renegotiated: "moved from Dec 5"), **kept** or
+  **cancelled**. Yours can be marked kept from there; theirs can be nudged.
+- **Waiting On** is derived: status *waiting*, plus every open task whose
+  responsible person isn't you.
+  - Its sections: *Follow up today* · *You handed off* · *Owed to you* ·
+    *Conversations to follow up* · *Waiting for something*.
+  - Each item shows how long it's waited and its expected date.
+  - Anything past its expected date, or waiting more than two weeks, is
+    marked.
+- **Nudge** (*Followed up*): records that you followed up, with an optional
+  note of what was said, and when to follow up next. The note goes in their
+  log and the task's. It **sends nothing** and makes no task. (Opening their
+  app with a drafted message would need their number or address kept here;
+  plan.md R23.)
+- **Replied:** finishing a reply (a task with a channel, for or from
+  someone) logs "Replied" on them.
+- **Important dates** (birthday, anniversary, any date), each a yearly
+  routine on the person:
+  - a reminder at 9 AM on the day, and optionally 1, 3, 7 or 14 days before;
+  - an optional prep task ("buy a gift") open from 3 days to a month before,
+    until the day;
+  - the year is optional ("turns 61" when it's known); a 2/29 date is 2/28
+    in other years.
 
 ## 10. Projects, areas and templates
 
-- **Projects:** outcome (completion criteria), area, status (planning, active,
-  on hold, done, archived), start, target and deadline dates, sections,
-  milestones, dependencies, progress (by count or estimate), notes, files.
-  Views: **List**, **Board** (by section or status), **Timeline**, **Calendar**.
-- **Needs attention:** no next action, stalled (no activity in 14 days), deadline at risk, overdue milestone, blocked chain.
-- **Areas:** name, colour, standard ("what good looks like"), projects,
-  routines, tasks, waiting-ons, and an optional review cadence.
-- **Templates:** task, checklist, project or routine, with variables
-  (`{{date}}`, `{{month}}`, `{{destination}}`) and default appointment-link
-  behaviour. Seed templates cover common life events (moving, travel packing,
-  doctor visit, tax season, hosting).
+- **Projects** (built in Phase 4) are finite outcomes with a defined "done":
+  - outcome (what done looks like), area, status (planning, active, on hold,
+    done), deadline;
+  - sections and subtasks; **milestones** (a task marked as one, with its
+    date);
+  - dependencies ("waits for": a task waiting on an unfinished one isn't a
+    next action);
+  - a notes log and **history** (every change to it and its tasks).
+- **Progress you can trust:**
+  - a pip for each task, so a two-minute call and a weekend's work aren't
+    averaged into one number;
+  - milestones counted apart;
+  - "about 4 h of 9 h of work" only when estimates cover the work (80% of
+    tasks).
+
+  There's never a lone percentage.
+- **Next actions:** the first thing you can do in each section (not waiting
+  on anyone, not blocked, available).
+- **Needs attention** (the list's top, each project, Overview, the area), each
+  with its reason:
+  - overdue;
+  - a milestone's date passed;
+  - deadline at risk (a week or less, more than half open);
+  - stalled (nothing for 14 days);
+  - no next action (everything waiting or blocked, or nothing left).
+
+  A healthy project shows nothing.
+- **Archive** a project: it and its tasks leave every list, kept whole;
+  restore from its page or the Archive's *Projects* tab brings it back as it
+  was.
+- **Areas** are ongoing responsibilities. An area's page is its dashboard:
+  - what good looks like;
+  - its projects with what needs attention, its routines, its open tasks;
+  - what others owe you there;
+  - what got done in the last two weeks.
+- **Area reviews:** an optional cadence (every week, two weeks, month or
+  three months).
+  - When one is due, the page lists what to look at: projects needing
+    attention, overdue tasks, undated tasks untouched for a month, and what's
+    waiting on others.
+  - *Reviewed* starts the clock again.
+  - Overview names areas due for review.
+- **Templates** (Phase 5): task, checklist, project or routine, with
+  variables (`{{date}}`, `{{month}}`, `{{destination}}`) and default
+  appointment-link behaviour. Seed templates cover common life events
+  (moving, travel packing, doctor visit, tax season, hosting). Board,
+  Timeline and recurring projects come with them.
 - **Scale guard:** no resource levelling, no Gantt baselines, no portfolio
   dashboards. Projects stay personal-sized.
 

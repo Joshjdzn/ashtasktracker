@@ -86,7 +86,7 @@ checks the core values.
 
 ## 4. Where things live
 
-Built in Phases 0–3, plus (marked) where later phases add theirs:
+Built in Phases 0–4, plus (marked) where later phases add theirs:
 
 ```
 shared/                 domain rules for both sides (no imports from server/ or client/)
@@ -98,7 +98,9 @@ shared/                 domain rules for both sides (no imports from server/ or 
   capture/              parse.ts (one line → task fields and chips), bulk.ts (a pasted list), fields.ts (parsed → fields)
   tasks/                model.ts (Task, Project… and TaskFields; Overview widgets, synced settings), state.ts (derived
                         state, Today's lanes, attention), filter.ts (the filter language, sort, group),
-                        commitments.ts (who owes what: one bucket per person, the Waiting On model)
+                        commitments.ts (who owes what: one bucket per person, the Waiting On model, the ledger and its
+                        states, wait signals), projects.ts (progress, next actions, the five attention rules, area reviews)
+  people/dates.ts       important dates as routines: the yearly rule, the prep's flex window, 'day' reminders
   notify.ts             notification settings (zod, defaults), a task's or routine's own reminders, quiet hours
   outbox-seal.ts        sealing changes left on a device after the server signs it out (WebCrypto; §8)
   search/fuzzy.ts       trigram similarity, like pg_trgm, for search on the device
@@ -117,6 +119,7 @@ server/
                         throttle.ts, tokens.ts (API tokens), guard.ts (requireUser, requirePartial, requireScope, requireRecentMfa)
   crypto/seal.ts        AES-256-GCM sealing of stored secrets (HKDF from SESSION_SECRET)
   outbox.ts             each account's key pair for sealed changes, and opening them for that account (§8)
+  people/               handlers.ts (notes, Nudge, area reviews), notes.ts (making a note; "Replied" on a finished reply)
   notify/               engine.ts (planUser, dispatchUser, notifyUser: §12), webpush.ts (RFC 8291 encryption,
                         RFC 8292 VAPID, the push-service allowlist), discord.ts, settings.ts (load and save, sealed webhook)
   activity/             record.ts (history in batches, diff), undo.ts (writeWithHistory, conflict-safe undoBatch; EntitySpec)
@@ -131,7 +134,8 @@ server/
                         restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload)
   routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices,
                         outbox/unseal), tokens.ts, backups.ts, data.ts (ops, sync, search, history, a routine's history,
-                        archive, capture), notify.ts (history, read, act, settings, Discord, push subscriptions, test)
+                        archive, capture, a project's history, everything finished with a person), notify.ts (history,
+                        read, act, settings, Discord, push subscriptions, test)
 client/
   index.html, public/   manifest, icons
   sw.js                 the service worker template (precache, offline pages, push, notification buttons, a replaced
@@ -150,16 +154,18 @@ client/
   src/components/       Shell.tsx (sidebar, phone tab bar, shortcuts), ui.tsx (Button, PageHead, Panel, Dialog, toasts…),
                         TaskRow, Lists, TaskDetail (panel / sheet), QuickAdd (capture + bulk), Palette (⌘K), Popover,
                         Picker, DatePanel, MovePicker, Selection, BulkBar, Conflicts, Occurrences (row, session card,
-                        the occurrence sheet), Timer (the running timer, start/stop on a task)
+                        the occurrence sheet), Timer (the running timer, start/stop on a task), Notes (a notes log),
+                        Nudge (the follow-up dialog), Commitments (ledger rows)
   src/pages/            SignIn, Today, Inbox, Upcoming, Tasks (and saved views), Projects, Areas, People, Archive,
                         Settings (profile, navigation, security, devices, this device, tokens, backups, notifications),
                         WhatsNew, Routines (list, a routine, Away Mode), RoutineEditor, Communications, Overview,
                         Review (end of day), Waiting (Waiting On), Focus, Notifications (history), NotifySettings,
-                        Share; every page after Phase 1's load as their own chunks (React.lazy), precached (D26)
+                        Share, Commitments (the ledger); People (the person hub), Projects and Areas were rebuilt in
+                        Phase 4; every page after Phase 1's loads as its own chunk (React.lazy), precached (D26)
   src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens)
 test/                   vitest: unit and API suites (PGlite, or real PostgreSQL with TEST_DATABASE_URL); fixtures/
 e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks, security, routines, phase3,
-                        workday) and phone (phone, workday) specs, on the production build; helpers.ts
+                        settle-in, workday) and phone (phone, workday) specs, on the production build; helpers.ts
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
@@ -210,7 +216,7 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 ## 7. Data
 
 The full target model is [docs/schema.sql](docs/schema.sql): 48 tables,
-validated by [docs/schema-checks.sql](docs/schema-checks.sql) (57 checks, all
+validated by [docs/schema-checks.sql](docs/schema-checks.sql) (60 checks, all
 passing on Postgres 16) plus a two-session race showing dependency cycles are
 refused even under concurrency. Each phase moves its tables into
 `server/db/migrations/`. The migrations are the truth for what exists.
@@ -416,7 +422,12 @@ reminders, or have none (`tasks.notify`, `routines.notify`).
     default), and on its follow-up date at 09:00 (as a follow-up);
   - each routine occurrence at the start of its window; a group's session
     (your Messages) is **one** notification for all its platforms;
-  - the morning agenda and the evening review (not once you've reviewed the day).
+  - the morning agenda and the evening review (not once you've reviewed the day);
+  - days ahead of a routine's date (`'day'` reminders: an important date a
+    week before at 9 AM, and on the day). The occurrence row may not exist
+    yet (rows are made hours ahead), so these are planned from the rule with
+    the same engine (`plan()`); one whose occurrence is already done sends
+    nothing.
 
   New ones are inserted by `dedupe_key` (`ON CONFLICT DO NOTHING`), so a second
   run plans nothing twice; pending ones no longer wanted (done, rescheduled,
@@ -570,3 +581,11 @@ settable in Settings, where they're stored sealed.
 | D32 | People: one bucket per person per task (promised > requested > for > handed off > owes you > follow up), so nothing is listed twice | Decided |
 | D33 | Recorded time comes from `time_entries` (timer and typed), shown on any task with time or an estimate | Decided |
 | D34 | Share target by GET to `/share` (no server endpoint, so it works offline through the outbox); iPhone capture is the Shortcut through `POST /api/capture` | Decided |
+| D35 | Notes are their own table, linked to a person, task or project (a follow-up names both); a note's subject is checked by the app and the links are SET NULL, so purging a task keeps the note on its person | Decided |
+| D36 | The commitments ledger is derived from tasks and their people (no records of its own); "renegotiated" comes from `tasks.first_due_date`, kept by the server | Decided |
+| D37 | Nudge records a follow-up (a note in both logs and the next date, one batch) and sends nothing; drafted messages in their app are R23 | Decided (your brief) |
+| D38 | Important dates are routines on the person (`anniversary` preset); the prep is a second routine on the same date with a flex window, so leap years and month ends behave like the date itself; reminders days ahead are `'day'` reminders planned from the rule | Decided |
+| D39 | Project progress is a pip per task with milestones apart; effort appears only when 80% of tasks have estimates; never a single percentage | Decided |
+| D40 | Archiving a project sets `archived_at` (its status is untouched); its tasks leave every list except the project's own page, and restoring brings them back | Decided |
+| D41 | Areas have an optional review cadence; one never reviewed is due at once; "Reviewed" goes through history like any change | Decided |
+| D42 | Finishing a reply (a task with a channel, for or from someone) logs "Replied" on them in the same batch | Decided |
