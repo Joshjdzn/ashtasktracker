@@ -78,9 +78,24 @@ export interface BackupInfo {
   offsiteError: string | null;
 }
 
+/** One run of the off-site cleanup (plan.md R33): what it did, or why it kept everything. */
+export interface CleanupRunInfo {
+  at: string;
+  mode: 'on' | 'dry-run';
+  outcome: 'done' | 'kept_all' | 'failed' | 'skipped';
+  reason: string | null;
+  counts: Record<string, number>;
+  decisions?: { key: string; kind: 'snapshot' | 'file'; action: 'deleted' | 'would_delete' | 'kept' | 'failed'; reason: string }[];
+}
+
 export interface BackupStatus {
   backups: BackupInfo[];
-  offsite: { configured: boolean; lastCopyAt: string | null; lastError: string | null; stale: boolean };
+  offsite: {
+    configured: boolean; lastCopyAt: string | null; lastError: string | null; stale: boolean;
+    /** how long off-site snapshots are kept, the safety period after, and whether cleanup deletes, only decides, or is off */
+    retentionDays: number | null; safetyDays: number; cleanup: 'on' | 'dry-run' | 'off' | null;
+    lastCleanup: CleanupRunInfo | null;
+  };
 }
 
 export interface UndoResult {

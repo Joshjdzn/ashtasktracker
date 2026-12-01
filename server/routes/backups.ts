@@ -1,15 +1,17 @@
-// Backups in Settings → Data: the list and off-site status, Back up now,
-// download (encrypted), pin, restore a snapshot, and restore an uploaded file.
+// Backups in Settings → Data: the list and off-site status (with its retention
+// and the last cleanup), Back up now, download (encrypted), pin, restore a
+// snapshot, restore an uploaded file, and a dry run of the off-site cleanup.
 // Downloads and restores need a recent second factor.
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { BackupInfo, BackupStatus } from '../../shared/api';
+import type { BackupInfo, BackupStatus, CleanupRunInfo } from '../../shared/api';
 import type { AppCtx } from '../app';
 import { badRequest, notFound, parse } from '../http';
 import { requireRecentMfa, requireScope, requireUser } from '../auth/guard';
 import { createSnapshot } from '../backup/snapshot';
 import { restoreBackup } from '../backup/restore';
+import { SAFETY_DAYS, cleanOffsite } from '../backup/offsite-cleanup';
 
 type BackupRow = { id: number; created_at: string; reason: string; size_bytes: number; pinned: boolean; key_id: string; offsite_at: string | null; offsite_error: string | null };
 const toInfo = (r: BackupRow): BackupInfo => ({
@@ -28,7 +30,24 @@ export function registerBackups(app: FastifyInstance, ctx: AppCtx) {
     const configured = !!ctx.config.offsite;
     const lastCopyAt = last?.at ?? null;
     const stale = configured && (!lastCopyAt || ctx.now().getTime() - Date.parse(lastCopyAt) > 48 * 3_600_000);
-    return { backups: rows.map(toInfo), offsite: { configured, lastCopyAt, lastError: last?.error ?? null, stale } } satisfies BackupStatus;
+    const run = await ctx.db.one<{ started_at: string; mode: 'on' | 'dry-run'; outcome: CleanupRunInfo['outcome']; reason: string | null; counts: Record<string, number> }>(
+      `SELECT started_at, mode, outcome, reason, counts FROM offsite_cleanup_runs ORDER BY started_at DESC, id DESC LIMIT 1`);
+    return {
+      backups: rows.map(toInfo),
+      offsite: {
+        configured, lastCopyAt, lastError: last?.error ?? null, stale,
+        retentionDays: ctx.config.offsite?.retentionDays ?? null, safetyDays: SAFETY_DAYS, cleanup: ctx.config.offsite?.cleanup ?? null,
+        lastCleanup: run ? { at: run.started_at, mode: run.mode, outcome: run.outcome, reason: run.reason, counts: run.counts } : null,
+      },
+    } satisfies BackupStatus;
+  });
+
+  // what the next off-site cleanup would do, decided the same way, deleting nothing (R33)
+  app.post('/api/backups/offsite-cleanup/preview', async (req) => {
+    requireUser(req);
+    if (!ctx.config.offsite) throw badRequest('Off-site backups aren’t set up.');
+    const r = await cleanOffsite(ctx.db, ctx.config, ctx.now(), { mode: 'dry-run' });
+    return { at: ctx.now().toISOString(), mode: 'dry-run', outcome: r.outcome, reason: r.reason, counts: r.counts, decisions: r.decisions } satisfies CleanupRunInfo;
   });
 
   app.post('/api/backups', async (req) => {

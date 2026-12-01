@@ -76,7 +76,26 @@ export const BACKUP_TABLES: TableSpec[] = [
 // notifications and deliveries are a log the planner remakes; push subscriptions belong to a device's browser (it subscribes again)
 // blobs: attachment content, stored once by its SHA-256 and kept while any snapshot names it (a snapshot holds the
 // rows, not the bytes, so it stays small); it goes off-site on its own (server/backup/blobs.ts)
-export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups', 'notifications', 'deliveries', 'push_subscriptions', 'blobs'];
+// backup_ops, offsite_snapshots, offsite_files and offsite_cleanup_runs: bookkeeping about the backups themselves (R33)
+export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups', 'notifications', 'deliveries', 'push_subscriptions', 'blobs',
+  'backup_ops', 'offsite_snapshots', 'offsite_files', 'offsite_cleanup_runs'];
+
+/** The attachment content (SHA-256) a snapshot's rows name. */
+export const blobRefsOf = (tables: Record<string, Row[]>): string[] =>
+  [...new Set((tables.attachments ?? []).map((a) => String(a.sha256)).filter((s) => /^[0-9a-f]{64}$/.test(s)))].sort();
+
+/**
+ * Run a backup operation with a marker the off-site cleanup can see (from any process): it never deletes while one is
+ * open. The marker is committed before the work starts and closed when it ends, however it ends.
+ */
+export async function backupOp<T>(db: Db, kind: 'snapshot' | 'restore' | 'offsite_upload', fn: () => Promise<T>): Promise<T> {
+  const op = await db.one<{ id: number }>(`INSERT INTO backup_ops (kind) VALUES ($1) RETURNING id`, [kind]);
+  try {
+    return await fn();
+  } finally {
+    await db.query(`UPDATE backup_ops SET finished_at = now() WHERE id = $1`, [op!.id]);
+  }
+}
 
 export type Row = Record<string, unknown>;
 export interface BackupData {
@@ -114,6 +133,11 @@ export type SnapshotReason = 'scheduled' | 'startup' | 'manual' | 'before_restor
  */
 export async function createSnapshot(db: Db, config: Config, reason: SnapshotReason, opts: { force?: boolean; now?: Date } = {})
   : Promise<{ id: number; skipped: false } | { id: number | null; skipped: true }> {
+  return backupOp(db, 'snapshot', () => takeSnapshot(db, config, reason, opts));
+}
+
+async function takeSnapshot(db: Db, config: Config, reason: SnapshotReason, opts: { force?: boolean; now?: Date })
+  : Promise<{ id: number; skipped: false } | { id: number | null; skipped: true }> {
   const now = opts.now ?? new Date();
   const tables = await exportTables(db);
   // the attachment files these rows name must outlive this snapshot (server/backup/blobs.ts)
@@ -128,9 +152,9 @@ export async function createSnapshot(db: Db, config: Config, reason: SnapshotRea
   const file = encryptBackup(gzipSync(Buffer.from(JSON.stringify(data))), config.backupKey, config.backupKeyId);
   const counts = Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length]));
   const row = await db.one<{ id: number }>(
-    `INSERT INTO backups (created_at, reason, sha256, size_bytes, data, key_id, table_counts, schema_version)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [now.toISOString(), reason, sha, file.length, file, config.backupKeyId, JSON.stringify(counts), SCHEMA_VERSION],
+    `INSERT INTO backups (created_at, reason, sha256, size_bytes, data, key_id, table_counts, schema_version, blob_refs)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+    [now.toISOString(), reason, sha, file.length, file, config.backupKeyId, JSON.stringify(counts), SCHEMA_VERSION, blobRefsOf(tables)],
   );
   await pruneSnapshots(db, config, now);
   return { id: row!.id, skipped: false };

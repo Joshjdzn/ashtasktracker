@@ -143,8 +143,9 @@ server/
                         occurrence, progress and timer ops)
   jobs/                 runner.ts (period-keyed runs in job_runs under advisory locks), index.ts (JOBS)
   backup/               crypto.ts (ATB1 file format), snapshot.ts (BACKUP_TABLES / NOT_BACKED_UP, createSnapshot),
-                        restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload
-                        and download), blobs.ts (attachment content: stored once, kept for backups, copied off-site, §13)
+                        restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload,
+                        download, list and delete), blobs.ts (attachment content: stored once, kept for backups, copied
+                        off-site, §13), offsite-cleanup.ts (off-site retention: old snapshots, and files nothing kept needs)
   routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices,
                         outbox/unseal), tokens.ts, backups.ts, data.ts (ops, sync, search, history, a routine's history,
                         archive, capture, a project's history, everything finished with a person, the commitment
@@ -234,7 +235,7 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 
 ## 7. Data
 
-The full target model is [docs/schema.sql](docs/schema.sql): 49 tables,
+The full target model is [docs/schema.sql](docs/schema.sql): 53 tables,
 validated by [docs/schema-checks.sql](docs/schema-checks.sql) (60 checks, all
 passing on Postgres 16) plus a two-session race showing dependency cycles are
 refused even under concurrency. Each phase moves its tables into
@@ -513,10 +514,24 @@ reminders, or have none (`tasks.notify`, `routines.notify`).
 - **Retention:** everything from the last 2 days, then the newest per day for 30
   days, then the newest per week for 6 months, plus up to 30 pinned. Off-site,
   snapshots are under `<prefix>/snapshots/` and attachment files under
-  `<prefix>/files/`; retention is a bucket lifecycle rule on
-  **`<prefix>/snapshots/` only** (90 days suggested). A rule on the whole
-  prefix would delete attachment copies you still need: each file is uploaded
-  once.
+  `<prefix>/files/` (each uploaded once).
+- **Off-site retention** (R33, `server/backup/offsite-cleanup.ts`, nightly
+  after the copy): Ash Tasks keeps off-site snapshots for
+  `BACKUP_OFFSITE_RETENTION_DAYS` (90 by default) and deletes older ones itself,
+  never the newest three. It deletes an attachment file from the bucket only
+  when it can show nothing kept needs it: no attachment row (the trash
+  included), no snapshot kept here, no snapshot still in the bucket (what each
+  names is recorded at upload, or read back from the snapshot itself), no
+  upload in the last 7 days, and unneeded for a further 7 days (the safety
+  period). It does nothing while a snapshot, restore or upload is in progress
+  (`backup_ops`), checking again before each deletion; when it can't be sure
+  (the bucket can't be listed, a snapshot can't be read) it keeps everything
+  and records why. `BACKUP_OFFSITE_CLEANUP=dry-run` records what it would
+  delete and deletes nothing; Settings → Backups shows the policy, the last
+  run and a dry-run preview. Every run is audited (`offsite_cleanup_runs`); a
+  failed deletion is retried, then tried again the next night. A bucket
+  lifecycle rule isn't needed; if you add one, put it on `<prefix>/snapshots/`
+  only and make it longer than the retention.
 - **The backup key is separate from `SESSION_SECRET`,** so rotating sessions
   doesn't orphan backups, and a leaked database dump stays unreadable.
   **Keep a copy of `BACKUP_ENCRYPTION_KEY` in your password manager:** without
@@ -554,6 +569,7 @@ fails if the code reads one that isn't listed.
 | `BACKUP_ENCRYPTION_KEY` | production | 32 bytes, base64 (`openssl rand -base64 32`) |
 | `PUBLIC_URL` | from Phase 3 | OAuth redirects, push, links in notifications (a warning until set) |
 | `BACKUP_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_PREFIX` | for off-site | S3-compatible storage |
+| `BACKUP_OFFSITE_RETENTION_DAYS`, `BACKUP_OFFSITE_CLEANUP` | no | How long off-site snapshots are kept (90 days); cleanup `on`, `dry-run` or `off` (§13) |
 | `OWNER_PASSWORD_RESET` | recovery only | See §6 |
 | `DEFAULT_TZ` | no | `America/New_York` |
 | `PORT`, `HOST`, `DATA_DIR`, `NODE_ENV` | no | Runtime |

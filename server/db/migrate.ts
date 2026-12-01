@@ -13,6 +13,7 @@ import m007 from './migrations/007_people_time';
 import m008 from './migrations/008_notifications';
 import m009 from './migrations/009_people_projects';
 import m010 from './migrations/010_project_tools';
+import m011 from './migrations/011_offsite_retention';
 
 export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   { version: 1, name: 'foundation', sql: m001 },
@@ -25,6 +26,7 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   { version: 8, name: 'notifications', sql: m008 },
   { version: 9, name: 'people_projects', sql: m009 },
   { version: 10, name: 'project_tools', sql: m010 },
+  { version: 11, name: 'offsite_retention', sql: m011 },
 ];
 
 /** The newest migration this code knows: recorded in every backup. */

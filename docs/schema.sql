@@ -1008,6 +1008,44 @@ CREATE TABLE backups (
   table_counts  jsonb NOT NULL DEFAULT '{}',
   schema_version text NOT NULL,
   pinned        boolean NOT NULL DEFAULT false,
-  note          text NOT NULL DEFAULT ''
+  note          text NOT NULL DEFAULT '',
+  blob_refs     text[]                           -- the attachment content its rows name (R33)
 );
 CREATE INDEX backups_created ON backups (created_at DESC);
+
+-- Off-site retention (R33, migration 011): what's in progress, what each off-site snapshot names, each file's
+-- state, and the audit of every cleanup run. Bookkeeping about the backups, so none is itself backed up.
+CREATE TABLE backup_ops (
+  id           bigserial PRIMARY KEY,
+  kind         text NOT NULL CHECK (kind IN ('snapshot','restore','offsite_upload')),
+  started_at   timestamptz NOT NULL DEFAULT now(),
+  finished_at  timestamptz
+);
+CREATE TABLE offsite_snapshots (
+  key         text PRIMARY KEY,
+  created_at  timestamptz NOT NULL,
+  blob_refs   text[] NOT NULL,
+  refs_from   text NOT NULL CHECK (refs_from IN ('upload','read')),
+  seen_at     timestamptz NOT NULL DEFAULT now(),
+  deleted_at  timestamptz
+);
+CREATE TABLE offsite_files (
+  key                 text PRIMARY KEY,
+  first_seen_at       timestamptz NOT NULL DEFAULT now(),
+  unreferenced_since  timestamptz,
+  attempts            integer NOT NULL DEFAULT 0,
+  last_error          text,
+  deleted_at          timestamptz
+);
+CREATE TABLE offsite_cleanup_runs (
+  id              bigserial PRIMARY KEY,
+  started_at      timestamptz NOT NULL DEFAULT now(),
+  finished_at     timestamptz,
+  mode            text NOT NULL CHECK (mode IN ('on','dry-run')),
+  retention_days  integer NOT NULL,
+  safety_days     integer NOT NULL,
+  outcome         text NOT NULL CHECK (outcome IN ('done','kept_all','failed')),
+  reason          text,
+  counts          jsonb NOT NULL DEFAULT '{}',
+  details         jsonb NOT NULL DEFAULT '[]'
+);

@@ -15,7 +15,7 @@ import { SCHEMA_VERSION } from '../db/migrate';
 import { badRequest } from '../http';
 import { newBatch, record } from '../activity/record';
 import { BackupFileError, decryptBackup } from './crypto';
-import { BACKUP_TABLES, type BackupData, type Row, createSnapshot, storedColumns } from './snapshot';
+import { BACKUP_TABLES, type BackupData, type Row, backupOp, createSnapshot, storedColumns } from './snapshot';
 
 export function readBackupFile(file: Buffer, config: Config): BackupData {
   let data: BackupData;
@@ -41,6 +41,11 @@ export interface RestoreResult {
 }
 
 export async function restoreBackup(db: Db, config: Config, file: Buffer, actorUserId: number | null): Promise<RestoreResult> {
+  // while it runs, the off-site cleanup deletes nothing (R33)
+  return backupOp(db, 'restore', () => restore(db, config, file, actorUserId));
+}
+
+async function restore(db: Db, config: Config, file: Buffer, actorUserId: number | null): Promise<RestoreResult> {
   const data = readBackupFile(file, config);
   const safety = await createSnapshot(db, config, 'before_restore', { force: true });
 

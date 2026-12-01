@@ -30,9 +30,25 @@ describe('SigV4 signing', () => {
   });
 });
 
+describe('SigV4 signing with a query string, and a DELETE', () => {
+  // botocore again (S3SigV4Auth, same credentials, region 'auto'), at 2026-12-01T20:02:02Z
+  const at = new Date('2026-12-01T20:02:02Z');
+  const sign = (method: string, url: string) => signS3({ method, url, region: 'auto', accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY', body: Buffer.alloc(0), now: at });
+  it('a ListObjectsV2 page, with a continuation token that needs encoding', () => {
+    expect(sign('GET', 'https://example-account.r2.cloudflarestorage.com/ash-backups?list-type=2&prefix=ash-tasks%2Ffiles%2F&continuation-token=a%2Bb%3D%2Fc').authorization).toBe(
+      'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261201/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, ' +
+      'Signature=9e03ee42dd6d091d9354663bce2304988df9ba29bb7e419b9b9c8a285381c050');
+  });
+  it('a DELETE', () => {
+    expect(sign('DELETE', 'https://example-account.r2.cloudflarestorage.com/ash-backups/ash-tasks/files/0123abcd.atb').authorization).toBe(
+      'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261201/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, ' +
+      'Signature=2c06d8b4ea5a49f3030eae870019b855b8888f242f9fccd54ccf84026efd0f16');
+  });
+});
+
 describe('the nightly copy', () => {
   let db: Db;
-  const cfg: OffsiteConfig = { endpoint: 'https://acct.r2.cloudflarestorage.com', bucket: 'ash-backups', region: 'auto', accessKeyId: 'AKID', secretAccessKey: 'secret', prefix: 'ash-tasks' };
+  const cfg: OffsiteConfig = { endpoint: 'https://acct.r2.cloudflarestorage.com', bucket: 'ash-backups', region: 'auto', accessKeyId: 'AKID', secretAccessKey: 'secret', prefix: 'ash-tasks', retentionDays: 90, cleanup: 'on' };
   beforeAll(async () => {
     db = await freshDb();
     await db.query(`INSERT INTO users (email, password_hash) VALUES ('owner@example.com', 'x')`);

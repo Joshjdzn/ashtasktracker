@@ -626,7 +626,7 @@ describe('attachments', () => {
       const b = store.get(k);
       return b ? new Response(new Uint8Array(b), { status: 200 }) : new Response('', { status: 404 });
     }) as unknown as typeof fetch;
-    const config = { ...t.config, offsite: { endpoint: 'https://acct.r2.cloudflarestorage.com', bucket: 'b', region: 'auto', accessKeyId: 'AKID', secretAccessKey: 'secret', prefix: 'ash' } };
+    const config = { ...t.config, offsite: { endpoint: 'https://acct.r2.cloudflarestorage.com', bucket: 'b', region: 'auto', accessKeyId: 'AKID', secretAccessKey: 'secret', prefix: 'ash', retentionDays: 90, cleanup: 'on' as const } };
     const uploaded = await copyBlobsOffsite(t.db, config, clock.now(), fake);
     expect(uploaded).toBeGreaterThan(0);
     expect(await copyBlobsOffsite(t.db, config, clock.now(), fake)).toBe(0);

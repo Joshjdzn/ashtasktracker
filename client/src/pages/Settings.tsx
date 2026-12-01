@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArchiveRestore, ArrowDown, ArrowUp, BellRing, Clock3, FolderKanban, SlidersHorizontal, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react';
-import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
+import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type CleanupRunInfo, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
 import { api, ApiError, useSave } from '../api';
 import { NAV_META, useBoot } from '../components/Shell';
 import { DEFAULT_NAV, NAV_ITEMS, type NavPrefs } from '../../../shared/tasks/model';
@@ -32,6 +32,37 @@ const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = 
   { to: 'tokens', title: 'API tokens', sub: 'For Shortcuts and other tools', icon: <KeyRound aria-hidden /> },
   { to: 'backups', title: 'Backups', sub: 'Encrypted copies, off-site status, restore', icon: <DatabaseBackup aria-hidden /> },
 ];
+
+const ACTION_TEXT: Record<NonNullable<CleanupRunInfo['decisions']>[number]['action'], string> = { deleted: 'Deleted', would_delete: 'Would delete', kept: 'Kept', failed: 'Couldn’t delete' };
+
+/** How long off-site copies are kept, the last cleanup, and a dry run of the next one (plan.md R33). */
+function OffsiteRetention({ offsite, zone }: { offsite: BackupStatus['offsite']; zone: string }) {
+  const [preview, setPreview] = useState<CleanupRunInfo | null>(null);
+  const run = useSave(() => api<CleanupRunInfo>('/api/backups/offsite-cleanup/preview', { body: {} }), { onSuccess: setPreview });
+  const last = offsite.lastCleanup;
+  const summary = (r: CleanupRunInfo) => r.outcome === 'kept_all' || r.outcome === 'skipped' ? r.reason ?? 'Everything was kept.'
+    : `${r.mode === 'dry-run' ? 'Would remove' : 'Removed'} ${r.counts.snapshotsDeleted ?? 0} old snapshot${r.counts.snapshotsDeleted === 1 ? '' : 's'} and ${r.counts.filesDeleted ?? 0} file${r.counts.filesDeleted === 1 ? '' : 's'}; ${r.counts.filesNeeded ?? 0} file${r.counts.filesNeeded === 1 ? ' is' : 's are'} still needed${r.counts.filesKept ? `, ${r.counts.filesKept} waiting out the safety period` : ''}${r.counts.filesFailed ? `, ${r.counts.filesFailed} to try again` : ''}.`;
+  return (
+    <div className="stack s3">
+      <p className="muted small">
+        Kept off-site for {offsite.retentionDays} days. A file only an older copy needed is deleted {offsite.safetyDays} days after that, and never while anything
+        here, in the trash or in a kept backup names it.{offsite.cleanup === 'dry-run' ? ' Cleanup is set to a dry run: it records what it would delete and deletes nothing.' : offsite.cleanup === 'off' ? ' Cleanup is off: nothing is deleted.' : ''}
+      </p>
+      {last && <p className="small">Last cleanup {ago(last.at)} ({stamp(last.at, zone)}){last.mode === 'dry-run' ? ', a dry run' : ''}: {summary(last)}</p>}
+      <div><Button variant="sm" busy={run.isPending} onClick={() => run.mutate(undefined)}>Preview the next cleanup</Button></div>
+      {preview && (
+        <div className="stack s2" aria-live="polite">
+          <p className="small">{summary(preview)}</p>
+          {(preview.decisions ?? []).length > 0 && (
+            <ul className="plain-list">
+              {(preview.decisions ?? []).slice(0, 20).map((d) => <li key={d.key}><span className="small"><b>{ACTION_TEXT[d.action]}</b> {d.kind === 'snapshot' ? 'snapshot' : 'file'}: {d.reason}</span></li>)}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function SettingsPage() {
   return (
@@ -471,6 +502,7 @@ function BackupSettings() {
         ) : (
           <div className="note">Last copied {offsite.lastCopyAt ? `${ago(offsite.lastCopyAt)} (${stamp(offsite.lastCopyAt, me.currentTz)})` : 'not yet: the first copy runs tonight'}.</div>
         )}
+        {offsite.configured && <OffsiteRetention offsite={offsite} zone={me.currentTz} />}
       </Panel>
       <Panel title="Backups" sub="Every 3 hours when something changed, and at every start. Kept: the last 2 days, one a day for a month, one a week for 6 months, and any you pin."
         tools={<>

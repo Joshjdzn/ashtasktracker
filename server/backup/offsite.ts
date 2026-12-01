@@ -11,15 +11,24 @@ import type { Db } from '../db/db';
 const sha256hex = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const hmac = (key: Buffer | string, data: string) => createHmac('sha256', key).update(data).digest();
 
-/** RFC 3986 encoding per path segment, as S3 expects ('/' kept). */
-const encodePath = (path: string) =>
-  path.split('/').map((seg) => encodeURIComponent(seg).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
+/** RFC 3986 encoding (everything but unreserved characters), as SigV4 expects. */
+const encode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+/** Per path segment ('/' kept). */
+const encodePath = (path: string) => path.split('/').map(encode).join('/');
+/** A query string as SigV4 signs it: each name and value encoded, sorted by name then value. */
+const canonicalQuery = (search: string) => search.replace(/^\?/, '').split('&').filter(Boolean)
+  .map((pair) => { const i = pair.indexOf('='); return [decodeURIComponent(i < 0 ? pair : pair.slice(0, i)), i < 0 ? '' : decodeURIComponent(pair.slice(i + 1))] as const; })
+  .map(([k, v]) => [encode(k), encode(v)] as const)
+  .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+  .map(([k, v]) => `${k}=${v}`).join('&');
+/** Build a query string the way it's signed. */
+const queryString = (params: Record<string, string>) => Object.entries(params).map(([k, v]) => `${encode(k)}=${encode(v)}`).join('&');
 
 export function amzDate(now: Date): string {
   return now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 }
 
-/** The headers that sign a request (SigV4, path-style, no query string). */
+/** The headers that sign a request (SigV4, path-style; a query string is signed in canonical form). */
 export function signS3(o: {
   method: string; url: string; region: string; accessKeyId: string; secretAccessKey: string;
   body: Buffer; contentType?: string; now: Date;
@@ -31,7 +40,7 @@ export function signS3(o: {
   if (o.contentType) headers['content-type'] = o.contentType;
   const names = Object.keys(headers).sort();
   const canonical = [
-    o.method, encodePath(decodeURIComponent(u.pathname)), '',
+    o.method, encodePath(decodeURIComponent(u.pathname)), canonicalQuery(u.search),
     ...names.map((n) => `${n}:${headers[n]!.trim()}`), '',
     names.join(';'), payloadHash,
   ].join('\n');
@@ -72,6 +81,46 @@ export async function getObject(cfg: OffsiteConfig, key: string, now = new Date(
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`storage answered ${res.status}`);
   return Buffer.from(await res.arrayBuffer());
+}
+
+/** Delete an object (a missing one counts as deleted, as S3 itself answers). */
+export async function deleteObject(cfg: OffsiteConfig, key: string, now = new Date(), fetchImpl: typeof fetch = fetch): Promise<void> {
+  const url = `${cfg.endpoint}/${cfg.bucket}/${encodePath(key)}`;
+  const headers = signS3({ method: 'DELETE', url, region: cfg.region, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, body: Buffer.alloc(0), now });
+  const res = await fetchImpl(url, { method: 'DELETE', headers, signal: AbortSignal.timeout(60_000) });
+  if (!res.ok && res.status !== 404) {
+    const text = (await res.text().catch(() => '')).slice(0, 300);
+    throw new Error(`storage answered ${res.status}${text ? `: ${text}` : ''}`);
+  }
+}
+
+export interface ListedObject { key: string; lastModified: Date; size: number }
+
+const xmlText = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const tag = (xml: string, name: string) => { const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(xml); return m ? xmlText(m[1]!) : null; };
+
+/** Every object under a prefix (ListObjectsV2, page by page). Throws if the listing can't be completed. */
+export async function listObjects(cfg: OffsiteConfig, prefix: string, now = new Date(), fetchImpl: typeof fetch = fetch): Promise<ListedObject[]> {
+  const out: ListedObject[] = [];
+  let token: string | null = null;
+  for (let page = 0; page < 1000; page++) {
+    const q: Record<string, string> = { 'list-type': '2', prefix };
+    if (token) q['continuation-token'] = token;
+    const url = `${cfg.endpoint}/${cfg.bucket}?${queryString(q)}`;
+    const headers = signS3({ method: 'GET', url, region: cfg.region, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, body: Buffer.alloc(0), now });
+    const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`storage answered ${res.status} to a listing`);
+    const xml = await res.text();
+    for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+      const key = tag(m[1]!, 'Key'), modified = tag(m[1]!, 'LastModified');
+      if (!key || !modified || Number.isNaN(Date.parse(modified))) throw new Error('storage sent a listing that can’t be read');
+      out.push({ key, lastModified: new Date(modified), size: Number(tag(m[1]!, 'Size') ?? 0) });
+    }
+    if (tag(xml, 'IsTruncated') !== 'true') return out;
+    token = tag(xml, 'NextContinuationToken');
+    if (!token) throw new Error('storage said there was more, but gave no way to get it');
+  }
+  throw new Error('the listing never ended');
 }
 
 /** Upload the newest snapshot that isn't off-site yet. */

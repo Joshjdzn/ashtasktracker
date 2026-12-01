@@ -125,7 +125,7 @@ describe('restore', () => {
 
   it('reports the list and off-site status', async () => {
     const r = await call(t.app, { url: '/api/backups', cookie: full.cookie });
-    expect(r.json.offsite).toEqual({ configured: false, lastCopyAt: null, lastError: null, stale: false });
+    expect(r.json.offsite).toEqual({ configured: false, lastCopyAt: null, lastError: null, stale: false, retentionDays: null, safetyDays: 7, cleanup: null, lastCleanup: null });
     expect((r.json.backups as unknown[]).length).toBeGreaterThan(2);
   });
 });

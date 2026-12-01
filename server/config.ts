@@ -13,7 +13,7 @@ export const ENV_VARS = [
   'SESSION_SECRET', 'OWNER_EMAIL', 'OWNER_PASSWORD', 'OWNER_PASSWORD_RESET',
   'BACKUP_ENCRYPTION_KEY', 'DEFAULT_TZ', 'JOBS',
   'BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_REGION', 'BACKUP_S3_ACCESS_KEY_ID',
-  'BACKUP_S3_SECRET_ACCESS_KEY', 'BACKUP_S3_PREFIX',
+  'BACKUP_S3_SECRET_ACCESS_KEY', 'BACKUP_S3_PREFIX', 'BACKUP_OFFSITE_RETENTION_DAYS', 'BACKUP_OFFSITE_CLEANUP',
   'RAILWAY_GIT_COMMIT_SHA',
 ] as const;
 
@@ -24,6 +24,10 @@ export interface OffsiteConfig {
   accessKeyId: string;
   secretAccessKey: string;
   prefix: string;
+  /** how long an off-site snapshot is kept; attachment files only one still needs are kept that long, plus SAFETY_DAYS */
+  retentionDays: number;
+  /** removing what retention no longer needs: on, a dry run (decides and records, deletes nothing), or off */
+  cleanup: 'on' | 'dry-run' | 'off';
 }
 
 export interface Config {
@@ -108,9 +112,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   let offsite: OffsiteConfig | null = null;
   if (s3Set === 4) {
     if (!/^https:\/\//.test(s3.endpoint!)) problems.push('BACKUP_S3_ENDPOINT must be an https URL.');
+    const days = get('BACKUP_OFFSITE_RETENTION_DAYS') ?? '90';
+    const retentionDays = /^\d+$/.test(days) ? Number(days) : NaN;
+    if (!(retentionDays >= 7 && retentionDays <= 3650)) problems.push('BACKUP_OFFSITE_RETENTION_DAYS must be a whole number of days from 7 to 3650.');
+    const cleanup = (get('BACKUP_OFFSITE_CLEANUP') ?? 'on').toLowerCase();
+    if (!['on', 'dry-run', 'off'].includes(cleanup)) problems.push('BACKUP_OFFSITE_CLEANUP must be on, dry-run or off.');
     offsite = {
       endpoint: s3.endpoint!.replace(/\/+$/, ''), bucket: s3.bucket!, accessKeyId: s3.accessKeyId!, secretAccessKey: s3.secretAccessKey!,
       region: get('BACKUP_S3_REGION') ?? 'auto', prefix: (get('BACKUP_S3_PREFIX') ?? 'ash-tasks').replace(/^\/+|\/+$/g, ''),
+      retentionDays, cleanup: cleanup as OffsiteConfig['cleanup'],
     };
   } else if (s3Set > 0) {
     problems.push('Off-site backups need all of BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY.');

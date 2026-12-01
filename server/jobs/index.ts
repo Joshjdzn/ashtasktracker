@@ -3,6 +3,8 @@
 import { createSnapshot } from '../backup/snapshot';
 import { copyNewestOffsite } from '../backup/offsite';
 import { collectBlobs, copyBlobsOffsite, fetchMissingBlobs } from '../backup/blobs';
+import { cleanOffsite } from '../backup/offsite-cleanup';
+import { backupOp } from '../backup/snapshot';
 import { type Job, dailyAt, everyHours, everyMinute } from './runner';
 import { materializeUser } from '../routines/engine';
 import { notifyUser } from '../notify/engine';
@@ -21,12 +23,21 @@ export const offsiteJob: Job = {
   name: 'offsite-backup',
   period: dailyAt('03:17'),
   async run({ db, config, now }) {
-    const r = await copyNewestOffsite(db, config.offsite, now());
-    if (!r.configured) return { status: 'skipped', detail: { configured: false } };
-    // attachment files go off-site on their own, once each; any missing here (after a restore) come back
-    const files = await copyBlobsOffsite(db, config, now());
-    const back = await fetchMissingBlobs(db, config, now());
-    return { status: r.uploaded || files || back.fetched ? 'ok' : 'skipped', detail: { ...r, files, fetched: back.fetched, missing: back.missing } };
+    if (!config.offsite) return { status: 'skipped', detail: { configured: false } };
+    const { r, files, back } = await backupOp(db, 'offsite_upload', async () => {
+      const r = await copyNewestOffsite(db, config.offsite, now());
+      // attachment files go off-site on their own, once each; any missing here (after a restore) come back
+      const files = await copyBlobsOffsite(db, config, now());
+      const back = await fetchMissingBlobs(db, config, now());
+      return { r, files, back };
+    });
+    // then retention: old snapshots, and files nothing kept needs (R33); a failure here never undoes the copy above
+    const clean = await cleanOffsite(db, config, now())
+      .catch((err: Error) => ({ outcome: 'failed' as const, reason: err.message.slice(0, 300), counts: {} as Record<string, number> }));
+    return {
+      status: (r.configured && r.uploaded) || files || back.fetched || clean.counts.filesDeleted || clean.counts.snapshotsDeleted ? 'ok' : 'skipped',
+      detail: { ...r, files, fetched: back.fetched, missing: back.missing, cleanup: { outcome: clean.outcome, reason: clean.reason, counts: clean.counts } },
+    };
   },
 };
 

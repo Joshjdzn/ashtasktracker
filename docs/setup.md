@@ -21,10 +21,15 @@ only once its check has passed.
    | `JOBS` | leave unset (on). Reminders, routines and backups need it. |
    | `BACKUP_S3_*` | your bucket (plan.md §2 #2), for R1 |
 
-   In the bucket, add a lifecycle rule that deletes objects after 90 days
-   **with the prefix `<your BACKUP_S3_PREFIX>/snapshots/`**, and no rule on the
-   rest. Attachment files are kept under `<prefix>/files/`, each uploaded
-   once, so a rule on the whole prefix would delete copies you still need.
+   Ash Tasks keeps off-site snapshots for `BACKUP_OFFSITE_RETENTION_DAYS`
+   (90 by default) and removes older ones and the attachment files nothing
+   kept needs any more itself, so the bucket needs no lifecycle rule. If you
+   add one anyway, put it **only on `<your BACKUP_S3_PREFIX>/snapshots/`** and
+   make it longer than the retention: attachment files under `<prefix>/files/`
+   are each uploaded once, so a rule on the whole prefix would delete copies
+   you still need. To watch the cleanup before trusting it, set
+   `BACKUP_OFFSITE_CLEANUP=dry-run` for a while: Settings → Backups shows what
+   each run would have deleted, and why it kept the rest.
 
 2. **The address:** add a custom domain in Railway, point a CNAME at it, and
    wait for its certificate. Push only works over HTTPS. Its subscriptions
