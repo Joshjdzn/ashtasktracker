@@ -31,7 +31,7 @@ application with its own database.
   - the Overview, End of day, Focus, recorded time, notifications (in the
     app, Web Push, Discord), sharing from other apps;
   - people and their notes, the commitments ledger, Nudge, important dates,
-    projects with honest progress, areas and their reviews.
+    projects with honest progress, areas and their reviews;
   - project List, Board and Timeline views, templates and recurring
     projects, your own fields, files, the weekly review, contact details and
     drafted follow-ups, project health thresholds, the whole commitment
