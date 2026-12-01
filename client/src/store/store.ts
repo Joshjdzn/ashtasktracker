@@ -21,6 +21,7 @@ import { MAX_OPS_PER_REQUEST, type Op, type OpResult } from '../../../shared/ops
 import type { Ref, Task, WorkingSet } from '../../../shared/tasks/model';
 import { api, ApiError } from '../api';
 import { type Data, type Entry, emptyData, find, fromLists, merge, project, toLists } from './local';
+import type { WindowCtx } from '../../../shared/recurrence/window';
 
 interface Stored extends Entry { seq: string }
 interface Saved { v: 1; cursor: string | null; epoch: string | null; fullAt: string | null; lists: ReturnType<typeof toLists> }
@@ -103,6 +104,8 @@ export class Store {
   private loaded: Promise<void> | null = null;
   private stopListening: (() => void) | null = null;
   private undoStack: Undoable[] = [];
+  /** your zone and day, for routine occurrences made on this device */
+  private ctx: WindowCtx | undefined;
 
   constructor(public readonly userId: number, opts: { persist?: boolean } = {}) {
     let idb: UseStore | null = null;
@@ -149,8 +152,15 @@ export class Store {
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   private emit() { for (const fn of this.listeners) fn(); }
   private setState(patch: Partial<SyncState>) { this.state = { ...this.state, ...patch }; this.emit(); }
+  /** Your time settings (zone, rollover, week start): routine changes made here use them. */
+  setTime(ctx: WindowCtx) {
+    if (this.ctx && this.ctx.zone === ctx.zone && this.ctx.rollover === ctx.rollover && this.ctx.weekStart === ctx.weekStart) return;
+    this.ctx = ctx;
+    this.recompute();
+  }
+
   private recompute() {
-    this.view = project(this.confirmed, this.outbox);
+    this.view = project(this.confirmed, this.outbox, this.ctx);
     const unsaved = this.outbox.filter((e) => this.unsaved.has(e.seq) && !this.idbPending.has(e.seq)).length;
     this.state = { ...this.state, pending: this.outbox.length, unsaved, oldestPending: this.outbox[0]?.at ?? null };
     this.emit();

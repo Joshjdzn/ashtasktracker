@@ -13,7 +13,8 @@ import { plan, planNext } from '../shared/recurrence/plan';
 import { nextDue } from '../shared/recurrence/next';
 import { progressLabel, progressState } from '../shared/recurrence/progress';
 import { describe as say } from '../shared/recurrence/describe';
-import { firstUsefulStart, parseRecurrence } from '../shared/recurrence/parse';
+import { parseRecurrence } from '../shared/recurrence/parse';
+import { agenda } from '../shared/recurrence/agenda';
 import { InexpressibleRule, fromRRule, toRRule } from '../shared/recurrence/rrule';
 
 const NY = 'America/New_York';
@@ -136,9 +137,19 @@ group('edge cases the engine owns (docs/recurrence.md §15)', () => {
     const first = base({ startDate: '2026-01-01', endDate: '2026-01-20', freq: 'monthly', byWeekday: ['MO', 'TU', 'WE', 'TH', 'FR'], bySetPos: [1] });
     expect(dates(first, '2026-01-01', '2026-03-01')).toEqual(['2026-01-01']);
   });
-  it('E35 a routine made at 23:00 for "daily at 22:00" starts tomorrow', () => {
-    expect(firstUsefulStart(spec({ startDate: '2026-12-01', freq: 'daily', times: [{ at: '22:00' }] }), '2026-12-01', '23:00')).toBe('2026-12-02');
-    expect(firstUsefulStart(spec({ startDate: '2026-12-01', freq: 'daily', times: [{ at: '10:00' }, { at: '22:00' }] }), '2026-12-01', '21:00')).toBe('2026-12-01');
+  it('E35 a new routine starts with whatever is still open: made at 10:30, this morning’s session counts; made at 13:30, it starts tonight', () => {
+    const ctx = { zone: 'America/New_York', rollover: '04:00', weekStart: 1 };
+    const made = (at: string) => {
+      const r = { id: 1, key: null, title: 'Texts', description: '', groupId: null, areaId: null, projectId: null, preset: 'communication' as const, status: 'active' as const,
+        priority: 'normal' as const, necessity: 'must' as const, channel: null, missedPolicy: 'expire' as const, template: {}, estimateMin: null, lastCompletedAt: null,
+        lastOccurrence: null, rank: 'm', createdAt: at, updatedAt: at, deletedAt: null, version: 1,
+        rules: [{ id: 1, key: null, layer: 'base' as const, effectiveFrom: '2026-12-01', effectiveUntil: null,
+          spec: spec({ startDate: '2026-12-01', freq: 'daily', times: [{ at: '10:00', label: 'Morning', after: 180 }, { at: '22:00', label: 'Evening' }] }) }] };
+      return agenda({ routines: [r], pauses: [], rows: new Map(), from: '2026-12-01', to: '2026-12-01', now: new Date(at), ctx }).map((o) => o.task.occurrenceKey);
+    };
+    expect(made('2026-12-01T15:30:00Z')).toEqual(['2026-12-01T10:00', '2026-12-01T22:00']); // 10:30 ET
+    expect(made('2026-12-01T18:30:00Z')).toEqual(['2026-12-01T22:00']); // 13:30 ET: the morning window has closed
+    expect(made('2026-12-02T04:00:00Z')).toEqual(['2026-12-01T22:00']); // 23:00 ET: tonight's is open until 4 AM
   });
   it('E38 a 2/29 birthday with the year unknown (stored as 1904): 2/28 in common years', () => {
     expect(dates(base({ startDate: '1904-02-29', freq: 'yearly' }), '2027-01-01', '2029-01-01')).toEqual(['2027-02-28', '2028-02-29']);

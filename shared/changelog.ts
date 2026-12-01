@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 4,
+    date: '2026-12-01',
+    title: 'Routines',
+    body:
+      'Anything you do again and again now has a home in Routines: several times a day, any time that day, weekly, monthly, yearly, after you last did it, or a goal like 3 times a week. Say it the way you would (“every day at 10am and 10pm”) and see the next ones before you save. Each routine chooses what happens if one isn’t done in its window: it expires, the latest is kept, each is carried forward, or the schedule shifts. Group routines (your Messages: Texts, WhatsApp, iMessage) and Today shows each session as one card with a tick per platform. Pause one, add an exception, or turn on Away Mode. Upcoming shows the daily ones once and folds the rest into each day. Count toward a target (+1, minutes, glasses) and time things with the timer. Communications shows your check-ins next to the replies you owe, which stay separate tasks. On a phone, Routines takes Projects’ place in the tab bar unless you’ve arranged your own (Settings → Navigation).',
+  },
+  {
     id: 3,
     date: '2026-12-01',
     title: 'Your devices, more carefully',

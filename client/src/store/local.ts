@@ -14,11 +14,14 @@
 
 import type { Op } from '../../../shared/ops';
 import {
-  type Area, type ChecklistItem, DEFAULT_NAV, type NavPrefs, type Person, type Project, type Ref, type SavedView, type Task,
-  type TaskChanges, TERMINAL, isLocalRef, NOT_AN_OCCURRENCE,
+  type Area, type ChecklistItem, DEFAULT_NAV, type NavPrefs, type Person, type Project, type Ref, type Routine, type RoutineGroup, type RoutinePause,
+  type RunningTimer, type SavedView, type Task, type TaskChanges, TERMINAL, isLocalRef, NOT_AN_OCCURRENCE,
 } from '../../../shared/tasks/model';
 import { rankBetween } from '../../../shared/rank';
 import type { OpResult } from '../../../shared/ops';
+import type { WindowCtx } from '../../../shared/recurrence/window';
+import { planFor, plannedTask } from '../../../shared/recurrence/agenda';
+import { resolve } from '../../../shared/time/zone';
 
 export interface Data {
   tasks: Map<string, Task>;
@@ -26,6 +29,11 @@ export interface Data {
   areas: Map<string, Area>;
   people: Map<string, Person>;
   views: Map<string, SavedView>;
+  routines: Map<string, Routine>;
+  groups: Map<string, RoutineGroup>;
+  pauses: Map<string, RoutinePause>;
+  /** the timer running now, if any (one at a time) */
+  timer: RunningTimer | null;
   tags: string[];
   nav: NavPrefs;
   /** key → id (as a string), for every row that has a key */
@@ -35,30 +43,50 @@ export interface Data {
 /** One change waiting for the server, and when it was made. `preview` (undo only) is shown instead of `op`. */
 export interface Entry { op: Op; at: string; preview?: Op[] }
 
-export const emptyData = (): Data => ({ tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), views: new Map(), tags: [], nav: DEFAULT_NAV, keys: new Map() });
+export const emptyData = (): Data => ({
+  tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), views: new Map(), routines: new Map(), groups: new Map(), pauses: new Map(),
+  timer: null, tags: [], nav: DEFAULT_NAV, keys: new Map(),
+});
 
 type Keyed = { id: Ref; key: string | null };
 const index = <T extends Keyed>(list: T[]) => new Map(list.map((r) => [String(r.id), r]));
 
-export function fromLists(w: { tasks: Task[]; projects: Project[]; areas: Area[]; people: Person[]; views: SavedView[]; tags: string[]; nav: NavPrefs }): Data {
-  const d: Data = { tasks: index(w.tasks), projects: index(w.projects), areas: index(w.areas), people: index(w.people), views: index(w.views), tags: [...w.tags], nav: w.nav, keys: new Map() };
+type Lists = {
+  tasks: Task[]; projects: Project[]; areas: Area[]; people: Person[]; views: SavedView[]; tags: string[]; nav: NavPrefs;
+  routines?: Routine[]; groups?: RoutineGroup[]; pauses?: RoutinePause[]; timer?: RunningTimer | null;
+};
+
+/** From what sync sends (or this device saved; a copy saved before routines existed has none). */
+export function fromLists(w: Lists): Data {
+  const d: Data = {
+    tasks: index(w.tasks), projects: index(w.projects), areas: index(w.areas), people: index(w.people), views: index(w.views),
+    routines: index(w.routines ?? []), groups: index(w.groups ?? []), pauses: index(w.pauses ?? []), timer: w.timer ?? null,
+    tags: [...w.tags], nav: w.nav, keys: new Map(),
+  };
   reindexKeys(d);
   return d;
 }
 
-export function toLists(d: Data) {
-  return { tasks: [...d.tasks.values()], projects: [...d.projects.values()], areas: [...d.areas.values()], people: [...d.people.values()], views: [...d.views.values()], tags: d.tags, nav: d.nav };
+export function toLists(d: Data): Required<Lists> {
+  return {
+    tasks: [...d.tasks.values()], projects: [...d.projects.values()], areas: [...d.areas.values()], people: [...d.people.values()], views: [...d.views.values()],
+    routines: [...d.routines.values()], groups: [...d.groups.values()], pauses: [...d.pauses.values()], timer: d.timer, tags: d.tags, nav: d.nav,
+  };
 }
 
 function reindexKeys(d: Data) {
   d.keys = new Map();
-  for (const m of [d.tasks, d.projects, d.areas, d.people, d.views] as Map<string, Keyed>[]) for (const [id, r] of m) if (r.key) d.keys.set(r.key, id);
+  for (const m of [d.tasks, d.projects, d.areas, d.people, d.views, d.routines, d.groups, d.pauses] as Map<string, Keyed>[]) for (const [id, r] of m) if (r.key) d.keys.set(r.key, id);
   for (const p of d.projects.values()) for (const s of p.sections) if (s.key) d.keys.set(s.key, String(s.id));
+  for (const r of d.routines.values()) for (const v of r.rules) if (v.key) d.keys.set(v.key, String(v.id));
 }
 
 /** A shallow working copy: new maps, the same records (records are replaced, never changed in place). */
 export function copy(d: Data): Data {
-  return { tasks: new Map(d.tasks), projects: new Map(d.projects), areas: new Map(d.areas), people: new Map(d.people), views: new Map(d.views), tags: d.tags, nav: d.nav, keys: new Map(d.keys) };
+  return {
+    tasks: new Map(d.tasks), projects: new Map(d.projects), areas: new Map(d.areas), people: new Map(d.people), views: new Map(d.views),
+    routines: new Map(d.routines), groups: new Map(d.groups), pauses: new Map(d.pauses), timer: d.timer, tags: d.tags, nav: d.nav, keys: new Map(d.keys),
+  };
 }
 
 // ── references ────────────────────────────────────────────────────────────
@@ -85,7 +113,7 @@ export const sameRef = (d: Data, a: Ref | null, b: Ref | null) => a != null && b
 
 // ── merging what the server sends ─────────────────────────────────────────
 
-type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'views' | 'nav'> & { tags?: string[] };
+type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer'> & { tags?: string[] };
 
 /** Take the server's versions. A task only moves forward (a late, older copy never replaces a newer one). */
 export function merge(base: Data, r: Records): Data {
@@ -108,6 +136,11 @@ export function merge(base: Data, r: Records): Data {
   take(d.areas, r.areas);
   take(d.people, r.people);
   take(d.views, r.views);
+  take(d.routines, r.routines);
+  for (const x of r.routines ?? []) for (const v of x.rules) if (v.key) d.keys.set(v.key, String(v.id));
+  take(d.groups, r.groups);
+  take(d.pauses, r.pauses);
+  if (r.timer !== undefined) d.timer = r.timer;
   if (r.nav) d.nav = r.nav;
   addTags(d, [...(r.tags ?? []), ...(r.tasks ?? []).flatMap((t) => t.tags)]);
   return d;
@@ -115,13 +148,13 @@ export function merge(base: Data, r: Records): Data {
 
 // ── applying an operation ─────────────────────────────────────────────────
 
-/** The view: confirmed plus every pending change, in order. */
-export function project(confirmed: Data, outbox: Entry[]): Data {
+/** The view: confirmed plus every pending change, in order. `ctx` (your zone and day) is for routine occurrences. */
+export function project(confirmed: Data, outbox: Entry[], ctx?: WindowCtx): Data {
   if (!outbox.length) return confirmed;
   const d = copy(confirmed);
   for (const e of outbox) {
     for (const op of e.preview ?? [e.op]) {
-      try { apply(d, op, e.at); } catch { /* a change that no longer fits is shown as the server will decide */ }
+      try { apply(d, op, e.at, ctx); } catch { /* a change that no longer fits is shown as the server will decide */ }
     }
   }
   return d;
@@ -204,8 +237,9 @@ function withChecklist(t: Task, list: ChecklistItem[]): Task {
   return { ...t, checklist: [...list].sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0)) };
 }
 
-export function apply(d: Data, op: Op, at: string): void {
+export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
   const task = (ref: Ref) => find(d, d.tasks, ref);
+  if (applyRoutineOp(d, op, at, ctx)) return;
   switch (op.type) {
     case 'task.create': {
       if (d.keys.has(op.key)) return;
@@ -380,6 +414,236 @@ export function apply(d: Data, op: Op, at: string): void {
     }
     case 'nav.set': d.nav = op.nav; return;
     case 'undo': return; // only the server knows the whole batch; a preview stands in for it
+    default: return;
+  }
+}
+
+// ── routines, occurrences, progress and timers ────────────────────────────
+
+/** A routine's occurrence rows. */
+export function occurrenceRows(d: Data, routine: Routine): Task[] {
+  return [...d.tasks.values()].filter((t) => t.kind === 'occurrence' && sameRef(d, t.routineId, routine.id));
+}
+
+function occurrenceRow(d: Data, routine: Routine, key: string): Task | undefined {
+  return [...d.tasks.values()].find((t) => t.kind === 'occurrence' && t.occurrenceKey === key && sameRef(d, t.routineId, routine.id));
+}
+
+/** The occurrence's row, made here from the schedule if the server hasn't sent it yet (as the server does). */
+function ensureOccurrence(d: Data, routine: Routine, key: string, at: string, ctx?: WindowCtx): Task | undefined {
+  const have = occurrenceRow(d, routine, key);
+  if (have) return have;
+  if (!ctx || routine.deletedAt) return undefined;
+  const p = planFor(routine, [...d.pauses.values()], occurrenceRows(d, routine), key, new Date(at), ctx);
+  if (!p) return undefined;
+  const t: Task = { ...plannedTask(routine, p, ctx.zone), createdAt: at, updatedAt: at, version: 0 };
+  setTask(d, t);
+  return t;
+}
+
+/** Progress toward a target: reaching it completes; a correction below it reopens. */
+function withProgress(t: Task, amount: number, at: string): Task {
+  const progress = Math.max(0, t.progress + amount);
+  const next: Task = { ...t, progress };
+  if (t.target && progress >= t.target && !TERMINAL.has(t.status)) { next.status = 'done'; next.completedAt = at; }
+  else if (t.target && progress < t.target && t.status === 'done') { next.status = 'open'; next.completedAt = null; }
+  return next;
+}
+
+/** Stop the running timer: minutes go toward a duration target. */
+function stopTimer(d: Data, at: string) {
+  if (!d.timer) return;
+  const t = find(d, d.tasks, d.timer.taskId);
+  const minutes = Math.round((Date.parse(at) - Date.parse(d.timer.startedAt)) / 60_000);
+  if (t && t.measure === 'duration' && t.target && minutes > 0 && !t.deletedAt) setTask(d, withProgress(t, minutes, at));
+  d.timer = null;
+}
+
+const DAY_FIELDS = ['groupId', 'areaId', 'projectId'] as const;
+
+/** After a schedule change: pending occurrences from `from` (to `until`) follow it, as the server's reconcile does. */
+function reconcileLocal(d: Data, r: Routine, from: string, until: string | null, at: string, ctx: WindowCtx | undefined, keep: string[] = []) {
+  if (!ctx) return;
+  for (const t of occurrenceRows(d, r)) {
+    const date = t.occurrenceKey?.startsWith('g:') ? t.occurrenceKey.slice(2) : t.scheduledDate ?? '';
+    if (t.completedAt || t.deletedAt || t.detached || date < from || (until && date >= until)) continue;
+    if (t.windowEnd && Date.parse(t.windowEnd) <= Date.parse(at)) continue;
+    const p = planFor(r, [...d.pauses.values()], occurrenceRows(d, r), t.occurrenceKey!, new Date(at), ctx);
+    if (p) setTask(d, { ...t, windowStart: p.window.start.toISOString(), windowEnd: p.window.end?.toISOString() ?? null, slotLabel: p.slot.label });
+    else if (keep.includes(t.occurrenceKey!)) setTask(d, { ...t, ...NOT_AN_OCCURRENCE, status: 'open' });
+    else setTask(d, { ...t, status: 'canceled', completedAt: at });
+  }
+}
+
+/** Applies a routine-side op and returns true; false for any other op. */
+function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
+  const routine = (ref: Ref) => find(d, d.routines, ref);
+  const putRoutine = (r: Routine) => { d.routines.set(String(r.id), r); };
+  switch (op.type) {
+    case 'routine.create': {
+      if (d.keys.has(op.key)) return true;
+      const f = op.fields;
+      const r: Routine = {
+        id: `k:${op.key}`, key: op.key, title: f.title ?? 'Routine', description: f.description ?? '', groupId: canon(d, f.groupId ?? null),
+        areaId: canon(d, f.areaId ?? null), projectId: canon(d, f.projectId ?? null), preset: f.preset ?? 'custom', status: f.status ?? 'active',
+        priority: f.priority ?? 'normal', necessity: f.necessity ?? 'must', channel: f.channel ?? null, missedPolicy: f.missedPolicy ?? 'expire',
+        template: f.template ?? {}, estimateMin: f.estimateMin ?? null, lastCompletedAt: null, lastOccurrence: null,
+        rules: [{ id: `k:${op.ruleKey}`, key: op.ruleKey, layer: 'base', effectiveFrom: op.rule.startDate, effectiveUntil: null, spec: op.rule }],
+        rank: f.rank ?? rankBetween(lastRank(d.routines.values()), null), createdAt: at, updatedAt: at, deletedAt: null, version: 0,
+      };
+      putRoutine(r);
+      d.keys.set(op.key, String(r.id));
+      d.keys.set(op.ruleKey, `k:${op.ruleKey}`);
+      return true;
+    }
+    case 'routine.update': {
+      const r = routine(op.ref);
+      if (!r) return true;
+      const next = { ...r, ...op.changes, updatedAt: at } as Routine;
+      for (const k of DAY_FIELDS) if (op.changes[k] !== undefined) next[k] = canon(d, op.changes[k] ?? null);
+      putRoutine(next);
+      if (op.changes.status === 'ended') {
+        for (const t of occurrenceRows(d, r)) if (!t.completedAt && !t.deletedAt && (!t.windowEnd || Date.parse(t.windowEnd) > Date.parse(at))) setTask(d, { ...t, status: 'canceled', completedAt: at });
+      }
+      return true;
+    }
+    case 'routine.reschedule': {
+      const r = routine(op.ref);
+      if (!r) return true;
+      const rules = r.rules.flatMap((v) => v.layer !== 'base' ? [v] : v.effectiveFrom >= op.from ? [] : !v.effectiveUntil || v.effectiveUntil > op.from ? [{ ...v, effectiveUntil: op.from }] : [v]);
+      const next: Routine = { ...r, rules: [...rules, { id: `k:${op.ruleKey}`, key: op.ruleKey, layer: 'base', effectiveFrom: op.from, effectiveUntil: null, spec: op.rule }], updatedAt: at };
+      putRoutine(next);
+      d.keys.set(op.ruleKey, `k:${op.ruleKey}`);
+      reconcileLocal(d, next, op.from, null, at, ctx, op.keepAsTasks);
+      return true;
+    }
+    case 'routine.exception': {
+      const r = routine(op.ref);
+      if (!r) return true;
+      const next: Routine = { ...r, rules: [...r.rules, { id: `k:${op.ruleKey}`, key: op.ruleKey, layer: 'override', effectiveFrom: op.from, effectiveUntil: op.until, spec: op.rule }], updatedAt: at };
+      putRoutine(next);
+      d.keys.set(op.ruleKey, `k:${op.ruleKey}`);
+      reconcileLocal(d, next, op.from, op.until, at, ctx);
+      return true;
+    }
+    case 'routine.exceptionRemove': {
+      const r = routine(op.ref);
+      if (!r) return true;
+      const target = String(canon(d, op.versionRef));
+      const gone = r.rules.find((v) => String(v.id) === target || (isLocalRef(op.versionRef) && v.key === op.versionRef.slice(2)));
+      if (!gone) return true;
+      const next: Routine = { ...r, rules: r.rules.filter((v) => v !== gone), updatedAt: at };
+      putRoutine(next);
+      reconcileLocal(d, next, gone.effectiveFrom, gone.effectiveUntil, at, ctx);
+      return true;
+    }
+    case 'routine.delete': {
+      const r = routine(op.ref);
+      if (!r) return true;
+      putRoutine({ ...r, deletedAt: at });
+      for (const t of occurrenceRows(d, r)) if (!t.completedAt && !t.deletedAt) setTask(d, { ...t, deletedAt: at });
+      return true;
+    }
+    case 'group.create': {
+      if (d.keys.has(op.key)) return true;
+      const g: RoutineGroup = { id: `k:${op.key}`, key: op.key, name: op.fields.name ?? 'Group', color: op.fields.color ?? null, rank: op.fields.rank ?? rankBetween(lastRank(d.groups.values()), null), deletedAt: null, updatedAt: at };
+      d.groups.set(String(g.id), g);
+      d.keys.set(op.key, String(g.id));
+      return true;
+    }
+    case 'group.update': {
+      const g = find(d, d.groups, op.ref);
+      if (g) d.groups.set(String(g.id), { ...g, ...op.changes, updatedAt: at });
+      return true;
+    }
+    case 'group.delete': {
+      const g = find(d, d.groups, op.ref);
+      if (g) d.groups.set(String(g.id), { ...g, deletedAt: at });
+      return true;
+    }
+    case 'pause.create': {
+      if (d.keys.has(op.key)) return true;
+      const f = op.fields;
+      const p: RoutinePause = {
+        id: `k:${op.key}`, key: op.key, routineId: canon(d, op.routineRef), groupId: canon(d, op.groupRef), startsOn: f.startsOn, endsOn: f.endsOn,
+        reason: f.reason ?? '', exceptRoutines: (f.exceptRoutines ?? []).map((x) => canon(d, x)), deletedAt: null, updatedAt: at,
+      };
+      d.pauses.set(String(p.id), p);
+      d.keys.set(op.key, String(p.id));
+      // open occurrences in it that would expire anyway close as skipped (as the server does)
+      for (const r of d.routines.values()) {
+        const covered = p.routineId != null ? sameRef(d, p.routineId, r.id) : p.groupId != null ? sameRef(d, p.groupId, r.groupId) : !p.exceptRoutines.some((x) => sameRef(d, x, r.id));
+        if (!covered || r.missedPolicy !== 'expire') continue;
+        for (const t of occurrenceRows(d, r)) {
+          if (!t.completedAt && !t.deletedAt && t.scheduledDate && t.scheduledDate >= p.startsOn && t.scheduledDate <= p.endsOn) setTask(d, { ...t, status: 'skipped', completedAt: at });
+        }
+      }
+      return true;
+    }
+    case 'pause.update': {
+      const p = find(d, d.pauses, op.ref);
+      if (p) d.pauses.set(String(p.id), { ...p, ...op.changes, exceptRoutines: op.changes.exceptRoutines ? op.changes.exceptRoutines.map((x) => canon(d, x)) : p.exceptRoutines, updatedAt: at });
+      return true;
+    }
+    case 'pause.delete': {
+      const p = find(d, d.pauses, op.ref);
+      if (p) d.pauses.set(String(p.id), { ...p, deletedAt: at });
+      return true;
+    }
+    case 'occurrence.act': {
+      const r = routine(op.occurrence.routineRef);
+      if (!r) return true;
+      const t = ensureOccurrence(d, r, op.occurrence.key, at, ctx);
+      if (!t || t.deletedAt) return true;
+      switch (op.action) {
+        case 'done':
+          if (t.status !== 'done') { setTask(d, { ...t, status: 'done', completedAt: at }); putRoutine({ ...r, lastCompletedAt: at }); }
+          break;
+        case 'skip':
+          if (!TERMINAL.has(t.status)) setTask(d, { ...t, status: 'skipped', completedAt: at });
+          break;
+        case 'reopen':
+          if (TERMINAL.has(t.status)) setTask(d, { ...t, status: 'open', completedAt: null });
+          break;
+        case 'progress':
+          if (op.amount) setTask(d, withProgress(t, op.amount, at));
+          break;
+        case 'edit': {
+          const ch = op.changes ?? {};
+          const next: Task = { ...t, detached: true };
+          if (ch.title) next.title = ch.title;
+          if (ch.description !== undefined) next.description = ch.description;
+          if ((ch.scheduledDate || ch.scheduledTime) && ctx) {
+            const date = ch.scheduledDate ?? t.scheduledDate ?? at.slice(0, 10);
+            const time = ch.scheduledTime ?? t.scheduledTime;
+            const was = t.scheduledDate ? resolve(t.scheduledDate, t.scheduledTime ?? ctx.rollover, ctx.zone).getTime() : Date.parse(t.windowStart ?? at);
+            const delta = resolve(date, time ?? ctx.rollover, ctx.zone).getTime() - was;
+            next.scheduledDate = date;
+            next.scheduledTime = time;
+            if (t.windowStart) next.windowStart = new Date(Date.parse(t.windowStart) + delta).toISOString();
+            if (t.windowEnd) next.windowEnd = new Date(Date.parse(t.windowEnd) + delta).toISOString();
+          }
+          setTask(d, next);
+          break;
+        }
+      }
+      return true;
+    }
+    case 'progress.add': {
+      const t = find(d, d.tasks, op.taskRef);
+      if (t && !t.deletedAt) setTask(d, withProgress(t, op.amount, at));
+      return true;
+    }
+    case 'timer.start': {
+      stopTimer(d, at);
+      let t: Task | undefined;
+      if (op.occurrence) { const r = routine(op.occurrence.routineRef); t = r ? ensureOccurrence(d, r, op.occurrence.key, at, ctx) : undefined; }
+      else if (op.taskRef !== null) t = find(d, d.tasks, op.taskRef);
+      if (t) d.timer = { id: 0, taskId: t.id, startedAt: at };
+      return true;
+    }
+    case 'timer.stop': stopTimer(d, at); return true;
+    default: return false;
   }
 }
 
@@ -444,6 +708,27 @@ export function previewUndo(before: Data, op: Op): Op[] | undefined {
     case 'project.create': return [{ id: id(), type: 'project.delete', ref: `k:${op.key}` }];
     case 'area.create': return [{ id: id(), type: 'area.delete', ref: `k:${op.key}` }];
     case 'view.create': return [{ id: id(), type: 'view.delete', ref: `k:${op.key}` }];
+    case 'routine.create': return [{ id: id(), type: 'routine.delete', ref: `k:${op.key}` }];
+    case 'routine.update': {
+      const r = find(before, before.routines, op.ref);
+      return r ? [{ id: id(), type: 'routine.update', ref: op.ref, changes: pick(r, Object.keys(op.changes)), base: {} }] : undefined;
+    }
+    case 'group.create': return [{ id: id(), type: 'group.delete', ref: `k:${op.key}` }];
+    case 'pause.create': return [{ id: id(), type: 'pause.delete', ref: `k:${op.key}` }];
+    case 'pause.update': {
+      const p = find(before, before.pauses, op.ref);
+      return p ? [{ id: id(), type: 'pause.update', ref: op.ref, changes: pick(p, Object.keys(op.changes)) }] : undefined;
+    }
+    case 'occurrence.act': {
+      const r = find(before, before.routines, op.occurrence.routineRef);
+      const t = r ? occurrenceRow(before, r, op.occurrence.key) : undefined;
+      const back = (action: 'done' | 'reopen' | 'skip' | 'progress', amount?: number): Op[] => [{ id: id(), type: 'occurrence.act', occurrence: op.occurrence, action, ...(amount ? { amount } : {}) }];
+      if (op.action === 'done' || op.action === 'skip') return t && TERMINAL.has(t.status) ? [] : back('reopen');
+      if (op.action === 'reopen') return t?.status === 'done' ? back('done') : t?.status === 'skipped' ? back('skip') : undefined;
+      if (op.action === 'progress' && op.amount) return back('progress', -op.amount);
+      return undefined;
+    }
+    case 'progress.add': return [{ id: id(), type: 'progress.add', taskRef: op.taskRef, amount: -op.amount }];
     default: return undefined;
   }
 }

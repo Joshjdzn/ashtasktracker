@@ -3,9 +3,10 @@
 // here ("overdue 2 days", "deadline in 3 h", "a promise"). Adding from here
 // puts it on today.
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarCheck2, Inbox, Sun } from 'lucide-react';
+import { CalendarCheck2, ChevronDown, Inbox, Sun } from 'lucide-react';
+import type { RoutineGroup } from '../../../shared/tasks/model';
 import { todayModel, type LaneItem } from '../../../shared/tasks/state';
 import { useData, useDay } from '../store/react';
 import { liveTasks } from '../store/select';
@@ -14,6 +15,8 @@ import { CaptureBox, useCaptureScope, type CaptureScope } from '../components/Qu
 import { useBoot } from '../components/Shell';
 import { Empty, PageHead } from '../components/ui';
 import { clock, longDate } from '../format';
+import { OccRow, SessionCard } from '../components/Occurrences';
+import { CLOSED, groupOf, type Occ, occState, sessionsOf, useAgenda } from '../store/routines';
 
 export function TodayPage() {
   const { me } = useBoot();
@@ -51,6 +54,7 @@ export function TodayPage() {
             <Rows tasks={m.now.map((i) => i.task)} day={day} opts={{ hideDate: true }} reasons={reasons(m.now)} />
           </Lane>
         )}
+        <TodayRoutines />
         <div id="lane-must">
           {m.must.length > 0 && (
             <Lane title="Must do" tone="yellow" count={m.must.length}>
@@ -91,5 +95,61 @@ export function TodayPage() {
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * Your routines today, kept to one lane: a group's routines as session cards
+ * (Messages · Morning, with a tick each), others as rows. What's open now and
+ * what's still to come today are shown; sessions that are finished (all done,
+ * or their window has closed) fold into one line. Anything still owed from
+ * before today comes first.
+ */
+function TodayRoutines() {
+  const day = useDay();
+  const data = useData();
+  const items = useAgenda(day.today, day.today, { owed: true });
+  const [showClosed, setShowClosed] = useState(false);
+  const model = useMemo(() => {
+    const groups = new Map<string, { group: RoutineGroup; items: Occ[] }>();
+    const solo: Occ[] = [];
+    for (const o of items) {
+      const g = groupOf(data, o.routine);
+      if (g) { if (!groups.has(String(g.id))) groups.set(String(g.id), { group: g, items: [] }); groups.get(String(g.id))!.items.push(o); }
+      else solo.push(o);
+    }
+    const isClosed = (o: Occ) => CLOSED.has(occState(o.task, day.now));
+    const sessions = [...groups.values()].flatMap(({ group, items: list }) => sessionsOf(list).map((s) => ({ group, s, closed: s.items.every(isClosed) })));
+    const openSessions = sessions.filter((x) => !x.closed).sort((a, b) => a.s.start.localeCompare(b.s.start));
+    const closedSessions = sessions.filter((x) => x.closed);
+    const openSolo = solo.filter((o) => !isClosed(o));
+    const closedSolo = solo.filter(isClosed);
+    const done = items.filter((o) => ['done', 'late'].includes(occState(o.task, day.now))).length;
+    return { openSessions, closedSessions, openSolo, closedSolo, done, total: items.length, left: items.filter((o) => !isClosed(o)).length };
+  }, [items, data, day.now]);
+  if (!model.total) return null;
+  const closedCount = model.closedSessions.length + model.closedSolo.length;
+  return (
+    <Lane title="Routines" tone="pink" count={model.left} id="lane-routines"
+      sub={`${model.done} of ${model.total} done today. Each one counts on its own; anything not done in its window is kept in its history.`}
+      tools={<Link className="link small" to="/routines">All routines</Link>}>
+      <div className="stack s3">
+        {model.openSessions.map(({ group, s }) => <SessionCard key={`${String(group.id)}|${s.key}`} group={group.name} session={s} />)}
+        {model.openSolo.length > 0 && <div className="trows" role="list">{model.openSolo.map((o) => <OccRow key={`${String(o.routine.id)}|${o.task.occurrenceKey!}`} o={o} />)}</div>}
+        {closedCount > 0 && (
+          <div className="closed-fold">
+            <button className="lane-toggle fold-btn" aria-expanded={showClosed} onClick={() => setShowClosed((v) => !v)}>
+              <span>Finished today · {closedCount}</span><ChevronDown className={`chev ${showClosed ? 'up' : ''}`} aria-hidden />
+            </button>
+            {showClosed && (
+              <div className="stack s3">
+                {model.closedSessions.map(({ group, s }) => <SessionCard key={`${String(group.id)}|${s.key}`} group={group.name} session={s} compact />)}
+                {model.closedSolo.length > 0 && <div className="trows" role="list">{model.closedSolo.map((o) => <OccRow key={`${String(o.routine.id)}|${o.task.occurrenceKey!}`} o={o} />)}</div>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Lane>
   );
 }

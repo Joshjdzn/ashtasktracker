@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
@@ -21,9 +21,18 @@ import { TasksPage, ViewPage } from './pages/Tasks';
 import { ProjectPage, ProjectsPage } from './pages/Projects';
 import { AreaPage, AreasPage } from './pages/Areas';
 import { PeoplePage, PersonPage } from './pages/People';
-import { ArchivePage } from './pages/Archive';
-import { SettingsPage } from './pages/Settings';
-import { WhatsNewPage } from './pages/WhatsNew';
+
+// Loaded when first opened (and kept by the service worker for offline use):
+// the pages you don't need the moment the app opens.
+const RoutinesPage = lazy(() => import('./pages/Routines').then((m) => ({ default: m.RoutinesPage })));
+const RoutinePage = lazy(() => import('./pages/Routines').then((m) => ({ default: m.RoutinePage })));
+const NewRoutinePage = lazy(() => import('./pages/RoutineEditor').then((m) => ({ default: m.NewRoutinePage })));
+const EditRoutinePage = lazy(() => import('./pages/RoutineEditor').then((m) => ({ default: m.EditRoutinePage })));
+const CommunicationsPage = lazy(() => import('./pages/Communications').then((m) => ({ default: m.CommunicationsPage })));
+const ArchivePage = lazy(() => import('./pages/Archive').then((m) => ({ default: m.ArchivePage })));
+const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })));
+const WhatsNewPage = lazy(() => import('./pages/WhatsNew').then((m) => ({ default: m.WhatsNewPage })));
+const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
 
 // The last profile this device saw, so the app can open offline (with this
 // device's copy of your tasks). Holds your name, email and time settings only.
@@ -107,9 +116,14 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="areas/:id" element={<AreaPage />} />
         <Route path="people" element={<PeoplePage />} />
         <Route path="people/:id" element={<PersonPage />} />
-        <Route path="archive" element={<ArchivePage />} />
-        <Route path="settings/*" element={<SettingsPage />} />
-        <Route path="whats-new" element={<WhatsNewPage />} />
+        <Route path="routines" element={later(<RoutinesPage />)} />
+        <Route path="routines/new" element={later(<NewRoutinePage />)} />
+        <Route path="routines/:id" element={later(<RoutinePage />)} />
+        <Route path="routines/:id/edit" element={later(<EditRoutinePage />)} />
+        <Route path="communications" element={later(<CommunicationsPage />)} />
+        <Route path="archive" element={later(<ArchivePage />)} />
+        <Route path="settings/*" element={later(<SettingsPage />)} />
+        <Route path="whats-new" element={later(<WhatsNewPage />)} />
         <Route path="*" element={<Empty title="That page doesn’t exist" action={<Link className="btn" to="/">Go to Today</Link>} />} />
       </Route>
     </Routes>

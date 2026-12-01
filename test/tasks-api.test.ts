@@ -220,7 +220,7 @@ describe('sync', () => {
     expect(full.full).toBe(true);
     expect(full.tasks.length).toBeGreaterThan(10);
     expect(full.people.find((p) => p.isSelf)).toBeTruthy();
-    expect(full.nav.tabs).toEqual(['today', 'inbox', 'upcoming', 'projects']);
+    expect(full.nav.tabs).toEqual(['today', 'inbox', 'upcoming', 'routines']);
     // everything so far was changed over an hour ago (sync overlaps by a minute)
     await t.db.tx(async (x) => { await x.query(`SELECT set_config('ash.restoring', 'on', true)`); await x.query(`UPDATE tasks SET updated_at = updated_at - interval '1 hour'`); });
     const task = taskOf(await one({ type: 'task.create', key: id(), fields: { title: 'Text Sam the new address', channel: 'text' } }));

@@ -11,7 +11,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Archive, CalendarCheck2, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Inbox, Keyboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
-  PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Search, Settings, Sparkles, Users,
+  MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users,
 } from 'lucide-react';
 import type { Bootstrap } from '../../../shared/api';
 import { DEFAULT_NAV, NAV_ITEMS } from '../../../shared/tasks/model';
@@ -28,6 +28,8 @@ import { PaletteProvider, useOpenPalette } from './Palette';
 import { QuickAddProvider, useQuickAdd } from './QuickAdd';
 import { SelectionProvider } from './Selection';
 import { TaskPanel } from './TaskDetail';
+import { OccurrenceProvider } from './Occurrences';
+import { TimerChip } from './Timer';
 import { Button, Dialog, useOnline } from './ui';
 
 const BootCtx = createContext<Bootstrap | null>(null);
@@ -42,6 +44,8 @@ export const NAV_META: Record<string, { label: string; to: string; icon: ReactNo
   today: { label: 'Today', to: '/', icon: <CalendarCheck2 aria-hidden />, end: true, key: 't' },
   inbox: { label: 'Inbox', to: '/inbox', icon: <Inbox aria-hidden />, key: 'i' },
   upcoming: { label: 'Upcoming', to: '/upcoming', icon: <CalendarRange aria-hidden />, key: 'u' },
+  routines: { label: 'Routines', to: '/routines', icon: <Repeat aria-hidden />, key: 'l' },
+  communications: { label: 'Communications', to: '/communications', icon: <MessagesSquare aria-hidden />, key: 'c' },
   tasks: { label: 'All tasks', to: '/tasks', icon: <ListTodo aria-hidden />, key: 'a' },
   projects: { label: 'Projects', to: '/projects', icon: <FolderKanban aria-hidden />, key: 'p' },
   areas: { label: 'Areas', to: '/areas', icon: <LayoutGrid aria-hidden /> },
@@ -68,7 +72,9 @@ export function AppShell({ boot }: { boot: Bootstrap }) {
         <SelectionProvider>
           <QuickAddProvider>
             <PaletteProvider>
-              <Frame />
+              <OccurrenceProvider>
+                <Frame />
+              </OccurrenceProvider>
             </PaletteProvider>
           </QuickAddProvider>
         </SelectionProvider>
@@ -81,7 +87,13 @@ function useNav() {
   const data = useData();
   const nav = data.nav ?? DEFAULT_NAV;
   const known = (k: string) => k in NAV_META;
-  const order = [...nav.order.filter(known), ...NAV_ITEMS.filter((k) => !nav.order.includes(k))];
+  // sections added since you arranged yours go where they'd be by default
+  const order = nav.order.filter(known);
+  for (const k of NAV_ITEMS) {
+    if (order.includes(k)) continue;
+    const before = DEFAULT_NAV.order.slice(0, DEFAULT_NAV.order.indexOf(k)).reverse().find((x) => order.includes(x));
+    order.splice(before ? order.indexOf(before) + 1 : order.length, 0, k);
+  }
   return { items: order.filter((k) => !nav.hidden.includes(k)), tabs: nav.tabs.filter(known).slice(0, 4) };
 }
 
@@ -188,6 +200,7 @@ function Frame() {
             <nav className="nav" aria-label="More">
               {FOOT.map((n) => <NavLink key={n.to} to={n.to} title={n.label}>{n.icon}<span className="label">{n.label}</span></NavLink>)}
             </nav>
+            <TimerChip />
             <div className="me-card">
               <span className="avatar" aria-hidden>{initials(name)}</span>
               <span className="who"><b>{name}</b><span className={`sync ${!online || sync.offline ? 'off' : sync.pending ? 'busy' : ''}`}>{status}</span></span>
@@ -204,6 +217,7 @@ function Frame() {
         <header className="mobile-bar">
           <NavLink to="/" className="wordmark" aria-label="Ash Tasks: Today">ash<span>/tasks</span></NavLink>
           <div className="end">
+            <TimerChip compact />
             {(!online || sync.offline) && <span className="offline-chip"><CloudOff aria-hidden />Offline{sync.pending ? ` · ${sync.pending}` : ''}</span>}
             {online && !sync.offline && sync.pending > 0 && <span className="saving-chip"><RefreshCw aria-hidden />Saving</span>}
             <button className="icon-btn" onClick={palette} aria-label="Search"><Search aria-hidden /></button>
@@ -255,7 +269,7 @@ function Frame() {
           <dt><kbd>x</kbd></dt><dd>Select (then change many at once)</dd>
           <dt><kbd>⌫</kbd></dt><dd>Move to the trash</dd>
           <dt><kbd>⌘Z</kbd></dt><dd>Undo</dd>
-          <dt><kbd>g</kbd> then <kbd>t</kbd> <kbd>i</kbd> <kbd>u</kbd> <kbd>a</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>r</kbd></dt><dd>Today, Inbox, Upcoming, All tasks, Projects, People, Archive</dd>
+          <dt><kbd>g</kbd> then <kbd>t</kbd> <kbd>i</kbd> <kbd>u</kbd> <kbd>l</kbd> <kbd>a</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>c</kbd> <kbd>r</kbd></dt><dd>Today, Inbox, Upcoming, Routines, All tasks, Projects, People, Communications, Archive</dd>
           <dt><kbd>[</kbd></dt><dd>Hide or show the sidebar</dd>
         </dl>
         <p className="dim small"><Keyboard aria-hidden className="ic-sm" /> Shortcuts don’t fire while you’re typing.</p>

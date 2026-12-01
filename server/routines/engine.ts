@@ -8,14 +8,13 @@
 // make a second row. A key, once taken, stays taken (even if soft-deleted).
 
 import type { Db } from '../db/db';
-import { addDays, type CivilDate } from '../../shared/time/civil';
+import { addDays } from '../../shared/time/civil';
 import { civilOf } from '../../shared/time/zone';
 import { logicalDate } from '../../shared/time/logicalday';
-import { type RuleVersion, normalizeSpec } from '../../shared/recurrence/rule';
-import type { PauseRange } from '../../shared/recurrence/expand';
 import { type Planned, plan, planNext } from '../../shared/recurrence/plan';
 import type { WindowCtx } from '../../shared/recurrence/window';
-import type { Routine, RoutinePause } from '../../shared/tasks/model';
+import type { Routine } from '../../shared/tasks/model';
+import { baseAt, pausesFor, versionsOf } from '../../shared/recurrence/agenda';
 import { SPECS, resolveInstants } from '../tasks/specs';
 import { loadPauses, loadRoutines } from './load';
 
@@ -38,21 +37,7 @@ export async function userTime(db: Db, userId: number): Promise<UserTime> {
 
 export const ctxOf = (u: UserTime): WindowCtx => ({ zone: u.zone, rollover: u.rollover, weekStart: u.weekStart });
 
-export function versionsOf(r: Routine): RuleVersion[] {
-  return r.rules.map((x) => ({ id: x.id, layer: x.layer, effectiveFrom: x.effectiveFrom, effectiveUntil: x.effectiveUntil, spec: normalizeSpec(x.spec) }));
-}
-
-/** The pauses that apply to a routine: its own, its group's, and Away Mode unless it's kept going. */
-export function pausesFor(r: Routine, pauses: RoutinePause[]): PauseRange[] {
-  return pauses
-    .filter((p) => !p.deletedAt && ((p.routineId !== null && Number(p.routineId) === Number(r.id))
-      || (p.groupId !== null && r.groupId !== null && Number(p.groupId) === Number(r.groupId))
-      || (p.routineId === null && p.groupId === null && !p.exceptRoutines.map(Number).includes(Number(r.id)))))
-    .map((p) => ({ startsOn: p.startsOn, endsOn: p.endsOn }));
-}
-
-/** The base version governing a date (after-completion rules have one at a time). */
-const baseAt = (versions: RuleVersion[], date: CivilDate) => versions.filter((v) => v.layer === 'base' && v.effectiveFrom <= date && (!v.effectiveUntil || date < v.effectiveUntil)).sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0];
+export { versionsOf, pausesFor, baseAt } from '../../shared/recurrence/agenda';
 
 /**
  * Insert one occurrence (if its key isn't taken) with what the routine's
@@ -138,8 +123,9 @@ export async function materializeRoutine(db: Db, userId: number, routineId: numb
       const start = p.window.start.getTime();
       if (start > horizon) continue;
       const fresh = start > watermark
-        // a new routine: today's untimed one counts, a timed slot that has already passed doesn't
-        || (firstRun && !p.slot.time && (p.window.end?.getTime() ?? Infinity) > created && start <= created);
+        // a new routine: a slot whose window is still open when you make it counts (this morning's
+        // session at 10:30); one whose window has closed doesn't (it was never yours to miss)
+        || (firstRun && (p.window.end?.getTime() ?? Infinity) > created && start <= created);
       if (!fresh || blocked) continue;
       const id = await insertOccurrence(db, userId, r, p, u);
       if (id === null) continue;

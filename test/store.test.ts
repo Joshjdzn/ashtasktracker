@@ -10,6 +10,8 @@ import type { Ref, Task, WorkingSet } from '../shared/tasks/model';
 import { type Data, type Entry, emptyData, find, fromLists, merge, previewUndo, project } from '../client/src/store/local';
 import { runOps } from '../server/ops/run';
 import { loadAreas, loadPeople, loadProjects, loadTasks, loadViews } from '../server/tasks/load';
+import { loadGroups, loadPauses, loadRoutines } from '../server/routines/load';
+import { spec } from '../shared/recurrence/rule';
 import { testApp } from './helpers';
 
 const AT = '2026-12-01T15:00:00.000Z';
@@ -165,6 +167,56 @@ describe('the device’s guess matches what the server does', () => {
     expect(shape(local)).toEqual(shape(server));
     expect([...local.projects.values()].map((p) => [p.key, p.name, p.deadlineDate, p.sections.map((s) => s.name)]))
       .toEqual([...server.projects.values()].map((p) => [p.key, p.name, p.deadlineDate, p.sections.map((s) => s.name)]));
+  });
+
+  it('for a day of routines, offline', async () => {
+    const ctx = { zone: 'America/New_York', rollover: '04:00', weekStart: 1 };
+    const g = id(), texts = id(), whatsapp = id(), water = id(), gym = id(), reading = id();
+    const twice = spec({ startDate: '2026-12-01', freq: 'daily', times: [{ at: '10:00', label: 'Morning', after: 180 }, { at: '22:00', label: 'Evening' }] });
+    const occ = (routine: string, key: string) => ({ routineRef: `k:${routine}` as Ref, key });
+    const ops: Op[] = [
+      op({ type: 'group.create', key: g, fields: { name: 'Messages' } }),
+      op({ type: 'routine.create', key: texts, ruleKey: id(), fields: { title: 'Texts', groupId: `k:${g}`, channel: 'text', preset: 'communication' }, rule: twice }),
+      op({ type: 'routine.create', key: whatsapp, ruleKey: id(), fields: { title: 'WhatsApp', groupId: `k:${g}`, channel: 'whatsapp', preset: 'communication' }, rule: twice }),
+      op({ type: 'routine.create', key: water, ruleKey: id(), fields: { title: 'Water', necessity: 'optional' }, rule: spec({ startDate: '2026-12-01', freq: 'daily', measure: 'quantity', target: 8, unit: 'glasses' }) }),
+      op({ type: 'routine.create', key: gym, ruleKey: id(), fields: { title: 'Gym', preset: 'habit' }, rule: spec({ startDate: '2026-12-01', mode: 'goal', freq: null, goalPeriod: 'week', measure: 'count', target: 3 }) }),
+      op({ type: 'routine.create', key: reading, ruleKey: id(), fields: { title: 'Reading' }, rule: spec({ startDate: '2026-12-01', freq: 'daily', times: [{ at: '21:00' }], measure: 'duration', target: 30 }) }),
+      op({ type: 'occurrence.act', occurrence: occ(texts, '2026-12-01T10:00'), action: 'done' }),
+      op({ type: 'occurrence.act', occurrence: occ(whatsapp, '2026-12-01T22:00'), action: 'done' }), // tonight's, early
+      op({ type: 'occurrence.act', occurrence: occ(whatsapp, '2026-12-01T10:00'), action: 'edit', changes: { scheduledTime: '11:00' } }), // just this one
+      op({ type: 'occurrence.act', occurrence: occ(water, '2026-12-01'), action: 'progress', amount: 9 }),
+      op({ type: 'occurrence.act', occurrence: occ(water, '2026-12-01'), action: 'progress', amount: -2 }),
+      op({ type: 'occurrence.act', occurrence: occ(gym, 'g:2026-11-30'), action: 'progress', amount: 1 }),
+      op({ type: 'occurrence.act', occurrence: occ(texts, '2026-12-02T10:00'), action: 'skip' }), // tomorrow's
+      op({ type: 'routine.update', ref: `k:${whatsapp}`, changes: { necessity: 'optional' }, base: { necessity: 'must' } }),
+      op({ type: 'pause.create', key: id(), routineRef: `k:${reading}`, groupRef: null, fields: { startsOn: '2026-12-03', endsOn: '2026-12-05', reason: 'Away' } }),
+    ];
+    const local = project(emptyData(), ops.map(entry), ctx);
+    const results: OpResult[] = await runOps(t.db, userId, ops.map((o) => ({ ...o, at: AT })), { now: () => new Date(AT) });
+    expect(results.every((r) => r.ok), JSON.stringify(results.find((r) => !r.ok))).toBe(true);
+    const server = fromLists({
+      tasks: await loadTasks(t.db, userId, "kind = 'occurrence'"), projects: [], areas: [], people: [], views: [], tags: [], nav: { order: [], hidden: [], tabs: [] },
+      routines: await loadRoutines(t.db, userId), groups: await loadGroups(t.db, userId), pauses: await loadPauses(t.db, userId), timer: null,
+    });
+    const routineTitle = (d: Data, ref: Ref | null) => (ref == null ? null : find(d, d.routines, ref)?.title ?? 'missing');
+    const shape = (x: Task, d: Data) => ({
+      routine: routineTitle(d, x.routineId), key: x.occurrenceKey, status: x.status, progress: x.progress, completed: x.completedAt, label: x.slotLabel,
+      when: [x.scheduledDate, x.scheduledTime], window: [x.windowStart, x.windowEnd], deadline: x.deadlineDate, measure: [x.measure, x.target, x.unit], detached: x.detached,
+      necessity: x.necessity, channel: x.channel,
+    });
+    // every occurrence the device made matches the server's row for the same routine and key
+    const mine = [...local.tasks.values()].filter((x) => x.kind === 'occurrence');
+    expect(mine).toHaveLength(6);
+    for (const x of mine) {
+      const theirs = [...server.tasks.values()].find((y) => y.occurrenceKey === x.occurrenceKey && routineTitle(server, y.routineId) === routineTitle(local, x.routineId));
+      expect(theirs, `${routineTitle(local, x.routineId)} ${x.occurrenceKey}`).toBeDefined();
+      // necessity is copied when an occurrence is made, so WhatsApp's two (made before the change) say must on both sides
+      expect(shape(x, local)).toEqual(shape(theirs!, server));
+    }
+    const routines = (d: Data) => [...d.routines.values()].map((r) => ({ title: r.title, necessity: r.necessity, group: r.groupId == null ? null : find(d, d.groups, r.groupId)?.name, rules: r.rules.length }))
+      .sort((a, b) => a.title.localeCompare(b.title));
+    expect(routines(local)).toEqual(routines(server));
+    expect([...local.pauses.values()].map((p) => [routineTitle(local, p.routineId), p.startsOn, p.endsOn])).toEqual([...server.pauses.values()].map((p) => [routineTitle(server, p.routineId), p.startsOn, p.endsOn]));
   });
 });
 

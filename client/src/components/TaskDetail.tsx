@@ -24,6 +24,7 @@ import { MoveMenu } from './MovePicker';
 import { Picker } from './Picker';
 import { Menu, Popover, usePhone, usePopover } from './Popover';
 import { Button } from './ui';
+import { TimerToggle } from './Timer';
 
 type FieldKey = 'scheduled' | 'deadline' | 'available' | 'place' | 'tags' | 'people' | 'checklist' | 'subtasks' | 'notes'
   | 'priority' | 'necessity' | 'channel' | 'estimate' | 'waiting' | 'depends';
@@ -129,6 +130,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
       <div className="detail-top">
         <button className="icon-btn" onClick={close} aria-label="Close">{phone ? <ArrowLeft aria-hidden /> : <X aria-hidden />}</button>
         <StatusLine task={task} />
+        <TimerToggle task={task} />
         <DetailMenu task={task} close={close} />
       </div>
       {parent && <button className="detail-parent" onClick={() => openTask(parent.id)}><CircleDashed aria-hidden />Part of {parent.title}</button>}

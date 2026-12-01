@@ -215,6 +215,8 @@ test('search forgives typos, and a filter can be saved as a view', async ({ page
 test('your views and your navigation follow you to another device', async ({ page, browser }) => {
   await page.goto('/settings/navigation');
   await page.getByRole('button', { name: 'Hide Areas' }).click();
+  // past Communications, then past People
+  await page.getByRole('button', { name: 'Move Archive up' }).click();
   await page.getByRole('button', { name: 'Move Archive up' }).click();
   await saved(page);
   const other = await browser.newContext({ storageState: 'test-results/state.json' });

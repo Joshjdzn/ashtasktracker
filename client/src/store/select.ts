@@ -1,7 +1,7 @@
 // Reading the store: lists in their display order, and indexes built once per
 // change (cached on the data object, so a hundred rows don't each scan every task).
 
-import type { Area, Person, Project, SavedView, Task } from '../../../shared/tasks/model';
+import type { Area, Person, Project, Routine, RoutineGroup, RoutinePause, SavedView, Task } from '../../../shared/tasks/model';
 import { type Data, canon } from './local';
 
 function cached<T>(fn: (d: Data) => T): (d: Data) => T {
@@ -15,8 +15,29 @@ function cached<T>(fn: (d: Data) => T): (d: Data) => T {
 
 const byRank = (a: { rank: string }, b: { rank: string }) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
 
-/** Tasks not in the trash. */
-export const liveTasks = cached((d): Task[] => [...d.tasks.values()].filter((t) => !t.deletedAt));
+/**
+ * Tasks not in the trash. Routine occurrences aren't here: they show in their
+ * own places (Today's routines, Upcoming's summary, Routines), so repeating
+ * things never crowd your lists.
+ */
+export const liveTasks = cached((d): Task[] => [...d.tasks.values()].filter((t) => !t.deletedAt && t.kind !== 'occurrence'));
+/** Tasks and routine occurrences (the filter language can ask for occurrences with is:routine). */
+export const allLiveTasks = cached((d): Task[] => [...d.tasks.values()].filter((t) => !t.deletedAt));
+
+export const routineList = cached((d): Routine[] => [...d.routines.values()].filter((r) => !r.deletedAt).sort(byRank));
+export const groupList = cached((d): RoutineGroup[] => [...d.groups.values()].filter((g) => !g.deletedAt).sort(byRank));
+export const pauseList = cached((d): RoutinePause[] => [...d.pauses.values()].filter((p) => !p.deletedAt));
+/** Each routine's occurrence rows, by String(routine id). */
+export const rowsByRoutine = cached((d): Map<string, Task[]> => {
+  const m = new Map<string, Task[]>();
+  for (const t of d.tasks.values()) {
+    if (t.kind !== 'occurrence' || t.routineId == null) continue;
+    const k = String(canon(d, t.routineId));
+    if (!m.has(k)) m.set(k, []);
+    m.get(k)!.push(t);
+  }
+  return m;
+});
 
 /** Subtasks of each task, by rank (keys are canonical ids as strings). */
 export const childIndex = cached((d): Map<string, Task[]> => {

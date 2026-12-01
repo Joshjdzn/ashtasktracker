@@ -17,7 +17,7 @@ import { logicalDate } from '../../shared/time/logicalday';
 import { civilOf } from '../../shared/time/zone';
 import { loadAreas, loadNav, loadPeople, loadProjects, loadTasks, loadViews, resolveRef } from '../tasks/load';
 import { runOps } from '../ops/run';
-import { loadGroups, loadPauses, loadRoutines, loadTimer } from '../routines/load';
+import { loadGroups, loadPauses, loadRoutines, loadTimer, resolveRoutineRef } from '../routines/load';
 import '../tasks/specs';
 
 /** Recently finished work stays on the device (Done today, quick undo); older work is in the archive. */
@@ -65,7 +65,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     const ids = await ctx.db.query<{ id: number }>(
       `SELECT id FROM tasks
-        WHERE user_id = $1 AND deleted_at IS NULL
+        WHERE user_id = $1 AND deleted_at IS NULL AND kind = 'task'
           AND (search @@ websearch_to_tsquery('english', $2) OR title ILIKE $3 OR word_similarity($2, title) > 0.45)
         ORDER BY (completed_at IS NULL) DESC, ts_rank(search, websearch_to_tsquery('english', $2)) DESC, word_similarity($2, title) DESC, updated_at DESC
         LIMIT 40`, [userId, q, like]);
@@ -92,6 +92,18 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     return { history: rows.map((r) => ({ at: r.at, actor: r.actor, action: r.action, entity: r.entity, before: r.before, after: r.after, undone: !!r.undone_at, batchId: r.batch_id })) };
   });
 
+  // A routine's occurrences over a stretch of days (history beyond what devices keep, which is two weeks).
+  app.get('/api/routines/:ref/history', async (req) => {
+    const { userId } = requireScope(req, 'read');
+    const { ref } = parse(z.object({ ref: z.string().max(40) }), req.params);
+    const q = parse(z.object({ days: z.coerce.number().int().min(1).max(400).default(90) }), req.query);
+    const id = await resolveRoutineRef(ctx.db, userId, 'routines', /^\d+$/.test(ref) ? Number(ref) : (ref as `k:${string}`));
+    const occurrences = await loadTasks(ctx.db, userId,
+      `routine_id = $2 AND deleted_at IS NULL AND window_start > $3::timestamptz - make_interval(days => $4) AND window_start <= $3::timestamptz + interval '1 day'`,
+      [id, ctx.now().toISOString(), q.days]);
+    return { occurrences };
+  });
+
   app.get('/api/archive', async (req) => {
     const { userId } = requireScope(req, 'read');
     const q = parse(z.object({ view: z.enum(['done', 'trash']).default('done'), before: z.string().regex(/^[^~]{10,40}~\d{1,18}$/, 'That page link is out of date.').optional() }), req.query);
@@ -102,7 +114,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const [beforeAt, beforeId] = q.before ? q.before.split('~') : [null, null];
     if (beforeAt && Number.isNaN(Date.parse(beforeAt))) throw badRequest('That page link is out of date.');
     const ids = await ctx.db.query<{ id: number }>(
-      `SELECT id FROM tasks WHERE user_id = $1 AND ${q.view === 'done' ? 'deleted_at IS NULL AND completed_at IS NOT NULL' : 'deleted_at IS NOT NULL'}
+      `SELECT id FROM tasks WHERE user_id = $1 AND kind = 'task' AND ${q.view === 'done' ? 'deleted_at IS NULL AND completed_at IS NOT NULL' : 'deleted_at IS NOT NULL'}
           AND ($2::timestamptz IS NULL OR (${col}, id) < ($2::timestamptz, $3::bigint))
         ORDER BY ${col} DESC, id DESC LIMIT ${ARCHIVE_PAGE + 1}`, [userId, beforeAt, beforeId]);
     const page = ids.slice(0, ARCHIVE_PAGE).map((r) => r.id);

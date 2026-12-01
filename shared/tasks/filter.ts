@@ -16,7 +16,7 @@ export interface Clause { neg: boolean; field: string; value: string; raw: strin
 export interface Query { clauses: Clause[]; words: string[]; includeDone: boolean }
 
 const FIELDS = new Set(['is', 'area', 'project', 'tag', 'person', 'due', 'scheduled', 'when', 'available', 'priority', 'necessity', 'channel', 'section']);
-export const IS_VALUES = ['open', 'done', 'all', 'waiting', 'someday', 'inbox', 'overdue', 'today', 'scheduled', 'unscheduled', 'blocked', 'delegated', 'commitment', 'promise', 'request', 'available', 'later', 'subtask', 'urgent'] as const;
+export const IS_VALUES = ['open', 'done', 'all', 'waiting', 'someday', 'inbox', 'overdue', 'today', 'scheduled', 'unscheduled', 'blocked', 'delegated', 'commitment', 'promise', 'request', 'available', 'later', 'subtask', 'urgent', 'routine'] as const;
 
 /** Split a query into clauses ("area:Home", "-is:done", "#tag", "@name", "!high") and plain words. */
 export function parseQuery(q: string): Query {
@@ -45,6 +45,8 @@ export interface FilterContext extends DayContext {
 
 export function matchesQuery(t: Task, q: Query, ctx: FilterContext, d = derive(t, ctx, ctx.tasksById)): boolean {
   if (t.deletedAt) return false;
+  // routine occurrences only when asked for (is:routine): repeating things don't crowd your lists
+  if (t.kind === 'occurrence' && !q.clauses.some((c) => c.field === 'is' && !c.neg && c.value.toLowerCase() === 'routine')) return false;
   if (!q.includeDone && isTerminal(t)) return false;
   for (const c of q.clauses) if (clauseMatches(t, d, c, ctx) === c.neg) return false;
   if (q.words.length) {
@@ -99,6 +101,7 @@ function isValue(t: Task, d: Derived, v: string, ctx: FilterContext): boolean {
     case 'later': return d.notYetAvailable;
     case 'subtask': return t.parentId != null;
     case 'urgent': return t.priority === 'urgent';
+    case 'routine': return t.kind === 'occurrence';
     default: return false;
   }
 }

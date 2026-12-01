@@ -11,7 +11,7 @@ import { IS_VALUES, groupTasks, matchesQuery, parseQuery, sortTasks } from '../.
 import { useActions } from '../store/actions';
 import { find } from '../store/local';
 import { useData, useDay, useFilterCtx } from '../store/react';
-import { liveTasks } from '../store/select';
+import { allLiveTasks } from '../store/select';
 import { Rows } from '../components/Lists';
 import { Popover, usePopover } from '../components/Popover';
 import { useCaptureScope } from '../components/QuickAdd';
@@ -89,7 +89,7 @@ function TaskQuery({ q, group, sort, onChange }: { q: string; group: GroupBy; so
   }, [text]);
   const parsed = useMemo(() => parseQuery(q), [q]);
   const groups = useMemo(() => {
-    const list = liveTasks(data).filter((t) => matchesQuery(t, parsed, ctx));
+    const list = allLiveTasks(data).filter((t) => matchesQuery(t, parsed, ctx));
     return groupTasks(sortTasks(list, sort, ctx), group, ctx);
   }, [data, parsed, ctx, sort, group]);
   const count = groups.reduce((n, g) => n + g.tasks.length, 0);

@@ -6,7 +6,7 @@
 //   "90 days after done"                "until mar 1"         "for 10 times"
 // The editor shows what was understood (and the next occurrences) before saving.
 
-import { addDays, isRealDate, type CivilDate } from '../time/civil';
+import { isRealDate, type CivilDate } from '../time/civil';
 import { parseCapture } from '../capture/parse';
 import { DEFAULT_SPEC, type RuleSpec, type SlotTime } from './rule';
 
@@ -131,8 +131,3 @@ export function parseRecurrence(input: string, ctx: ParseCtx, base: Partial<Rule
   return { spec: s, understood, ok };
 }
 
-/** Tomorrow, if every slot today has already passed (a routine made at 23:00 for "daily at 22:00"). */
-export function firstUsefulStart(s: RuleSpec, today: CivilDate, now: string): CivilDate {
-  if (s.mode !== 'schedule' || !s.times.length || s.startDate !== today) return s.startDate;
-  return s.times.every((x) => x.at <= now) ? addDays(today, 1) : today;
-}

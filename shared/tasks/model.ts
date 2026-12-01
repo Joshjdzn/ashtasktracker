@@ -119,6 +119,8 @@ export interface Routine {
   id: Ref; key: string | null; title: string; description: string; groupId: Ref | null; areaId: Ref | null; projectId: Ref | null;
   preset: Preset; status: 'active' | 'ended'; priority: Priority; necessity: Necessity; channel: Channel | null; missedPolicy: Policy;
   template: RoutineTemplate; estimateMin: number | null; rules: RuleVersionRecord[]; lastCompletedAt: string | null;
+  /** after-completion routines: the latest occurrence (the next is planned from it) */
+  lastOccurrence: { key: string; date: string; completedAt: string | null; status: Status } | null;
   rank: string; createdAt: string; updatedAt: string; deletedAt: string | null; version: number;
 }
 export interface RoutineGroup { id: Ref; key: string | null; name: string; color: string | null; rank: string; deletedAt: string | null; updatedAt: string }
@@ -138,8 +140,8 @@ export type SortBy = (typeof SORT_BYS)[number];
 
 /** Navigation: the order of sidebar items, hidden ones, and which four sit in the phone tab bar. */
 export interface NavPrefs { order: string[]; hidden: string[]; tabs: string[] }
-export const NAV_ITEMS = ['today', 'inbox', 'upcoming', 'tasks', 'projects', 'areas', 'people', 'archive'] as const;
-export const DEFAULT_NAV: NavPrefs = { order: [...NAV_ITEMS], hidden: [], tabs: ['today', 'inbox', 'upcoming', 'projects'] };
+export const NAV_ITEMS = ['today', 'inbox', 'upcoming', 'routines', 'tasks', 'projects', 'areas', 'people', 'communications', 'archive'] as const;
+export const DEFAULT_NAV: NavPrefs = { order: [...NAV_ITEMS], hidden: [], tabs: ['today', 'inbox', 'upcoming', 'routines'] };
 
 /** Everything a device keeps: sync's answer. */
 export interface WorkingSet {

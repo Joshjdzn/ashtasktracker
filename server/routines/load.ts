@@ -2,7 +2,7 @@
 // timer as the API sends them. Every query is scoped by user_id.
 
 import type { Db } from '../db/db';
-import type { Ref, Routine, RoutineGroup, RoutinePause, RuleVersionRecord, RunningTimer } from '../../shared/tasks/model';
+import type { Ref, Routine, RoutineGroup, RoutinePause, RuleVersionRecord, RunningTimer, Status } from '../../shared/tasks/model';
 import type { RuleSpec } from '../../shared/recurrence/rule';
 import { notFound } from '../http';
 
@@ -27,6 +27,10 @@ export async function loadRoutines(db: Db, userId: number, where = 'true', param
   const rules = await db.query<Row>(
     `SELECT id, client_key, routine_id, layer, effective_from, effective_until, spec FROM routine_rules
       WHERE routine_id = ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY effective_from, id`, [rows.map((r) => Number(r.id))]);
+  const lasts = await db.query<Row>(
+    `SELECT DISTINCT ON (routine_id) routine_id, occurrence_key, scheduled_date, completed_at, status FROM tasks
+      WHERE routine_id = ANY($1::bigint[]) AND occurrence_key LIKE 'n:%' ORDER BY routine_id, (substr(occurrence_key, 3))::int DESC`, [rows.map((r) => Number(r.id))]);
+  const lastOf = new Map(lasts.map((x) => [Number(x.routine_id), { key: String(x.occurrence_key), date: String(x.scheduled_date), completedAt: str(x.completed_at), status: x.status as Status }]));
   return rows.map((r) => ({
     id: Number(r.id), key: str(r.client_key), title: String(r.title), description: String(r.description),
     groupId: num(r.group_id), areaId: num(r.area_id), projectId: num(r.project_id), preset: r.preset as Routine['preset'],
@@ -34,7 +38,7 @@ export async function loadRoutines(db: Db, userId: number, where = 'true', param
     channel: (r.channel as Routine['channel']) ?? null, missedPolicy: r.missed_policy as Routine['missedPolicy'],
     template: (typeof r.template === 'string' ? JSON.parse(r.template) : r.template) as Routine['template'], estimateMin: num(r.estimate_min),
     rules: rules.filter((x) => Number(x.routine_id) === Number(r.id)).map(ruleRecord),
-    lastCompletedAt: str(r.last_completed_at), rank: String(r.rank), createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+    lastCompletedAt: str(r.last_completed_at), lastOccurrence: lastOf.get(Number(r.id)) ?? null, rank: String(r.rank), createdAt: String(r.created_at), updatedAt: String(r.updated_at),
     deletedAt: str(r.deleted_at), version: Number(r.version),
   }));
 }

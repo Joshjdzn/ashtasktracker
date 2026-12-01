@@ -8,7 +8,8 @@ async function noSidewaysScroll(page: Page) {
 
 test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) => {
   for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',
-    '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new']) {
+    '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new', '/routines', '/routines/new',
+    '/routines/new?preset=communication', '/communications']) {
     await page.goto(path);
     await expect(page.locator('h1')).toBeVisible();
     await noSidewaysScroll(page);
@@ -101,4 +102,32 @@ test('a long press selects; the bulk bar moves several tasks at once', async ({ 
   await expect(row(page, 'Hang the mirror')).toHaveCount(0);
   await page.goto('/upcoming');
   await expect(row(page, 'Fix the squeaky door')).toBeVisible();
+});
+
+test('routines on a phone: the editor, the session card and its ticks fit and are easy to hit', async ({ page }) => {
+  await page.goto('/routines/new?preset=communication');
+  await expect(page.locator('h1')).toHaveText('New routine');
+  await noSidewaysScroll(page);
+  for (const chip of await page.locator('.pchip, .day-picks button').all()) {
+    const b = await chip.boundingBox();
+    if (b) expect(b.height).toBeGreaterThanOrEqual(44);
+  }
+  // the save button stays within reach above the tab bar
+  const save = page.getByRole('button', { name: /Make (3 routines|the routine)/ });
+  await expect(save).toBeInViewport();
+  await page.goto('/routines');
+  if (await page.getByText('No routines yet').isVisible()) {
+    await page.goto('/routines/new?preset=communication');
+    await page.getByRole('button', { name: 'Make 3 routines' }).tap();
+    await expect(page).toHaveURL(/\/routines$/);
+  }
+  await page.goto('/');
+  const card = page.locator('main .session').first();
+  await expect(card).toBeVisible();
+  await noSidewaysScroll(page);
+  for (const tick of await card.locator('.tick-chip').all()) {
+    const b = await tick.boundingBox();
+    expect(b!.height).toBeGreaterThanOrEqual(44);
+    expect(b!.width).toBeGreaterThanOrEqual(44);
+  }
 });

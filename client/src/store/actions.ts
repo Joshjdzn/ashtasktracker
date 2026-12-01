@@ -5,7 +5,9 @@
 
 import { useMemo } from 'react';
 import type { Op } from '../../../shared/ops';
-import type { NavPrefs, Project, Ref, Role, SavedView, Task, TaskChanges, TaskPerson, Area, Person } from '../../../shared/tasks/model';
+import { OPEN_ENDED, type NavPrefs, type Project, type Ref, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
+import type { RuleSpec } from '../../../shared/recurrence/rule';
+import { measurePhrase } from '../../../shared/recurrence/describe';
 import type { ParsedCapture } from '../../../shared/capture/parse';
 import type { BulkItem } from '../../../shared/capture/bulk';
 import { fieldsFromCapture } from '../../../shared/capture/fields';
@@ -294,6 +296,103 @@ function actions(store: Store, toast: Toast) {
 
   function setNav(nav: NavPrefs) { run({ type: 'nav.set', nav }, 'Navigation updated'); }
 
+  // ── routines ────────────────────────────────────────────────────────────
+
+  type RoutineFieldChanges = Partial<Pick<Routine, 'title' | 'description' | 'groupId' | 'areaId' | 'projectId' | 'preset' | 'status' | 'priority' | 'necessity' | 'channel' | 'missedPolicy' | 'template' | 'estimateMin' | 'rank'>>;
+  const routineBase = (r: Routine, changes: object) => Object.fromEntries(Object.keys(changes).map((k) => [k, (r as unknown as Record<string, unknown>)[k]]));
+  const occ = (t: Task) => ({ routineRef: t.routineId!, key: t.occurrenceKey! });
+  const slot = (t: Task) => (t.slotLabel ? ` (${t.slotLabel.toLowerCase()})` : '');
+
+  const routine = {
+    create(fields: RoutineFieldChanges & { title: string }, rule: RuleSpec): Ref {
+      const key = uuid();
+      run({ type: 'routine.create', key, ruleKey: uuid(), fields, rule }, `Made the routine ${quote(fields.title)}`);
+      return `k:${key}`;
+    },
+    /** Several at once (your messaging platforms): one message, and one Undo takes them all back. */
+    createMany(items: (RoutineFieldChanges & { title: string })[], rule: RuleSpec): Ref[] {
+      const ops: string[] = [];
+      const refs: Ref[] = [];
+      for (const fields of items) {
+        const key = uuid();
+        ops.push(run({ type: 'routine.create', key, ruleKey: uuid(), fields, rule }, `Made the routine ${quote(fields.title)}`, { quiet: true }));
+        refs.push(`k:${key}`);
+      }
+      toast({ kind: 'ok', message: `Made ${plural(items.length, 'routine')}: ${items.map((i) => i.title).join(', ')}`, action: { label: 'Undo', run: () => { for (const id of [...ops].reverse()) store.undo(id); } } });
+      return refs;
+    },
+    update(r: Routine, changes: RoutineFieldChanges, label?: string) {
+      run({ type: 'routine.update', ref: r.id, changes, base: routineBase(r, changes) }, label ?? `Saved ${quote(r.title)}`);
+    },
+    /** A new schedule from a date on; what happened before stays as it was. */
+    reschedule(r: Routine, rule: RuleSpec, from: string, keepAsTasks: string[] = []) {
+      run({ type: 'routine.reschedule', ref: r.id, ruleKey: uuid(), rule, from, keepAsTasks }, `New schedule for ${quote(r.title)}`);
+    },
+    exception(r: Routine, rule: RuleSpec, from: string, until: string) {
+      run({ type: 'routine.exception', ref: r.id, ruleKey: uuid(), rule, from, until }, `Added an exception to ${quote(r.title)}`);
+    },
+    removeException(r: Routine, versionRef: Ref) {
+      run({ type: 'routine.exceptionRemove', ref: r.id, versionRef }, `Removed the exception from ${quote(r.title)}`);
+    },
+    end(r: Routine) { routine.update(r, { status: 'ended' }, `Ended ${quote(r.title)}. Its history stays.`); },
+    restart(r: Routine) { routine.update(r, { status: 'active' }, `Started ${quote(r.title)} again`); },
+    remove(r: Routine) { run({ type: 'routine.delete', ref: r.id }, `Deleted the routine ${quote(r.title)}`); },
+    pause(r: Routine, endsOn: string = OPEN_ENDED, startsOn: string, reason = '') {
+      run({ type: 'pause.create', key: uuid(), routineRef: r.id, groupRef: null, fields: { startsOn, endsOn, reason } }, `Paused ${quote(r.title)}`);
+    },
+  };
+
+  const group = {
+    create(name: string): Ref {
+      const key = uuid();
+      run({ type: 'group.create', key, fields: { name } }, `Made the group ${quote(name)}`, { quiet: true });
+      return `k:${key}`;
+    },
+    rename(g: RoutineGroup, name: string) { run({ type: 'group.update', ref: g.id, changes: { name } }); },
+    remove(g: RoutineGroup) { run({ type: 'group.delete', ref: g.id }, `Removed the group ${quote(g.name)} (its routines stay)`); },
+    pause(g: RoutineGroup, startsOn: string, endsOn: string = OPEN_ENDED) {
+      run({ type: 'pause.create', key: uuid(), routineRef: null, groupRef: g.id, fields: { startsOn, endsOn, reason: '' } }, `Paused ${quote(g.name)}`);
+    },
+  };
+
+  const pause = {
+    /** Away Mode: everything pauses for the dates, except routines you keep going (bills, usually). */
+    away(startsOn: string, endsOn: string, keep: Ref[], reason = 'Away') {
+      run({ type: 'pause.create', key: uuid(), routineRef: null, groupRef: null, fields: { startsOn, endsOn, reason, exceptRoutines: keep } }, 'Away Mode is on');
+    },
+    /** Resume: the pause ends yesterday, so today picks up (nothing from the paused days is owed). */
+    resume(p: RoutinePause, today: string, yesterday: string, what: string) {
+      if (p.startsOn >= today) run({ type: 'pause.delete', ref: p.id }, `Resumed ${what}`);
+      else run({ type: 'pause.update', ref: p.id, changes: { endsOn: yesterday } }, `Resumed ${what}`);
+    },
+    update(p: RoutinePause, changes: { startsOn?: string; endsOn?: string; reason?: string; exceptRoutines?: Ref[] }) { run({ type: 'pause.update', ref: p.id, changes }, 'Pause updated'); },
+    remove(p: RoutinePause) { run({ type: 'pause.delete', ref: p.id }, 'Pause removed'); },
+  };
+
+  const occurrence = {
+    done(t: Task) { run({ type: 'occurrence.act', occurrence: occ(t), action: 'done' }, `Done: ${quote(t.title)}${slot(t)}`); },
+    reopen(t: Task) { run({ type: 'occurrence.act', occurrence: occ(t), action: 'reopen' }, `Not done: ${quote(t.title)}${slot(t)}`); },
+    toggle(t: Task) { if (t.status === 'done') occurrence.reopen(t); else occurrence.done(t); },
+    skip(t: Task) { run({ type: 'occurrence.act', occurrence: occ(t), action: 'skip' }, `Skipped ${quote(t.title)}${slot(t)}. It won’t count as missed.`); },
+    progress(t: Task, amount: number) {
+      const total = Math.max(0, t.progress + amount);
+      run({ type: 'occurrence.act', occurrence: occ(t), action: 'progress', amount }, `${quote(t.title)}: ${measurePhrase({ measure: t.measure, target: total, unit: t.unit, stretch: null })}${t.target ? ` of ${t.target}` : ''}`);
+    },
+    /** Just this one: a different time or day, or a different name. */
+    edit(t: Task, changes: { title?: string; scheduledDate?: string; scheduledTime?: string | null; description?: string }) {
+      const { scheduledTime, ...rest } = changes;
+      run({ type: 'occurrence.act', occurrence: occ(t), action: 'edit', changes: { ...rest, ...(scheduledTime ? { scheduledTime } : {}) } }, `Moved just this one: ${quote(t.title)}`);
+    },
+  };
+
+  const timer = {
+    start(t: Task) {
+      if (t.kind === 'occurrence' && t.routineId != null && t.occurrenceKey) run({ type: 'timer.start', taskRef: null, occurrence: occ(t) }, `Timing ${quote(t.title)}`, { quiet: true });
+      else run({ type: 'timer.start', taskRef: t.id, occurrence: null }, `Timing ${quote(t.title)}`, { quiet: true });
+    },
+    stop(label?: string) { run({ type: 'timer.stop' }, label, { quiet: true }); if (label) toast({ kind: 'ok', message: label }); },
+  };
+
   // ── conflicts ───────────────────────────────────────────────────────────
 
   function resolveConflict(c: ConflictNote, keep: 'mine' | 'theirs') {
@@ -317,6 +416,7 @@ function actions(store: Store, toast: Toast) {
   return {
     undo, undoBatch, update, updateMany, complete, completeMany, reopen, toggle, schedule, setStatus, move, remove, restore, create, addSubtask,
     capture, captureMany, checklist, depend, project, area, person, view, setNav, resolveConflict, setPersonRole,
+    routine, group, pause, occurrence, timer,
     canUndo: () => store.canUndo(),
   };
 }

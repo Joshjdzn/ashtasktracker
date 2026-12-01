@@ -32,7 +32,7 @@ export function PageHead({ title, sub, tools, crumbs }: { title: ReactNode; sub?
 
 export function Panel({ title, sub, tools, children, className = '' }: { title?: ReactNode; sub?: ReactNode; tools?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`panel ${className}`.trim()}>
+    <section className={`panel ${className}`.trim()} aria-label={typeof title === 'string' ? title : undefined}>
       {(title || tools) && (
         <div className="panel-head">
           {title && <h2>{title}</h2>}

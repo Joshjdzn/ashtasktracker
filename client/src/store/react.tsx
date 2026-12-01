@@ -16,7 +16,9 @@ const StoreCtx = createContext<Store | null>(null);
 
 export function StoreProvider({ userId, children }: { userId: number; children: ReactNode }) {
   const toast = useToast();
+  const { me } = useBoot();
   const [store] = useState(() => new Store(userId));
+  useEffect(() => { store.setTime({ zone: me.currentTz, rollover: me.dayRollover, weekStart: me.weekStart }); }, [store, me.currentTz, me.dayRollover, me.weekStart]);
   useEffect(() => { store.onNotice = (n) => toast({ kind: n.kind, message: n.message }); }, [store, toast]);
   useEffect(() => {
     void store.open();
