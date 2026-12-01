@@ -34,6 +34,7 @@ const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ defaul
 const OverviewPage = lazy(() => import('./pages/Overview').then((m) => ({ default: m.OverviewPage })));
 const ReviewPage = lazy(() => import('./pages/Review').then((m) => ({ default: m.ReviewPage })));
 const WaitingPage = lazy(() => import('./pages/Waiting').then((m) => ({ default: m.WaitingPage })));
+const NotificationsPage = lazy(() => import('./pages/Notifications').then((m) => ({ default: m.NotificationsPage })));
 const FocusPage = lazy(() => import('./pages/Focus').then((m) => ({ default: m.FocusPage })));
 const WhatsNewPage = lazy(() => import('./pages/WhatsNew').then((m) => ({ default: m.WhatsNewPage })));
 const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
@@ -129,6 +130,7 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="settings/*" element={later(<SettingsPage />)} />
         <Route path="whats-new" element={later(<WhatsNewPage />)} />
         <Route path="focus" element={later(<FocusPage />)} />
+        <Route path="notifications" element={later(<NotificationsPage />)} />
         <Route path="overview" element={later(<OverviewPage />)} />
         <Route path="review" element={later(<ReviewPage />)} />
         <Route path="waiting" element={later(<WaitingPage />)} />

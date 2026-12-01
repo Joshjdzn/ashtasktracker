@@ -4,7 +4,7 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArchiveRestore, ArrowDown, ArrowUp, Clock3, HardDrive, RefreshCw, Eye, EyeOff, PanelsTopLeft, Smartphone, Copy, DatabaseBackup, Download, KeyRound, LaptopMinimal, LogOut, Pin, PinOff, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { ArchiveRestore, ArrowDown, ArrowUp, BellRing, Clock3, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react';
 import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
 import { api, ApiError, useSave } from '../api';
 import { NAV_META, useBoot } from '../components/Shell';
@@ -15,10 +15,12 @@ import { Button, Dialog, Empty, ErrorState, Field, FormError, Loading, PageHead,
 import { ago, bytes, deviceName, stamp } from '../format';
 import { useReauth } from '../reauth';
 import { downloadText } from './SignIn';
+import { NotifySettingsPage } from './NotifySettings';
 
 const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = [
   { to: 'profile', title: 'Profile & time', sub: 'Name, time zones, when your day starts', icon: <Clock3 aria-hidden /> },
   { to: 'navigation', title: 'Navigation', sub: 'Your sections, their order, the phone tabs', icon: <PanelsTopLeft aria-hidden /> },
+  { to: 'notifications', title: 'Notifications', sub: 'Push, Discord, quiet hours, reminders, agenda and review', icon: <BellRing aria-hidden /> },
   { to: 'security', title: 'Security', sub: 'Password, two-step sign-in, recovery codes', icon: <ShieldCheck aria-hidden /> },
   { to: 'devices', title: 'Devices', sub: 'Where you’re signed in, and for how long', icon: <LaptopMinimal aria-hidden /> },
   { to: 'this-device', title: 'This device', sub: 'Its copy of your tasks, storage, changes waiting', icon: <HardDrive aria-hidden /> },
@@ -32,6 +34,7 @@ export function SettingsPage() {
       <Route index element={<SettingsMenu />} />
       <Route path="profile" element={<Section title="Profile & time"><ProfileSettings /></Section>} />
       <Route path="navigation" element={<Section title="Navigation"><NavigationSettings /></Section>} />
+      <Route path="notifications" element={<Section title="Notifications"><NotifySettingsPage /></Section>} />
       <Route path="security" element={<Section title="Security"><SecuritySettings /></Section>} />
       <Route path="devices" element={<Section title="Devices"><TrustedDays /><DeviceSettings /></Section>} />
       <Route path="this-device" element={<Section title="This device"><ThisDevice /></Section>} />

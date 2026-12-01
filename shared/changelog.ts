@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 6,
+    date: '2026-12-01',
+    title: 'Notifications',
+    body:
+      'Reminders now reach you: in the app (the bell), as push notifications on your phone and computer, and in Discord if you connect a webhook. Your Messages sessions come as one reminder each (morning and evening), not one per platform, and a session you’ve already ticked off sends nothing. Each task and routine can follow your defaults, have its own reminders, or have none, and can escalate if it’s still not done. Quiet hours hold messages until the morning, several due together arrive as one, and you can snooze or finish a task from a notification. A morning agenda and an evening review reminder are on by default (Settings → Notifications). The history shows what reached each device and Discord, and says plainly when something failed.',
+  },
+  {
     id: 5,
     date: '2026-12-01',
     title: 'Overview, Focus, end of day, and who owes what',

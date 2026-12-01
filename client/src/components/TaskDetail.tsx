@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlarmClock, ArrowLeft, Ban, CalendarClock, CalendarDays, Check, ChevronDown, CircleDashed, Clock3, Crosshair, Flag, Folder, Gauge, Hash, History, Hourglass, Inbox, Link2,
+  AlarmClock, ArrowLeft, Ban, BellRing, CalendarClock, CalendarDays, Check, ChevronDown, CircleDashed, Clock3, Crosshair, Flag, Folder, Gauge, Hash, History, Hourglass, Inbox, Link2,
   ListChecks, Lock, MessageCircle, MoreHorizontal, NotebookText, Plus, Sofa, Sun, Sunrise, Timer, Trash2, Undo2, Users, X,
 } from 'lucide-react';
 import { CHANNELS, CHANNEL_LABEL, PRIORITIES, ROLES, ROLE_LABEL, type Ref, type Role, type Task, TERMINAL } from '../../../shared/tasks/model';
@@ -25,6 +25,7 @@ import { Picker } from './Picker';
 import { Menu, Popover, usePhone, usePopover } from './Popover';
 import { Button } from './ui';
 import { RecordedTime, TimerToggle } from './Timer';
+import { DEFAULT_ITEM_NOTIFY, type ItemNotify, type Reminder, offsetText } from '../../../shared/notify';
 import { focusPath } from '../pages/Focus';
 
 type FieldKey = 'scheduled' | 'deadline' | 'available' | 'place' | 'tags' | 'people' | 'checklist' | 'subtasks' | 'notes'
@@ -174,6 +175,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
         {has('channel') && <ChannelRow task={task} />}
         {has('waiting') && <WaitingRow task={task} />}
         {has('followup') && <FollowUpRow task={task} />}
+        {(task.notify || task.scheduledTime || task.deadlineDate || task.followUpDate) && !closed && <RemindersRow task={task} />}
         {(task.expectedBy || task.people.some((p) => p.role === 'waiting_on')) && <ExpectedRow task={task} />}
         {has('depends') && <DependsRow task={task} autoOpen={shown.has('depends') && !task.dependsOn.length} />}
       </div>
@@ -510,6 +512,46 @@ function FollowUpRow({ task }: { task: Task }) {
           <option value="">Once</option>
           {[1, 2, 3, 7, 14, 30].map((n) => <option key={n} value={n}>then every {n === 1 ? 'day' : n === 7 ? 'week' : `${n} days`}</option>)}
         </select>
+      </div>
+    </FieldRow>
+  );
+}
+
+/** Its reminders: your defaults, its own, or none; and whether to escalate. */
+function RemindersRow({ task }: { task: Task }) {
+  const act = useActions();
+  const n = task.notify ?? DEFAULT_ITEM_NOTIFY;
+  const set = (next: ItemNotify) => act.update(task, { notify: next.mode === 'default' && !next.escalate ? null : next });
+  const anchors: { anchor: Reminder['anchor']; label: string; offsets: number[] }[] = [
+    ...(task.scheduledTime ? [{ anchor: 'scheduled' as const, label: 'its time', offsets: [0, -10, -30, -60, -1440] }] : []),
+    ...(task.deadlineDate ? [{ anchor: 'deadline' as const, label: 'the deadline', offsets: [-60, -180, -1440, -4320] }] : []),
+    ...(task.followUpDate ? [{ anchor: 'follow_up' as const, label: 'the follow-up', offsets: [0] }] : []),
+  ];
+  const options = anchors.flatMap((a) => a.offsets.map((o) => ({ key: `${a.anchor}:${o}`, anchor: a.anchor, offsetMin: o, label: a.anchor === 'follow_up' ? 'On the follow-up day (9 AM)' : `${offsetText(o).replace(/^at the time$/, 'At')} ${a.label}`.replace(/^At its time$/, 'At its time') })))
+    .filter((o) => !n.reminders.some((r) => r.anchor === o.anchor && r.offsetMin === o.offsetMin));
+  return (
+    <FieldRow icon={<BellRing aria-hidden />} label="Reminders">
+      <div className="stack s2 reminders">
+        <select className="fselect" aria-label="Reminders" value={n.mode} onChange={(e) => set({ ...n, mode: e.target.value as ItemNotify['mode'], reminders: e.target.value === 'custom' && !n.reminders.length && options[0] ? [{ anchor: options[0].anchor, offsetMin: options[0].offsetMin }] : n.reminders })}>
+          <option value="default">Your defaults</option>
+          <option value="custom" disabled={!anchors.length}>Its own{anchors.length ? '' : ' (give it a time or deadline first)'}</option>
+          <option value="off">None</option>
+        </select>
+        {n.mode === 'custom' && (
+          <div className="people-edit">
+            {n.reminders.map((r, i) => (
+              <span key={`${r.anchor}${r.offsetMin}`} className="mchip btnish">{r.anchor === 'follow_up' ? 'On the follow-up day' : `${offsetText(r.offsetMin)} ${r.anchor === 'deadline' ? 'the deadline' : 'its time'}`}
+                <button className="x-in" aria-label="Remove this reminder" onClick={() => set({ ...n, reminders: n.reminders.filter((_, j) => j !== i) })}><X aria-hidden /></button></span>
+            ))}
+            {options.length > 0 && n.reminders.length < 5 && (
+              <select className="fselect compact" aria-label="Add a reminder" value="" onChange={(e) => { const o = options.find((x) => x.key === e.target.value); if (o) set({ ...n, reminders: [...n.reminders, { anchor: o.anchor, offsetMin: o.offsetMin }] }); }}>
+                <option value="">Add…</option>
+                {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+              </select>
+            )}
+          </div>
+        )}
+        {n.mode !== 'off' && <label className="check small"><input type="checkbox" checked={n.escalate} onChange={(e) => set({ ...n, escalate: e.target.checked })} />Escalate if it’s still not done</label>}
       </div>
     </FieldRow>
   );

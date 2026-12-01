@@ -10,7 +10,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  Archive, CalendarCheck2, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Hourglass, Inbox, Keyboard, LayoutDashboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
+  Archive, Bell, CalendarCheck2, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Hourglass, Inbox, Keyboard, LayoutDashboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
   MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users,
 } from 'lucide-react';
 import type { Bootstrap } from '../../../shared/api';
@@ -31,6 +31,7 @@ import { SelectionProvider } from './Selection';
 import { TaskPanel } from './TaskDetail';
 import { OccurrenceProvider } from './Occurrences';
 import { TimerChip } from './Timer';
+import { useNotifications } from '../notify';
 import { Button, Dialog, useOnline } from './ui';
 
 const BootCtx = createContext<Bootstrap | null>(null);
@@ -207,6 +208,7 @@ function Frame() {
               {FOOT.map((n) => <NavLink key={n.to} to={n.to} title={n.label}>{n.icon}<span className="label">{n.label}</span></NavLink>)}
             </nav>
             <TimerChip />
+            <BellLink />
             <div className="me-card">
               <span className="avatar" aria-hidden>{initials(name)}</span>
               <span className="who"><b>{name}</b><span className={`sync ${!online || sync.offline ? 'off' : sync.pending ? 'busy' : ''}`}>{status}</span></span>
@@ -224,6 +226,7 @@ function Frame() {
           <NavLink to="/" className="wordmark" aria-label="Ash Tasks: Today">ash<span>/tasks</span></NavLink>
           <div className="end">
             <TimerChip compact />
+            <BellLink compact />
             {(!online || sync.offline) && <span className="offline-chip"><CloudOff aria-hidden />Offline{sync.pending ? ` · ${sync.pending}` : ''}</span>}
             {online && !sync.offline && sync.pending > 0 && <span className="saving-chip"><RefreshCw aria-hidden />Saving</span>}
             <button className="icon-btn" onClick={palette} aria-label="Search"><Search aria-hidden /></button>
@@ -281,6 +284,20 @@ function Frame() {
         <p className="dim small"><Keyboard aria-hidden className="ic-sm" /> Shortcuts don’t fire while you’re typing.</p>
       </Dialog>
     </div>
+  );
+}
+
+/** The bell: unread notifications, and a warning dot if a delivery failed this week. */
+function BellLink({ compact }: { compact?: boolean }) {
+  const q = useNotifications();
+  const unread = q.data?.unread ?? 0, failing = q.data?.failing ?? 0;
+  const label = `Notifications${unread ? `: ${unread} unread` : ''}${failing ? `, ${failing} failed` : ''}`;
+  return compact ? (
+    <NavLink to="/notifications" className="icon-btn bell" aria-label={label}><Bell aria-hidden />{unread > 0 && <i className="bell-dot tnum">{unread}</i>}{failing > 0 && !unread && <i className="bell-dot warn">!</i>}</NavLink>
+  ) : (
+    <nav className="nav" aria-label="Notifications">
+      <NavLink to="/notifications" title={label} aria-label={label}><Bell aria-hidden /><span className="label">Notifications</span>{unread > 0 && <span className="count">{unread}</span>}{failing > 0 && <span className="count hot" title={`${failing} failed this week`}>!</span>}</NavLink>
+    </nav>
   );
 }
 

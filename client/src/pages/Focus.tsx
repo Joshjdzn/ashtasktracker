@@ -73,7 +73,7 @@ export function FocusPage() {
   if (!task) {
     return (
       <div className="focus-wrap">
-        <div className="focus-top"><span className="dim">Focus</span><Link className="icon-btn" to="/" aria-label="Leave focus"><X aria-hidden /></Link></div>
+        <div className="focus-top"><h1 className="focus-count">Focus</h1><Link className="icon-btn" to="/" aria-label="Leave focus"><X aria-hidden /></Link></div>
         <Empty icon={<Zap aria-hidden />} title="Nothing to focus on" action={<Link className="btn" to="/">Back to Today</Link>}>
           Start from a task’s details (Focus), select a few and choose Focus, or use Focus on Today’s lanes.
         </Empty>

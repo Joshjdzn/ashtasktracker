@@ -25,6 +25,7 @@ import { useData, useDay } from '../store/react';
 import { ctxOfDay } from '../store/routines';
 import { groupList, pauseList, rowsByRoutine } from '../store/select';
 import { ChannelIcon } from '../components/Occurrences';
+import { DEFAULT_ITEM_NOTIFY, type ItemNotify } from '../../../shared/notify';
 import { Button, Empty, Field, FormError, PageHead, Panel } from '../components/ui';
 import { shortDay, timeLabel } from '../format';
 
@@ -99,6 +100,8 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
   const [newGroup, setNewGroup] = useState(initialPreset === 'communication' && !messagesGroup && !routine ? 'Messages' : '');
   const [checklist, setChecklist] = useState((routine?.template.checklist ?? []).join('\n'));
   const [notes, setNotes] = useState(routine?.template.description ?? '');
+  const [notify, setNotify] = useState<ItemNotify>(routine?.notify ?? DEFAULT_ITEM_NOTIFY);
+  const notifyValue = notify.mode === 'default' && !notify.escalate ? null : notify;
   const [more, setMore] = useState(editing);
   const [applyFrom, setApplyFrom] = useState(day.today);
   const [error, setError] = useState<string | null>(null);
@@ -165,12 +168,12 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
     if (newGroup.trim() && !groupId) group = act.group.create(newGroup.trim());
     if (!editing) {
       if (many) {
-        act.routine.createMany([...platforms].map((ch) => ({ title: PLATFORM_NAME[ch] ?? CHANNEL_LABEL[ch], preset, missedPolicy: policy, necessity, channel: ch, groupId: group, template })), s);
+        act.routine.createMany([...platforms].map((ch) => ({ title: PLATFORM_NAME[ch] ?? CHANNEL_LABEL[ch], preset, missedPolicy: policy, necessity, channel: ch, groupId: group, template, notify: notifyValue })), s);
         navigate('/routines');
         return;
       }
       if (!title.trim()) { setError('Give it a name.'); return; }
-      const ref = act.routine.create({ title: title.trim(), preset, missedPolicy: policy, necessity, channel, groupId: group, template }, s);
+      const ref = act.routine.create({ title: title.trim(), preset, missedPolicy: policy, necessity, channel, groupId: group, template, notify: notifyValue }, s);
       navigate(`/routines/${String(ref)}`);
       return;
     }
@@ -184,6 +187,7 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
     if (!sameRef(data, group, r.groupId) && !(group == null && r.groupId == null)) changes.groupId = group;
     if (preset !== r.preset) changes.preset = preset;
     if (JSON.stringify(template) !== JSON.stringify(r.template)) changes.template = template;
+    if (JSON.stringify(notifyValue) !== JSON.stringify(r.notify)) changes.notify = notifyValue;
     if (Object.keys(changes).length) act.routine.update(r, changes);
     if (changedSchedule(r, spec, day.today)) act.routine.reschedule(r, s, applyFrom, removed.filter((t) => keep.has(t.occurrenceKey!)).map((t) => t.occurrenceKey!));
     navigate(`/routines/${String(r.id)}`);
@@ -314,6 +318,28 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
                 </Field>
                 <Field label="Each one includes" htmlFor="r-check" optional help="A checklist, one item per line.">
                   <textarea id="r-check" className="input" rows={3} value={checklist} onChange={(e) => setChecklist(e.target.value)} placeholder={'e.g. Inbox to zero\nFlag anything that needs a reply'} />
+                </Field>
+                <Field label="Reminders" htmlFor="r-notify" help={notify.mode === 'default' ? (spec.times.length ? 'When each session starts (yours to change in Settings → Notifications). A group’s session is one reminder.' : 'None by default: it has no set time.') : undefined}>
+                  <div className="stack s2">
+                    <select id="r-notify" className="select" value={notify.mode} onChange={(e) => setNotify({ ...notify, mode: e.target.value as ItemNotify['mode'], reminders: e.target.value === 'custom' && !notify.reminders.length ? [{ anchor: 'window_start', offsetMin: 0 }] : notify.reminders })}>
+                      <option value="default">Your defaults</option><option value="custom">Its own</option><option value="off">None</option>
+                    </select>
+                    {notify.mode === 'custom' && (
+                      <div className="row-flex">
+                        <select className="select auto" aria-label="When it opens" value={notify.reminders.find((r) => r.anchor === 'window_start')?.offsetMin ?? ''}
+                          onChange={(e) => setNotify({ ...notify, reminders: [...notify.reminders.filter((r) => r.anchor !== 'window_start'), ...(e.target.value === '' ? [] : [{ anchor: 'window_start' as const, offsetMin: Number(e.target.value) }])] })}>
+                          <option value="">Not when it opens</option>
+                          {[0, -5, -10, -15, -30, -60].map((m) => <option key={m} value={m}>{m === 0 ? 'When it opens' : `${-m} min before it opens`}</option>)}
+                        </select>
+                        <select className="select auto" aria-label="Before it closes" value={notify.reminders.find((r) => r.anchor === 'window_end')?.offsetMin ?? ''}
+                          onChange={(e) => setNotify({ ...notify, reminders: [...notify.reminders.filter((r) => r.anchor !== 'window_end'), ...(e.target.value === '' ? [] : [{ anchor: 'window_end' as const, offsetMin: Number(e.target.value) }])] })}>
+                          <option value="">Not before it closes</option>
+                          {[-15, -30, -60].map((m) => <option key={m} value={m}>{-m} min before it closes</option>)}
+                        </select>
+                      </div>
+                    )}
+                    {notify.mode !== 'off' && <label className="check small"><input type="checkbox" checked={notify.escalate} onChange={(e) => setNotify({ ...notify, escalate: e.target.checked })} />Escalate if it’s still not done</label>}
+                  </div>
                 </Field>
                 <Field label="Notes" htmlFor="r-notes" optional><textarea id="r-notes" className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
               </div>

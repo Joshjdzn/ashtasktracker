@@ -306,7 +306,7 @@ function actions(store: Store, toast: Toast) {
 
   // ── routines ────────────────────────────────────────────────────────────
 
-  type RoutineFieldChanges = Partial<Pick<Routine, 'title' | 'description' | 'groupId' | 'areaId' | 'projectId' | 'preset' | 'status' | 'priority' | 'necessity' | 'channel' | 'missedPolicy' | 'template' | 'estimateMin' | 'rank'>>;
+  type RoutineFieldChanges = Partial<Pick<Routine, 'title' | 'description' | 'groupId' | 'areaId' | 'projectId' | 'preset' | 'status' | 'priority' | 'necessity' | 'channel' | 'missedPolicy' | 'template' | 'estimateMin' | 'rank' | 'notify'>>;
   const routineBase = (r: Routine, changes: object) => Object.fromEntries(Object.keys(changes).map((k) => [k, (r as unknown as Record<string, unknown>)[k]]));
   const occ = (t: Task) => ({ routineRef: t.routineId!, key: t.occurrenceKey! });
   const slot = (t: Task) => (t.slotLabel ? ` (${t.slotLabel.toLowerCase()})` : '');

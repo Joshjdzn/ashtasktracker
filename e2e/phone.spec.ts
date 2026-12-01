@@ -9,7 +9,7 @@ async function noSidewaysScroll(page: Page) {
 test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) => {
   for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',
     '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new', '/routines', '/routines/new',
-    '/routines/new?preset=communication', '/communications']) {
+    '/routines/new?preset=communication', '/communications', '/focus', '/overview', '/review', '/waiting', '/notifications', '/settings/notifications']) {
     await page.goto(path);
     await expect(page.locator('h1')).toBeVisible();
     await noSidewaysScroll(page);

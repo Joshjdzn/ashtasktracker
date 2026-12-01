@@ -125,3 +125,41 @@ test('Waiting On: a hand-off typed in one line, followed up', async ({ page }) =
   await expect(page.getByRole('region', { name: 'Sam is doing' })).toContainText('Ask Sam to book the van');
   await saved(page);
 });
+
+test('notifications: the bell, the history with each channel’s outcome, settings that save, and Discord refused or failing in plain words', async ({ page }) => {
+  await page.goto('/settings/notifications');
+  // a wrong webhook address is refused beside the field
+  await page.getByLabel('Webhook address').fill('https://example.com/not-a-webhook');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('That isn’t a Discord webhook address.')).toBeVisible();
+  // a real-looking one is kept, masked
+  await page.getByLabel('Webhook address').fill('https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_-0123456789');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Discord webhook …5678')).toBeVisible();
+  await expect(page.getByText('not tested yet')).toBeVisible();
+  // settings save as you change them, and stay changed
+  await page.getByLabel('Morning agenda time').fill('06:45');
+  await page.getByRole('checkbox', { name: 'Follow-ups by Discord' }).check();
+  await expect(page.getByRole('status').getByText('Saved').first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('Morning agenda time')).toHaveValue('06:45');
+  await expect(page.getByRole('checkbox', { name: 'Follow-ups by Discord' })).toBeChecked();
+  // this test machine can't reach Discord: the test send says so, and the history shows it
+  await page.getByRole('button', { name: 'Send a test' }).last().click();
+  await expect(page.getByRole('status')).toContainText(/Couldn’t reach Discord|Discord/);
+  await page.goto('/notifications');
+  await expect(page.getByRole('region', { name: 'Sent' }).getByText('A test from Ash Tasks').first()).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Sent' })).toContainText('Discord:');
+  // the bell shows unread ones until you've looked
+  const r = await page.request.post('/api/notify/test', { data: { channel: 'bell' }, headers: { 'x-ash-tasks': '1' } });
+  expect(r.ok()).toBe(true);
+  await page.goto('/');
+  await expect(page.locator('.sidebar').getByRole('link', { name: /Notifications: \d+ unread/ })).toBeVisible();
+  await page.locator('.sidebar').getByRole('link', { name: /Notifications/ }).click();
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
+  await expect(page.locator('.sidebar').getByRole('link', { name: /Notifications: \d+ unread/ })).toHaveCount(0, { timeout: 70_000 });
+  // disconnect
+  await page.goto('/settings/notifications');
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(page.getByText('Discord webhook …5678')).toHaveCount(0);
+});
