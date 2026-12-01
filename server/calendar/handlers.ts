@@ -81,8 +81,9 @@ export const CALENDAR_HANDLERS: Pick<Handlers, CalendarOpType> = {
     const cal = await calendarFor(c, op.fields.calendarId);
     const t = await timesOf(c, op.fields, null);
     const row = await c.db.one<{ id: number }>(
-      `INSERT INTO events (user_id, calendar_id, client_key, title, description, location, all_day, start_at, end_at, start_date, end_date, tz, status, is_appointment)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true) RETURNING id`,
+      // an all-day appointment doesn't take the whole day's time (as in Google, it shows as free); a timed one does
+      `INSERT INTO events (user_id, calendar_id, client_key, title, description, location, all_day, start_at, end_at, start_date, end_date, tz, status, is_appointment, transparency)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, CASE WHEN $7 THEN 'transparent' ELSE 'opaque' END) RETURNING id`,
       [c.userId, cal, op.key, op.fields.title, op.fields.description ?? '', op.fields.location ?? '', t.all_day, t.start_at, t.end_at, t.start_date, t.end_date,
         t.tz ?? null, op.fields.status ?? 'confirmed']);
     await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'event', id: row!.id });
@@ -108,6 +109,7 @@ export const CALENDAR_HANDLERS: Pick<Handlers, CalendarOpType> = {
     if (ch.location !== undefined) values.location = ch.location;
     if (ch.status !== undefined) values.status = ch.status;
     if (['allDay', 'startAt', 'endAt', 'startDate', 'endDate', 'tz'].some((k) => k in ch)) Object.assign(values, await timesOf(c, ch, cur));
+    if (ch.allDay !== undefined && ch.allDay !== cur.allDay) values.transparency = ch.allDay ? 'transparent' : 'opaque';
     let touched = { tasks: [] as number[], links: [] as number[] };
     if (Object.keys(values).length) {
       await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'event', id, values });

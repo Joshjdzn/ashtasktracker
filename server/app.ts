@@ -22,7 +22,7 @@ import { setSessionCookie } from './routes/auth';
 import { lookupSession } from './auth/sessions';
 import { verifyToken } from './auth/tokens';
 import { sealer, type Sealer } from './crypto/seal';
-import type { Lookup } from './calendar/ics';
+import type { IcsNet } from './calendar/ics';
 import { registerAuth } from './routes/auth';
 import { registerMe } from './routes/me';
 import { registerTokens } from './routes/tokens';
@@ -42,8 +42,8 @@ export interface AppCtx {
   secureCookies: (req: FastifyRequest) => boolean;
   /** outbound HTTP (Google, calendar subscriptions): the real fetch, or a stand-in in tests */
   fetch: typeof fetch;
-  /** a host's addresses (checking a subscription's address is public): the system's DNS, or a stand-in in tests */
-  lookup?: Lookup;
+  /** fetching addresses you type in (calendar subscriptions): the system's DNS and a pinned socket, or stand-ins in tests */
+  net?: IcsNet;
 }
 
 /** Routes anyone may call, each with its reason. Everything else must call a guard. */
@@ -72,14 +72,14 @@ const SECURITY_HEADERS: Record<string, string> = {
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
 };
 
-export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean; fetch?: typeof fetch; lookup?: Lookup }): Promise<FastifyInstance & { routeList: string[] }> {
+export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean; fetch?: typeof fetch; net?: IcsNet }): Promise<FastifyInstance & { routeList: string[] }> {
   const { db, config } = opts;
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 1024 * 1024 }) as unknown as FastifyInstance & { routeList: string[] };
   const ctx: AppCtx = {
     db, config, now: opts.now ?? (() => new Date()), seal: sealer(config.sessionSecret, 'stored-secrets'),
     secureCookies: (req) => config.production || req.protocol === 'https',
     fetch: opts.fetch ?? ((...a) => fetch(...a)),
-    lookup: opts.lookup,
+    net: opts.net,
   };
 
   const routeList: string[] = [];

@@ -599,7 +599,7 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
         id: `k:${op.key}`, key: op.key, calendarId, externalId: null, recurringEventId: null, originalStart: null, title: f.title, description: f.description ?? '', location: f.location ?? '',
         allDay, startAt: allDay ? null : start, endAt: allDay ? null : f.endAt ?? (start ? new Date(Date.parse(start) + 3_600_000).toISOString() : null),
         startDate: allDay ? f.startDate ?? null : null, endDate: allDay ? f.endDate ?? (f.startDate ? addDays(f.startDate, 1) : null) : null, tz: f.tz ?? null,
-        status: f.status ?? 'confirmed', transparency: 'opaque', isAppointment: true, blockKey: null, htmlLink: null, deletedAt: null, updatedAt: at,
+        status: f.status ?? 'confirmed', transparency: allDay ? 'transparent' : 'opaque', isAppointment: true, blockKey: null, htmlLink: null, deletedAt: null, updatedAt: at,
       };
       d.events.set(String(e.id), e);
       d.keys.set(op.key, String(e.id));
@@ -611,7 +611,7 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       const ch = op.changes;
       const next: CalEvent = { ...e, updatedAt: at };
       for (const k of ['title', 'description', 'location', 'status', 'tz'] as const) if (ch[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = ch[k];
-      if (ch.allDay !== undefined) next.allDay = ch.allDay;
+      if (ch.allDay !== undefined) { if (ch.allDay !== e.allDay) next.transparency = ch.allDay ? 'transparent' : 'opaque'; next.allDay = ch.allDay; }
       if (next.allDay) {
         if (ch.startDate !== undefined) next.startDate = ch.startDate;
         if (ch.endDate !== undefined) next.endDate = ch.endDate;

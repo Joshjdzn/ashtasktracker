@@ -138,6 +138,7 @@ registerUndoable('event', {
     all_day: { read: 'all_day', label: 'all day' }, start_at: { read: 'start_at', label: 'the start' }, end_at: { read: 'end_at', label: 'the end' },
     start_date: { read: `to_char(start_date, 'YYYY-MM-DD')`, label: 'the first day' }, end_date: { read: `to_char(end_date, 'YYYY-MM-DD')`, label: 'the last day' },
     tz: { read: 'tz', label: 'the time zone' }, status: { read: 'status', label: 'the status' }, is_appointment: { read: 'is_appointment', label: 'whether it’s an appointment' },
+    transparency: { read: 'transparency', label: 'busy or free' },
   },
   linked: [['all_day', 'start_at', 'end_at', 'start_date', 'end_date', 'tz']],
 });

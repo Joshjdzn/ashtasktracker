@@ -689,7 +689,17 @@ R31). It starts with R28, R32 and R33 from Phase 5.
     downtime catch up without duplicates · a forced 410 resyncs without losing
     links.
 
-**Results (12/1, for your review).** Built and tested as below, on PGlite
+**Status: conditionally approved (12/1/2026).** You approved the
+implementation, the calendar architecture, the tests and the integration with
+tasks, recurrence, notifications and reviews, and the decisions on read-only
+external calendars, links that ask by default, keeping recorded time and the
+dedicated Ash Tasks calendar. The conditions, and where each stands: R37 (DNS
+rebinding) fixed before production use (done, below); the weekly review's
+calendar step browser-tested with a screenshot (done: `e2e/calendar.spec.ts`);
+Google stays *Beta* until R34; delivery of notifications stays open until
+checked in production (R38); R35 moves into Phase 7; R36 isn't built.
+
+**Results (12/1).** Built and tested as below, on PGlite
 and Postgres 16, desktop and phone, all against a stand-in for Google that
 follows its documented behaviour (`test/fake-google.ts`, also served to the
 browser tests by `e2e/fake-google-server.ts`). Google itself is **not yet
@@ -797,10 +807,11 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R31 | The weekly review's calendar step (next week's appointments) and suggestions step | Phase 5 brief | Phases 6 and 7 | Calendar step: **done** (*Next week on your calendar*: appointments, each day's load, flags, preparation; Phase 6 #8). Suggestions: Phase 7 |
 | R32 | Starter templates (moving, a trip, monthly finances) offered when you have none | Phase 5 | Phase 6 (start) | **Done** (approved 12/1): eight starters (moving home, a room or studio, a trip, monthly finances, annual admin, home maintenance, an event, a general project) in `shared/templates/starters.ts`, with no people or fields; looked at on their own page and copied into your templates only when you choose *Add to my templates*; no project is made. `test/starters.test.ts` (each plans cleanly from a month end and across a clock change), `e2e/studio.spec.ts` |
 | R33 | Off-site attachment files are never deleted from the bucket: a file you remove (and its local content, once no kept snapshot needs it) stays there, encrypted under a name that gives nothing away. Proposed: delete the off-site copy once no off-site snapshot could need it, which needs the app to know your bucket's snapshot retention | Phase 5 | Phase 6 (start) | **Done** (approved 12/1): Ash Tasks keeps off-site snapshots for `BACKUP_OFFSITE_RETENTION_DAYS` (90) and deletes a file only when no attachment (trash included), kept snapshot here or in the bucket (read back, not assumed), recent upload or backup or restore in progress needs it, and only after 7 more days; otherwise it keeps everything and records why. Dry run, audit (`offsite_cleanup_runs`), retries; Settings → Backups shows the policy, the last run and a preview. `test/offsite-cleanup.test.ts` (shared content, trash, local and off-site snapshots, retention changes, failed deletions, a backup or restore in progress or begun mid-run, unreadable snapshots, a failed listing). The real bucket run is R29. |
-| R34 | Google Calendar's real-account checklist (Phase 6 #11): counts match for 30 days, edits arrive within 2 minutes with push and 10 with polling, one repeat moved moves only its links, *ask* asks once per move, blocks round-trip, revoked access shows *Reconnect* within one cycle, two hours of downtime catch up without duplicates, a forced 410 keeps every link | Phase 6 | When you deploy | **Open**: needs your Google Cloud OAuth client (setup.md), `PUBLIC_URL` over https for push, and your account. Google is labelled *Beta* until it's recorded. |
-| R35 | A project's "deadline at risk" from capacity (R25's fixed rule stays meanwhile) | Phase 4 (R25) | Phase 7 (with rescheduling suggestions) | Open: capacity now exists per day (Phase 6); turning it into a project-level warning belongs with Phase 7's suggestions |
-| R36 | Changing your real Google appointments from here (the `calendar.events` scope) | Phase 6 brief ("without explicit authorization") | Not planned | **Not offered** (D55): Ash Tasks only reads them; ask if you'd like it as an opt-in |
-| R37 | Calendar subscriptions: pin the checked address for the connection (DNS rebinding), and accept addresses that need a sign-in | Phase 6 | Phase 8 (security review) | Open: today the host is checked before fetching and at each redirect; the address is one you entered |
+| R34 | Google Calendar's real-account checklist (Phase 6 #11): counts match for 30 days, edits arrive within 2 minutes with push and 10 with polling, one repeat moved moves only its links, *ask* asks once per move, blocks round-trip, revoked access shows *Reconnect* within one cycle, two hours of downtime catch up without duplicates, a forced 410 keeps every link | Phase 6 | When you deploy | **Open**: needs your Google Cloud OAuth client (setup.md), `PUBLIC_URL` over https for push, and your account. Google is labelled *Beta* until it's recorded (your decision 12/1). |
+| R35 | A project's "deadline at risk" from capacity (R25's fixed rule stays meanwhile) | Phase 4 (R25) | Phase 7 | **Approved for Phase 7 (12/1).** In progress (Phase 7) |
+| R36 | Changing your real Google appointments from here (the `calendar.events` scope) | Phase 6 brief ("without explicit authorization") | Not planned | **Not now (your decision 12/1)** (D55): Ash Tasks only reads them |
+| R37 | Calendar subscriptions: pin the checked address for the connection (DNS rebinding) | Phase 6 | Before production (your decision 12/1) | **Done**: `server/net/safe-fetch.ts` resolves once per hop, refuses any non-public answer (private, reserved, documentation and IPv6 forms that carry them, including hex-mapped `::ffff:7f00:1`, which the earlier check missed), connects to exactly the checked address while TLS verifies the host's name, checks each redirect the same way (three at most), and limits size (5 MB) and time (20 s). `test/safe-fetch.test.ts`: a DNS server that changes its answer, a rebinding through a redirect, mixed answers, disguised addresses, redirect tricks, oversize and stalled answers, and a real TLS socket (pinned address used, a later DNS answer ignored, the wrong name refused). Addresses that need a sign-in aren't supported. |
+| R38 | Notifications actually delivered in production (bell, push, Discord): calendar reminders, appointment-change notices, and from Phase 7 suggestions and the daily briefing | Phase 6 | When you deploy (with R15) | **Open (your decision 12/1)**: planned and de-duplicated in tests; delivery is checked only on the real service and devices |
 
 ## 5. What's verified where
 

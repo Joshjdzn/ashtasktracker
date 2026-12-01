@@ -143,6 +143,7 @@ server/
                         If-Match, found by marker before made), ics.ts (reading ICS, safe fetching, subscriptions, your feed)
   notify/               engine.ts (planUser, dispatchUser, notifyUser: §12), webpush.ts (RFC 8291 encryption,
                         RFC 8292 VAPID, the push-service allowlist), discord.ts, settings.ts (load and save, sealed webhook)
+  net/safe-fetch.ts     fetching an address someone typed in: public addresses only, the socket pinned to the checked one (R37)
   activity/             record.ts (history in batches, diff), undo.ts (writeWithHistory, conflict-safe undoBatch; EntitySpec)
   tasks/                load.ts (records as the API sends them; resolveRef for "k:<key>" references),
                         specs.ts (each entity's history spec; resolveInstants)
@@ -500,12 +501,14 @@ prevented; suggested moves and open slots happen only when you press them.
 **ICS** (`server/calendar/ics.ts`, `routes/calendar.ts`): your private feed
 (`GET /ics/<secret>.ics`: open tasks with a day, deadlines, blocks and
 appointments made here; only the secret's hash is kept; a new one turns the old
-off) and read-only subscriptions (fetched hourly from public https addresses
-only, every resolved address and redirect checked, 5 MB at most; repeats read
-with the routine engine's `fromRRule` and `scheduleDates`). Known limit: the
-address check and the connection are separate lookups, so a hostile DNS server
-could answer differently the second time (DNS rebinding); the address is one
-you entered.
+off) and read-only subscriptions (fetched hourly; repeats read with the
+routine engine's `fromRRule` and `scheduleDates`). Fetching an address you
+typed goes through `server/net/safe-fetch.ts` (R37): https only; the host
+resolved once per hop and every answer checked (private, reserved and
+documentation ranges, and IPv6 forms that carry them, are refused); the socket
+pinned to exactly the checked address while TLS verifies the host's name, so a
+second DNS answer is never used (no DNS rebinding); each redirect checked the
+same way, three at most; 5 MB and 20 seconds at most.
 
 ## 12. Notifications (Phase 3)
 

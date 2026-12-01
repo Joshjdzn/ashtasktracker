@@ -71,7 +71,7 @@ export function registerCalendar(app: FastifyInstance, ctx: AppCtx) {
 
   // ── subscriptions to other calendars ──
 
-  const deps = () => ({ db: ctx.db, seal: ctx.seal, fetch: ctx.fetch, lookup: ctx.lookup, now: ctx.now });
+  const deps = () => ({ db: ctx.db, seal: ctx.seal, net: ctx.net, now: ctx.now });
   const ownSub = async (userId: number, id: string) => {
     const cal = await ctx.db.one<{ id: number; user_id: number; ics_url_sealed: string }>(
       `SELECT id, user_id, ics_url_sealed FROM calendars WHERE id = $1 AND user_id = $2 AND source = 'ics' AND deleted_at IS NULL`, [Number(id) || 0, userId]);
@@ -86,7 +86,7 @@ export function registerCalendar(app: FastifyInstance, ctx: AppCtx) {
     let url: string;
     try {
       url = icsAddress(b.url).href;
-      await fetchIcs(url, deps());
+      await fetchIcs(url, ctx.net);
     } catch (err) {
       if (err instanceof IcsError) throw badRequest(err.message, { url: err.message });
       throw err;

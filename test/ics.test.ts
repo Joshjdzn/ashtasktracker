@@ -1,15 +1,14 @@
 // ICS both ways: reading other calendars (folded lines, escapes, zones —
 // including Outlook's names — all-day and floating times, repeats with COUNT,
 // UNTIL, EXDATE and changed or cancelled repeats, across a clock change),
-// fetching an address safely (https, public addresses only, redirects checked,
-// size capped), subscriptions through the API (a re-run writes nothing, a
+// fetching a calendar (the address checks are test/safe-fetch.test.ts), subscriptions through the API (a re-run writes nothing, a
 // changed event moves the tasks tied to it, one account never reaches
 // another's), and your private feed (only to its secret; a new one turns the
 // old one off).
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { IcsError, buildFeed, fetchIcs, icsRows, isPublicIp, parseIcs, syncIcsAll, type Lookup } from '../server/calendar/ics';
+import { IcsError, buildFeed, fetchIcs, icsRows, isPublicIp, parseIcs, syncIcsAll, type IcsNet } from '../server/calendar/ics';
 import { runOps } from '../server/ops/run';
 import { loadEvents, loadLinks } from '../server/calendar/load';
 import { loadTasks } from '../server/tasks/load';
@@ -69,27 +68,17 @@ describe('reading a calendar', () => {
   });
 });
 
-describe('fetching an address safely', () => {
-  const publicHost: Lookup = async () => [{ address: '93.184.216.34' }];
-  const ok = (body: string) => (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+describe('fetching a calendar', () => {
+  // the address checks themselves (private networks, DNS rebinding, redirects, limits) are in test/safe-fetch.test.ts
+  const net = (body: string): IcsNet => ({ resolve: async () => ['93.184.216.34'], connect: async () => ({ status: 200, headers: {}, body: (async function* () { yield Buffer.from(body); })(), close: () => undefined }) });
 
-  it('public addresses only: not this machine, its network, link-local or private v6, however it’s written', () => {
-    for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::'])
-      expect(isPublicIp(ip), ip).toBe(false);
-    for (const ip of ['93.184.216.34', '8.8.8.8', '2606:4700:4700::1111']) expect(isPublicIp(ip), ip).toBe(true);
-  });
-
-  it('https only; a private host, a redirect to one, an oversize answer or something that isn’t a calendar is refused', async () => {
-    await expect(fetchIcs('http://calendar.example.com/a.ics', { fetch: ok(ics()), lookup: publicHost })).rejects.toThrow(/https/);
-    await expect(fetchIcs('https://127.0.0.1/a.ics', { fetch: ok(ics()) })).rejects.toThrow(/private network/);
-    await expect(fetchIcs('https://intranet.example.com/a.ics', { fetch: ok(ics()), lookup: async () => [{ address: '10.0.0.5' }] })).rejects.toThrow(/private network/);
-    await expect(fetchIcs('https://calendar.example.com/a.ics', { fetch: ok(ics()), lookup: async () => [{ address: '93.184.216.34' }, { address: '127.0.0.1' }] })).rejects.toThrow(/private network/);
-    const redirect = (async () => new Response(null, { status: 302, headers: { location: 'https://169.254.169.254/latest/meta-data' } })) as unknown as typeof fetch;
-    await expect(fetchIcs('https://calendar.example.com/a.ics', { fetch: redirect, lookup: publicHost })).rejects.toThrow(/private network/);
-    await expect(fetchIcs('https://calendar.example.com/a.ics', { fetch: ok('x'.repeat(6 * 1024 * 1024)), lookup: publicHost })).rejects.toThrow(/over 5 MB/);
-    await expect(fetchIcs('https://calendar.example.com/a.ics', { fetch: ok('<html>sign in</html>'), lookup: publicHost })).rejects.toThrow(/didn’t send a calendar/);
-    await expect(fetchIcs('https://user:pw@calendar.example.com/a.ics', { fetch: ok(ics()), lookup: publicHost })).rejects.toBeInstanceOf(IcsError);
-    expect(await fetchIcs('webcal://calendar.example.com/a.ics', { fetch: ok(ics()), lookup: publicHost })).toContain('BEGIN:VCALENDAR');
+  it('webcal is https; a private address, or something that isn’t a calendar, is refused with a plain reason', async () => {
+    expect(await fetchIcs('webcal://calendar.example.com/a.ics', net(ics()))).toContain('BEGIN:VCALENDAR');
+    await expect(fetchIcs('http://calendar.example.com/a.ics', net(ics()))).rejects.toThrow(/https/);
+    await expect(fetchIcs('https://127.0.0.1/a.ics', net(ics()))).rejects.toThrow(/private network/);
+    await expect(fetchIcs('https://calendar.example.com/a.ics', net('<html>sign in</html>'))).rejects.toThrow(/didn’t send a calendar/);
+    await expect(fetchIcs('https://user:pw@calendar.example.com/a.ics', net(ics()))).rejects.toBeInstanceOf(IcsError);
+    expect(isPublicIp('::ffff:7f00:1')).toBe(false);
   });
 });
 
@@ -100,17 +89,20 @@ describe('subscriptions and your feed, through the API', () => {
     vevent(['UID:play@school', 'SUMMARY:School play', 'DTSTART;TZID=America/New_York:20270318T180000', 'DTEND;TZID=America/New_York:20270318T200000']),
   );
   const fetched: string[] = [];
-  const fakeFetch = (async (input: string | URL | Request) => { fetched.push(String(input)); return new Response(school, { status: 200 }); }) as unknown as typeof fetch;
+  const net: IcsNet = {
+    resolve: async () => ['93.184.216.34'],
+    connect: async (url) => { fetched.push(url.href); return { status: 200, headers: {}, body: (async function* () { yield Buffer.from(school); })(), close: () => undefined }; },
+  };
   let t: Awaited<ReturnType<typeof testApp>>;
   let cookie: string;
   let userId: number;
   beforeAll(async () => {
-    t = await testApp({ clock, fetch: fakeFetch, lookup: async () => [{ address: '93.184.216.34' }] });
+    t = await testApp({ clock, net });
     userId = (await t.db.one<{ id: number }>(`SELECT id FROM users`))!.id;
     ({ cookie } = await signInFully(t));
   });
   afterAll(async () => { await t.app.close(); await t.db.close(); });
-  const deps = () => ({ db: t.db, seal: sealer(t.config.sessionSecret, 'stored-secrets'), fetch: fakeFetch, lookup: async () => [{ address: '93.184.216.34' }], now: clock.now });
+  const deps = () => ({ db: t.db, seal: sealer(t.config.sessionSecret, 'stored-secrets'), net, now: clock.now });
 
   it('subscribing checks the address first, keeps it sealed, and brings its events in; a private address is refused', async () => {
     const bad = await call(t.app, { url: '/api/calendar/subscriptions', body: { name: 'Router', url: 'https://192.168.1.1/cal.ics' }, cookie });

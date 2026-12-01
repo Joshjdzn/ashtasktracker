@@ -141,8 +141,8 @@ export const googleJob: Job = {
 export const icsJob: Job = {
   name: 'ics',
   period: everyMinute(),
-  async run({ db, config, now, fetch: f, lookup }) {
-    const r = await syncIcsAll({ db, now, fetch: f ?? ((...a) => fetch(...a)), lookup, seal: sealer(config.sessionSecret, 'stored-secrets') });
+  async run({ db, config, now, net }) {
+    const r = await syncIcsAll({ db, now, net, seal: sealer(config.sessionSecret, 'stored-secrets') });
     return { status: r.calendars ? 'ok' : 'skipped', detail: r };
   },
 };

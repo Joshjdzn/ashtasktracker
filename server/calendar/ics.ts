@@ -8,15 +8,14 @@
 //     fetched every hour, their events kept like Google's, repeats expanded by
 //     the same engine routines use (shared/recurrence), in the same window.
 //
-// Fetching an address you give is careful: https only (webcal: is https),
-// public addresses only (the host's every address is checked, and again at
-// each redirect, so the server can't be pointed at itself or its network),
-// 5 MB at most, 20 seconds at most. The address is sealed at rest, since such
+// Fetching an address you give is careful (server/net/safe-fetch.ts): https
+// only (webcal: is https), public addresses only, the connection pinned to
+// the address that was checked (so a second DNS answer can't redirect it),
+// redirects checked the same way, 5 MB and 20 seconds at most. The address is sealed at rest, since such
 // addresses often carry a secret of their own.
 
 import { createHash } from 'node:crypto';
-import { lookup as dnsLookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { type Connect, type Resolve, SafeFetchError, checkedUrl, safeGet } from '../net/safe-fetch';
 import type { Db } from '../db/db';
 import type { Sealer } from '../crypto/seal';
 import { addDays, type CivilDate, daysBetween, isRealDate } from '../../shared/time/civil';
@@ -192,79 +191,31 @@ export function icsRows(events: IcsEvent[], from: Date, to: Date, zone: string):
   return { rows: [...rows.values()], unsupported };
 }
 
-// ── fetching an address safely ──
+// ── fetching an address safely (server/net/safe-fetch.ts: public https only, pinned to the checked address) ──
 
-const MAX_BYTES = 5 * 1024 * 1024;
-export type Lookup = (host: string) => Promise<{ address: string }[]>;
-const systemLookup: Lookup = (host) => dnsLookup(host, { all: true, verbatim: true });
-
-/** A public internet address (not this machine, its network, link-local, carrier NAT, multicast or reserved ranges). */
-export function isPublicIp(ip: string): boolean {
-  if (isIP(ip) === 4) {
-    const [a, b] = ip.split('.').map(Number) as [number, number];
-    return !(a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32)
-      || (a === 192 && (b === 168 || (b === 0 && ip.startsWith('192.0.0.')))) || (a === 198 && (b === 18 || b === 19)) || a >= 224);
-  }
-  if (isIP(ip) === 6) {
-    const v = ip.toLowerCase();
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
-    if (mapped) return isPublicIp(mapped[1]!);
-    return !(v === '::' || v === '::1' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || /^ff/.test(v) || v.startsWith('64:ff9b:') || v.startsWith('100::') || v.startsWith('2001:db8'));
-  }
-  return false;
-}
+export { isPublicIp } from '../net/safe-fetch';
+/** The network, for tests only: a resolver and a connection to stand in for DNS and the socket. */
+export interface IcsNet { resolve?: Resolve; connect?: Connect; allow?: (ip: string) => boolean }
 
 export function icsAddress(input: string): URL {
-  let u: URL;
-  try { u = new URL(input.trim().replace(/^webcals?:\/\//i, 'https://')); } catch { throw new IcsError('That isn’t a web address.'); }
-  if (u.protocol !== 'https:') throw new IcsError('Use an https:// (or webcal://) address.');
-  if (u.username || u.password) throw new IcsError('Use an address without a name and password in it.');
-  return u;
+  try { return checkedUrl(input); } catch (err) { throw err instanceof SafeFetchError ? new IcsError(err.message) : err; }
 }
 
-async function checkHost(u: URL, lookup: Lookup) {
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  const addrs = isIP(host) ? [host] : (await lookup(host).catch(() => { throw new IcsError('That address’s server couldn’t be found.'); })).map((a) => a.address);
-  if (!addrs.length || !addrs.every(isPublicIp)) throw new IcsError('That address points at a private network, which Ash Tasks won’t fetch.');
-}
-
-/** Fetch a calendar from an address: https, public, at most 5 MB, redirects checked the same way. */
-export async function fetchIcs(address: string, deps: { fetch: typeof fetch; lookup?: Lookup }): Promise<string> {
-  let u = icsAddress(address);
-  for (let hop = 0; hop < 4; hop++) {
-    await checkHost(u, deps.lookup ?? systemLookup);
-    let res: Response;
-    try {
-      res = await deps.fetch(u.href, { redirect: 'manual', headers: { accept: 'text/calendar, */*;q=0.5' }, signal: AbortSignal.timeout(20_000) });
-    } catch { throw new IcsError('That address didn’t answer.'); }
-    if (res.status >= 300 && res.status < 400) {
-      const to = res.headers.get('location');
-      if (!to) throw new IcsError('That address sent Ash Tasks somewhere it didn’t say.');
-      u = icsAddress(new URL(to, u).href);
-      continue;
-    }
-    if (!res.ok) throw new IcsError(`That address answered ${res.status}${res.status === 404 ? ' (not found)' : res.status === 401 || res.status === 403 ? ' (it needs a sign-in Ash Tasks doesn’t have)' : ''}.`);
-    const reader = res.body?.getReader();
-    if (!reader) throw new IcsError('That address sent nothing.');
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > MAX_BYTES) { await reader.cancel(); throw new IcsError('That calendar is over 5 MB, too big to keep in step.'); }
-      chunks.push(value);
-    }
-    const text = Buffer.concat(chunks).toString('utf8');
-    if (!/BEGIN:VCALENDAR/i.test(text)) throw new IcsError('That address didn’t send a calendar (an ICS file).');
-    return text;
+/** Fetch a calendar from an address: https, public, pinned, at most 5 MB and 20 seconds, redirects checked the same way. */
+export async function fetchIcs(address: string, net: IcsNet = {}): Promise<string> {
+  let text: string;
+  try {
+    text = await safeGet(address, { ...net, accept: 'text/calendar, */*;q=0.5', maxBytes: 5 * 1024 * 1024, timeoutMs: 20_000, maxRedirects: 3 });
+  } catch (err) {
+    throw err instanceof SafeFetchError ? new IcsError(err.message) : err;
   }
-  throw new IcsError('That address redirected too many times.');
+  if (!/BEGIN:VCALENDAR/i.test(text)) throw new IcsError('That address didn’t send a calendar (an ICS file).');
+  return text;
 }
 
 // ── keeping a subscription in step ──
 
-export interface IcsDeps { db: Db; seal: Sealer; fetch: typeof fetch; lookup?: Lookup; now: () => Date }
+export interface IcsDeps { db: Db; seal: Sealer; net?: IcsNet; now: () => Date }
 export const ICS_REFRESH_MINUTES = 60;
 const DAY = 86_400_000;
 
@@ -272,7 +223,7 @@ const DAY = 86_400_000;
 export async function refreshIcs(d: IcsDeps, cal: { id: number; user_id: number; ics_url_sealed: string }): Promise<{ changed: number[]; unsupported: number }> {
   const now = d.now();
   const zone = (await d.db.one<{ tz: string }>(`SELECT current_tz AS tz FROM users WHERE id = $1`, [cal.user_id]))!.tz;
-  const text = await fetchIcs(d.seal.unseal(cal.ics_url_sealed), d);
+  const text = await fetchIcs(d.seal.unseal(cal.ics_url_sealed), d.net);
   const from = new Date(now.getTime() - 90 * DAY), to = new Date(now.getTime() + 400 * DAY);
   const { rows, unsupported } = icsRows(parseIcs(text), from, to, zone);
   const changed: number[] = [];

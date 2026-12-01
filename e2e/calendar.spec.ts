@@ -20,7 +20,7 @@ const PX = 48 / 60;
 
 async function ops(page: Page, ...list: Record<string, unknown>[]) {
   const r = await page.request.post('/api/ops', { data: { ops: list.map((o) => ({ id: randomUUID(), ...o })) }, headers: { [CSRF_HEADER]: '1' } });
-  const j = await r.json() as { results: { ok: boolean; tasks?: { id: number }[]; error?: unknown }[] };
+  const j = await r.json() as { results: { ok: boolean; tasks?: { id: number }[]; events?: { id: number }[]; error?: unknown }[] };
   for (const x of j.results) expect(x.ok, JSON.stringify(x.error)).toBe(true);
   return j.results;
 }
@@ -222,4 +222,22 @@ test('readable offline from this device’s copy; the calendar in Today, the Ove
   await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Month' }).click();
   await expect(page.getByRole('grid', { name: 'Month' }).getByRole('button', { name: /^Appointment: Dentist/ })).toBeVisible();
   await context.setOffline(false);
+});
+
+test('the weekly review’s calendar step: next week’s appointments, each day’s load, and the preparation still to do', async ({ page }) => {
+  const day = addDays(today(), 3);
+  const [ev] = await ops(page, { type: 'event.create', key: randomUUID(), fields: { title: 'Boiler service', allDay: true, startDate: day, endDate: addDays(day, 1), tz: ZONE } });
+  const [t] = await ops(page, { type: 'task.create', key: randomUUID(), fields: { title: 'Clear the cupboard under the stairs', estimateMin: 30 } });
+  await ops(page, { type: 'link.create', key: randomUUID(), taskRef: t!.tasks![0]!.id, eventRef: ev!.events![0]!.id,
+    fields: { relation: 'prep', offset: { kind: 'local', days: -1, time: null }, moves: ['deadline'], onMove: 'ask' }, apply: true });
+  await page.goto('/review/week');
+  await expect(page.getByRole('heading', { name: 'Weekly review', level: 1 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Steps' }).getByRole('button', { name: /Next week on your calendar/ }).click();
+  const step = page.locator('main').getByRole('region', { name: 'Next week on your calendar' });
+  await expect(step).toContainText('Boiler service');
+  await expect(step).toContainText('Preparation for the week’s appointments');
+  await expect(step).toContainText('Clear the cupboard under the stairs');
+  await expect(step.locator('.cal-load').first()).toBeVisible();
+  await expect(step.getByRole('link', { name: 'Open the week' })).toHaveAttribute('href', new RegExp(`view=week&date=${addDays(today(), 1)}`));
+  await page.screenshot({ path: 'test-results/weekly-review-calendar.png', fullPage: true });
 });
