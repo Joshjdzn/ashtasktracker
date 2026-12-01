@@ -25,6 +25,7 @@ type O<K extends RoutineOpType> = Extract<Op, { type: K }>;
 const COLUMN: Record<string, string> = {
   title: 'title', description: 'description', groupId: 'group_id', areaId: 'area_id', projectId: 'project_id', preset: 'preset', status: 'status',
   priority: 'priority', necessity: 'necessity', channel: 'channel', missedPolicy: 'missed_policy', template: 'template', estimateMin: 'estimate_min', rank: 'rank', notify: 'notify',
+  personId: 'person_id', prepFor: 'prep_for', originDate: 'origin_date',
 };
 
 /** Routine changes as column values, references resolved (and checked to be yours). */
@@ -36,6 +37,8 @@ async function routineColumns(c: OpCtx, changes: O<'routine.update'>['changes'])
     if (k === 'groupId') out.group_id = await resolveRoutineRef(c.db, c.userId, 'routine_groups', v as Ref);
     else if (k === 'areaId') out.area_id = await resolveRef(c.db, c.userId, 'areas', v as Ref);
     else if (k === 'projectId') out.project_id = await resolveRef(c.db, c.userId, 'projects', v as Ref);
+    else if (k === 'personId') out.person_id = await resolveRef(c.db, c.userId, 'people', v as Ref);
+    else if (k === 'prepFor') out.prep_for = await resolveRoutineRef(c.db, c.userId, 'routines', v as Ref);
     else if (k === 'template') {
       const t = v as NonNullable<O<'routine.update'>['changes']['template']>;
       const people = [];
@@ -309,12 +312,18 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
 
   async 'routine.delete'(c, op) {
     const id = await resolveRoutineRef(c.db, c.userId, 'routines', op.ref);
-    await c.db.query(`UPDATE routines SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL`, [id]);
-    await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine', entityId: id, action: 'deleted' });
-    // what's still open goes with it; history (done, skipped, missed) stays
-    const open = await c.db.query<{ id: number }>(`UPDATE tasks SET deleted_at = now() WHERE routine_id = $1 AND completed_at IS NULL AND deleted_at IS NULL RETURNING id`, [id]);
-    for (const o of open) await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', entityId: o.id, action: 'deleted' });
-    return { routines: await routinesOut(c, [id]), tasks: open.length ? await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [open.map((o) => o.id)]) : undefined };
+    // an important date's prep routine (buy a gift) goes with it, in the same Undo
+    const preps = await c.db.query<{ id: number }>(`SELECT id FROM routines WHERE user_id = $1 AND prep_for = $2 AND deleted_at IS NULL`, [c.userId, id]);
+    const ids = [id, ...preps.map((p) => Number(p.id))];
+    const gone: number[] = [];
+    for (const rid of ids) {
+      const did = await c.db.query(`UPDATE routines SET deleted_at = now() WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id`, [rid, c.userId]);
+      if (did.length) await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine', entityId: rid, action: 'deleted' });
+      // what's still open goes with it; history (done, skipped, missed) stays
+      const open = await c.db.query<{ id: number }>(`UPDATE tasks SET deleted_at = now() WHERE routine_id = $1 AND completed_at IS NULL AND deleted_at IS NULL RETURNING id`, [rid]);
+      for (const o of open) { await record(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', entityId: o.id, action: 'deleted' }); gone.push(o.id); }
+    }
+    return { routines: await routinesOut(c, ids), tasks: gone.length ? await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [gone]) : undefined };
   },
 
   async 'group.create'(c, op) {

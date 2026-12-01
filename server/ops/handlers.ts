@@ -25,7 +25,7 @@ const COLUMN: Partial<Record<keyof TaskChanges, string>> = {
   scheduledDate: 'scheduled_date', scheduledTime: 'scheduled_time', durationMin: 'duration_min',
   deadlineDate: 'deadline_date', deadlineTime: 'deadline_time', availableDate: 'available_date', availableTime: 'available_time',
   estimateMin: 'estimate_min', waitingFor: 'waiting_for', rank: 'rank',
-  expectedBy: 'expected_by', followUpDate: 'follow_up_date', followUpEveryDays: 'follow_up_every_days', notify: 'notify',
+  expectedBy: 'expected_by', followUpDate: 'follow_up_date', followUpEveryDays: 'follow_up_every_days', notify: 'notify', kind: 'kind',
 };
 
 /** A field's value in comparable form: references resolved to ids, lists sorted. */
@@ -121,6 +121,7 @@ export async function createTask(c: OpCtx, key: string, fields: TaskChanges, sou
 export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, base: Record<string, unknown>, opts: { completeSubtasks?: boolean } = {}): Promise<{ conflicts: Conflict[]; touched: number[] }> {
   const current = await loadTask(c.db, c.userId, id);
   if (current.deletedAt) throw badRequest('That task is in the trash. Restore it first.');
+  if (changes.kind !== undefined && current.kind === 'occurrence') throw badRequest('A routine’s occurrence can’t become a milestone. Keep it as a task first.');
   const apply: TaskChanges = {};
   const conflicts: Conflict[] = [];
   for (const [field, mine] of Object.entries(changes) as [keyof TaskChanges, unknown][]) {
@@ -183,10 +184,12 @@ async function softDeleteTasks(c: OpCtx, ids: number[]): Promise<number[]> {
 export type Handlers = { [K in Op['type']]: (c: OpCtx, op: Extract<Op, { type: K }>) => Promise<Result> };
 /** The ops server/routines/handlers.ts answers. */
 export type RoutineOpType = Extract<Op['type'], `routine.${string}` | `group.${string}` | `pause.${string}` | 'occurrence.act' | 'progress.add' | `timer.${string}` | 'time.add'>;
+/** The ops server/people/handlers.ts answers: notes, Nudge, area reviews. */
+export type PeopleOpType = Extract<Op['type'], `note.${string}` | 'task.followedUp' | 'area.reviewed'>;
 
 export const taskResult = async (c: OpCtx, ids: number[]): Promise<Result> => ({ tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) });
 
-export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
+export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
   async 'task.create'(c, op) {
     const id = await createTask(c, op.key, op.fields, 'quick_add');
     return taskResult(c, [id]);
@@ -304,11 +307,12 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
     const [cur] = await loadProjects(c.db, c.userId, 'id = $2', [id]);
     for (const [k, mine] of Object.entries(op.changes)) {
       const theirs = (cur as unknown as Record<string, unknown>)[k];
-      if (k !== 'areaId' && sameValue(theirs, mine)) continue;
+      if (k !== 'areaId' && k !== 'archived' && sameValue(theirs, mine)) continue;
       if (k in op.base && !sameValue(op.base[k], theirs)) { conflicts.push({ field: `project.${k}`, mine, theirs }); continue; }
       if (k === 'areaId') values.area_id = mine == null ? null : await resolveRef(c.db, c.userId, 'areas', mine as Ref);
       else if (k === 'deadlineDate') values.deadline_date = mine;
       else if (k === 'status') { values.status = mine; values.completed_at = mine === 'done' ? c.now.toISOString() : null; }
+      else if (k === 'archived') { if (!!cur?.archivedAt !== mine) values.archived_at = mine ? c.now.toISOString() : null; }
       else values[k] = mine;
     }
     if (Object.keys(values).length) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'project', id, values });
@@ -352,17 +356,18 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
     let row = await c.db.one<{ id: number }>(`SELECT id FROM areas WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
     if (!row) {
       const last = await c.db.one<{ rank: string | null }>(`SELECT max(rank) AS rank FROM areas WHERE user_id = $1`, [c.userId]);
-      row = await c.db.one<{ id: number }>(`INSERT INTO areas (user_id, client_key, name, color, rank) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-        [c.userId, op.key, op.fields.name ?? 'Area', op.fields.color ?? '#9D89EF', op.fields.rank ?? rankBetween(last?.rank ?? null, null)]);
+      row = await c.db.one<{ id: number }>(`INSERT INTO areas (user_id, client_key, name, color, rank, standard, review_every_days) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [c.userId, op.key, op.fields.name ?? 'Area', op.fields.color ?? '#9D89EF', op.fields.rank ?? rankBetween(last?.rank ?? null, null), op.fields.standard ?? '', op.fields.reviewEveryDays ?? null]);
       await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'area', id: row!.id });
     }
     return { areas: await loadAreas(c.db, c.userId, 'id = $2', [row!.id]) };
   },
   async 'area.update'(c, op) {
     const id = await resolveRef(c.db, c.userId, 'areas', op.ref);
-    const { archived, ...rest } = op.changes;
+    const { archived, reviewEveryDays, ...rest } = op.changes;
     const values: Fields = { ...rest };
     if (archived !== undefined) values.archived_at = archived ? c.now.toISOString() : null;
+    if (reviewEveryDays !== undefined) values.review_every_days = reviewEveryDays;
     await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'area', id, values });
     return { areas: await loadAreas(c.db, c.userId, 'id = $2', [id]) };
   },
@@ -375,8 +380,9 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
   async 'person.create'(c, op) {
     let row = await c.db.one<{ id: number }>(`SELECT id FROM people WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
     if (!row) {
-      row = await c.db.one<{ id: number }>(`INSERT INTO people (user_id, client_key, name, relationship, preferred_channel) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-        [c.userId, op.key, op.fields.name ?? 'Someone', op.fields.relationship ?? '', op.fields.preferredChannel ?? null]);
+      row = await c.db.one<{ id: number }>(
+        `INSERT INTO people (user_id, client_key, name, relationship, preferred_channel, category, notes, keep_in_touch_days) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [c.userId, op.key, op.fields.name ?? 'Someone', op.fields.relationship ?? '', op.fields.preferredChannel ?? null, op.fields.category ?? null, op.fields.about ?? '', op.fields.keepInTouchDays ?? null]);
       await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'person', id: row!.id });
     }
     return { people: await loadPeople(c.db, c.userId, 'id = $2', [row!.id]) };
@@ -387,6 +393,11 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
     if (op.changes.name !== undefined) values.name = op.changes.name;
     if (op.changes.relationship !== undefined) values.relationship = op.changes.relationship;
     if (op.changes.preferredChannel !== undefined) values.preferred_channel = op.changes.preferredChannel;
+    if (op.changes.category !== undefined) values.category = op.changes.category;
+    if (op.changes.about !== undefined) values.notes = op.changes.about;
+    if (op.changes.keepInTouchDays !== undefined) values.keep_in_touch_days = op.changes.keepInTouchDays;
+    if (op.changes.archived !== undefined) values.archived_at = op.changes.archived ? c.now.toISOString() : null;
+    if (values.archived_at !== undefined && (await c.db.one<{ self: boolean }>(`SELECT is_self AS self FROM people WHERE id = $1`, [id]))?.self) throw badRequest('You can’t archive yourself.');
     await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'person', id, values });
     return { people: await loadPeople(c.db, c.userId, 'id = $2', [id]) };
   },

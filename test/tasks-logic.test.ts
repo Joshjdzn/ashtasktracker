@@ -18,7 +18,7 @@ export function task(p: Partial<Task> & { title: string }): Task {
   return {
     id: n, key: null, description: '', status: 'open', priority: 'normal', necessity: null, channel: null, parentId: null, projectId: null, sectionId: null, areaId: null,
     scheduledDate: null, scheduledTime: null, durationMin: null, deadlineDate: null, deadlineTime: null, availableDate: null, availableTime: null,
-    estimateMin: null, waitingFor: null, waitingSince: null, expectedBy: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null,
+    estimateMin: null, waitingFor: null, waitingSince: null, expectedBy: null, firstDueDate: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null,
     tags: [], people: [], checklist: [], dependsOn: [], rank: `m${String(n).padStart(3, '0')}`, source: 'manual',
     timesPostponed: 0, completedAt: null, createdAt: '2026-11-20T12:00:00Z', updatedAt: '2026-11-20T12:00:00Z', deletedAt: null, version: 1, ...NOT_AN_OCCURRENCE, ...p,
   };

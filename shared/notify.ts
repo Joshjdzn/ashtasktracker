@@ -50,8 +50,12 @@ export const DEFAULT_NOTIFY: NotifySettings = {
   staleMin: 120,
 };
 
-/** A reminder on a task (before or after one of its times, or at a moment) or a routine (its window). */
-export const REMINDER_ANCHORS = ['scheduled', 'deadline', 'follow_up', 'absolute', 'window_start', 'window_end'] as const;
+/**
+ * A reminder on a task (before or after one of its times, or at a moment) or a routine (its window,
+ * or 'day': a number of days before its date at a time of day, for important dates: "a week before
+ * at 9 AM" is offsetMin -7 × 1440 + 540; see dayReminder).
+ */
+export const REMINDER_ANCHORS = ['scheduled', 'deadline', 'follow_up', 'absolute', 'window_start', 'window_end', 'day'] as const;
 export const ReminderSchema = z.object({
   anchor: z.enum(REMINDER_ANCHORS),
   /** minutes after the anchor (negative: before) */
@@ -78,6 +82,14 @@ export function inQuietHours(time: string, q: NotifySettings['quiet']): boolean 
   const t = minutes(time), s = minutes(q.start), e = minutes(q.end);
   return s < e ? t >= s && t < e : t >= s || t < e;
 }
+
+/** A 'day' reminder: days before the date (0: that day) and the time of day. */
+export function dayReminder(offsetMin: number): { daysBefore: number; time: string } {
+  const days = Math.floor(offsetMin / 1440);
+  const m = offsetMin - days * 1440;
+  return { daysBefore: -days, time: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` };
+}
+export const dayOffset = (daysBefore: number, time: string) => { const [h, m] = time.split(':').map(Number) as [number, number]; return -daysBefore * 1440 + h * 60 + m; };
 
 /** "10 min before", "at the time", "1 h after", "1 day before" */
 export function offsetText(min: number): string {

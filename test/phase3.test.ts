@@ -125,7 +125,7 @@ describe('Waiting On, from the roles (pure)', () => {
   const mk = (p: Partial<Task> & { title: string }): Task => ({
     id: ++n, key: null, description: '', status: 'open', priority: 'normal', necessity: null, channel: null, parentId: null, projectId: null, sectionId: null, areaId: null,
     scheduledDate: null, scheduledTime: null, durationMin: null, deadlineDate: null, deadlineTime: null, availableDate: null, availableTime: null, estimateMin: null,
-    waitingFor: null, waitingSince: null, expectedBy: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null, tags: [], people: [], checklist: [], dependsOn: [],
+    waitingFor: null, waitingSince: null, expectedBy: null, firstDueDate: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null, tags: [], people: [], checklist: [], dependsOn: [],
     rank: 'm', source: 'manual', timesPostponed: 0, completedAt: null, createdAt: `2026-11-${String(10 + n).padStart(2, '0')}T12:00:00Z`, updatedAt: '2026-11-20T12:00:00Z',
     deletedAt: null, version: 1, ...NOT_AN_OCCURRENCE, ...p,
   });

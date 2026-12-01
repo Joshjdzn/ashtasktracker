@@ -51,10 +51,12 @@ export const purgeTrashJob: Job = {
       const rows = await db.query(`DELETE FROM ${table} WHERE deleted_at < now() - make_interval(days => ${TRASH_DAYS}) RETURNING id`);
       counts[table] = rows.length;
     }
-    for (const table of ['checklist_items', 'project_sections', 'routine_rules', 'progress_entries']) {
+    for (const table of ['checklist_items', 'project_sections', 'routine_rules', 'progress_entries', 'notes']) {
       const rows = await db.query(`DELETE FROM ${table} WHERE deleted_at < now() - make_interval(days => ${TRASH_DAYS}) RETURNING id`);
       counts[table] = rows.length;
     }
+    // a note whose person, task and project are all gone has nothing left to belong to
+    counts.orphan_notes = (await db.query(`DELETE FROM notes WHERE person_id IS NULL AND task_id IS NULL AND project_id IS NULL RETURNING id`)).length;
     if (Object.values(counts).some((n) => n > 0)) {
       await db.query(`INSERT INTO activity_log (user_id, actor, batch_id, entity, action, after) VALUES (NULL, 'job', gen_random_uuid(), 'trash', 'purged', $1)`, [JSON.stringify(counts)]);
     }

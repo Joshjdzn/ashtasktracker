@@ -15,7 +15,7 @@ import { parseCapture } from '../../shared/capture/parse';
 import { fieldsFromCapture } from '../../shared/capture/fields';
 import { logicalDate } from '../../shared/time/logicalday';
 import { civilOf } from '../../shared/time/zone';
-import { loadAreas, loadNav, loadPeople, loadProjects, loadSettings, loadTasks, loadViews, resolveRef } from '../tasks/load';
+import { loadAreas, loadNav, loadNotes, loadPeople, loadProjects, loadSettings, loadTasks, loadViews, resolveRef } from '../tasks/load';
 import { runOps } from '../ops/run';
 import { loadGroups, loadPauses, loadRoutines, loadTimer, resolveRoutineRef } from '../routines/load';
 import '../tasks/specs';
@@ -39,7 +39,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const u = await ctx.db.one<{ epoch: string; now: string }>(`SELECT sync_epoch AS epoch, now() AS now FROM users WHERE id = $1`, [userId]);
     const full = !q.since || q.epoch !== u!.epoch;
     const since = q.since ? new Date(Date.parse(q.since) - OVERLAP_SECONDS * 1000).toISOString() : null;
-    const [tasks, projects, areas, people, views, tags, nav, routines, groups, pauses, timer, settings] = await Promise.all([
+    const [tasks, projects, areas, people, views, tags, nav, routines, groups, pauses, timer, settings, notes] = await Promise.all([
       full ? loadTasks(ctx.db, userId, `deleted_at IS NULL AND (completed_at IS NULL OR completed_at > now() - make_interval(days => ${KEEP_DONE_DAYS}))`)
         : loadTasks(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadProjects(ctx.db, userId, 'deleted_at IS NULL')
@@ -54,9 +54,10 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
       full ? loadPauses(ctx.db, userId, 'deleted_at IS NULL') : loadPauses(ctx.db, userId, 'updated_at > $2', [since]),
       loadTimer(ctx.db, userId),
       loadSettings(ctx.db, userId),
+      full ? loadNotes(ctx.db, userId, 'deleted_at IS NULL') : loadNotes(ctx.db, userId, 'updated_at > $2', [since]),
     ]);
     return {
-      tasks, projects, areas, people, views, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, settings, cursor: u!.now, epoch: u!.epoch, full,
+      tasks, projects, areas, people, notes, views, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, settings, cursor: u!.now, epoch: u!.epoch, full,
     } satisfies WorkingSet;
   });
 
@@ -66,7 +67,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     const ids = await ctx.db.query<{ id: number }>(
       `SELECT id FROM tasks
-        WHERE user_id = $1 AND deleted_at IS NULL AND kind = 'task'
+        WHERE user_id = $1 AND deleted_at IS NULL AND kind <> 'occurrence'
           AND (search @@ websearch_to_tsquery('english', $2) OR title ILIKE $3 OR word_similarity($2, title) > 0.45)
         ORDER BY (completed_at IS NULL) DESC, ts_rank(search, websearch_to_tsquery('english', $2)) DESC, word_similarity($2, title) DESC, updated_at DESC
         LIMIT 40`, [userId, q, like]);
@@ -74,12 +75,44 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const order = new Map(ids.map((r, i) => [r.id, i]));
     tasks.sort((a, b) => order.get(a.id as number)! - order.get(b.id as number)!);
     const named = 'deleted_at IS NULL AND (name ILIKE $2 OR similarity(name, $3) > 0.35)';
-    const [projects, areas, people] = await Promise.all([
+    const [projects, areas, people, notes] = await Promise.all([
       loadProjects(ctx.db, userId, named, [like, q]),
       loadAreas(ctx.db, userId, named, [like, q]),
       loadPeople(ctx.db, userId, named, [like, q]),
+      loadNotes(ctx.db, userId, 'deleted_at IS NULL AND (body ILIKE $2 OR word_similarity($3, body) > 0.45)', [like, q]),
     ]);
-    return { tasks, projects: projects.slice(0, 10), areas: areas.slice(0, 10), people: people.slice(0, 10) };
+    return { tasks, projects: projects.slice(0, 10), areas: areas.slice(0, 10), people: people.slice(0, 10), notes: notes.slice(0, 20) };
+  });
+
+  // A project's history: the project, its sections, its tasks and its notes, newest first.
+  app.get('/api/projects/:ref/history', async (req) => {
+    const { userId } = requireScope(req, 'read');
+    const { ref } = parse(z.object({ ref: z.string().max(40) }), req.params);
+    const q = parse(z.object({ before: z.iso.datetime().optional() }), req.query);
+    const id = await resolveRef(ctx.db, userId, 'projects', /^\d+$/.test(ref) ? Number(ref) : (ref as `k:${string}`));
+    const rows = await ctx.db.query<{ at: string; actor: string; action: string; entity: string; entity_id: number; before: object | null; after: object | null; undone_at: string | null; batch_id: string; title: string | null }>(
+      `SELECT a.at, a.actor, a.action, a.entity, a.entity_id, a.before, a.after, a.undone_at, a.batch_id, t.title
+         FROM activity_log a LEFT JOIN tasks t ON a.entity = 'task' AND t.id = a.entity_id AND t.user_id = $1
+        WHERE a.user_id = $1 AND ($3::timestamptz IS NULL OR a.at < $3)
+          AND ((a.entity = 'project' AND a.entity_id = $2)
+            OR (a.entity = 'section' AND a.entity_id IN (SELECT id FROM project_sections WHERE project_id = $2))
+            OR (a.entity = 'task' AND a.entity_id IN (SELECT id FROM tasks WHERE user_id = $1 AND project_id = $2))
+            OR (a.entity = 'note' AND a.entity_id IN (SELECT id FROM notes WHERE user_id = $1 AND project_id = $2)))
+        ORDER BY a.at DESC, a.id DESC LIMIT 100`, [userId, id, q.before ?? null]);
+    return { history: rows.map((r) => ({ at: r.at, actor: r.actor, action: r.action, entity: r.entity, entityId: Number(r.entity_id), title: r.title, before: r.before, after: r.after, undone: !!r.undone_at, batchId: r.batch_id })) };
+  });
+
+  // Everything finished with someone (the device keeps only recent finished tasks): for a person's page.
+  app.get('/api/people/:ref/done', async (req) => {
+    const { userId } = requireScope(req, 'read');
+    const { ref } = parse(z.object({ ref: z.string().max(40) }), req.params);
+    const id = await resolveRef(ctx.db, userId, 'people', /^\d+$/.test(ref) ? Number(ref) : (ref as `k:${string}`));
+    const ids = await ctx.db.query<{ id: number }>(
+      `SELECT t.id FROM tasks t WHERE t.user_id = $1 AND t.deleted_at IS NULL AND t.completed_at IS NOT NULL
+          AND EXISTS (SELECT 1 FROM task_people p WHERE p.task_id = t.id AND p.person_id = $2)
+        ORDER BY t.completed_at DESC LIMIT 200`, [userId, id]);
+    const tasks = ids.length ? await loadTasks(ctx.db, userId, 'id = ANY($2::bigint[])', [ids.map((r) => Number(r.id))]) : [];
+    return { tasks: tasks.sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '')) };
   });
 
   app.get('/api/tasks/:ref/history', async (req) => {
@@ -115,7 +148,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const [beforeAt, beforeId] = q.before ? q.before.split('~') : [null, null];
     if (beforeAt && Number.isNaN(Date.parse(beforeAt))) throw badRequest('That page link is out of date.');
     const ids = await ctx.db.query<{ id: number }>(
-      `SELECT id FROM tasks WHERE user_id = $1 AND kind = 'task' AND ${q.view === 'done' ? 'deleted_at IS NULL AND completed_at IS NOT NULL' : 'deleted_at IS NOT NULL'}
+      `SELECT id FROM tasks WHERE user_id = $1 AND kind <> 'occurrence' AND ${q.view === 'done' ? 'deleted_at IS NULL AND completed_at IS NOT NULL' : 'deleted_at IS NOT NULL'}
           AND ($2::timestamptz IS NULL OR (${col}, id) < ($2::timestamptz, $3::bigint))
         ORDER BY ${col} DESC, id DESC LIMIT ${ARCHIVE_PAGE + 1}`, [userId, beforeAt, beforeId]);
     const page = ids.slice(0, ARCHIVE_PAGE).map((r) => r.id);

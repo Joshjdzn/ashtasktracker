@@ -1,7 +1,8 @@
 // Every op's handler: tasks and the library (handlers.ts), routines, pauses,
-// occurrences and timers (routines/handlers.ts). Typed so that a new op type
+// occurrences and timers (routines/handlers.ts), notes, Nudge and area reviews (people/handlers.ts). Typed so that a new op type
 // without a handler doesn't compile.
 import { type Handlers, TASK_HANDLERS } from './handlers';
 import { ROUTINE_HANDLERS } from '../routines/handlers';
+import { PEOPLE_HANDLERS } from '../people/handlers';
 
-export const HANDLERS: Handlers = { ...TASK_HANDLERS, ...ROUTINE_HANDLERS };
+export const HANDLERS: Handlers = { ...TASK_HANDLERS, ...ROUTINE_HANDLERS, ...PEOPLE_HANDLERS };

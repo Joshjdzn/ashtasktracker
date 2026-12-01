@@ -41,8 +41,8 @@ export interface Task {
   id: Ref;
   /** the key the device that created it chose (a uuid), so it can match its own copy */
   key: string | null;
-  /** 'occurrence': one occurrence of a routine (docs/recurrence.md) */
-  kind: 'task' | 'occurrence';
+  /** 'occurrence': one occurrence of a routine (docs/recurrence.md); 'milestone': a project's checkpoint (a task in every other way) */
+  kind: 'task' | 'milestone' | 'occurrence';
   title: string;
   description: string;
   status: Status;
@@ -66,6 +66,8 @@ export interface Task {
   waitingSince: string | null;
   /** when what's owed to you is due */
   expectedBy: string | null;
+  /** the first date it was due (deadline, or expected): kept when it moves, so a renegotiated commitment says from what */
+  firstDueDate: string | null;
   /** the day to follow up, and how often after that */
   followUpDate: string | null;
   followUpEveryDays: number | null;
@@ -111,14 +113,48 @@ export const NOT_AN_OCCURRENCE = {
   measure: 'check', target: null, stretch: null, unit: null, progress: 0, missedCount: 0, detached: false,
 } as const satisfies Partial<Task>;
 
-export interface Area { id: Ref; key: string | null; name: string; color: string; rank: string; archivedAt: string | null; deletedAt: string | null; updatedAt: string }
+export interface Area {
+  id: Ref; key: string | null; name: string; color: string; rank: string;
+  /** "what good looks like here" */
+  standard: string;
+  /** review it every N days (null: no reviews), and when it last was */
+  reviewEveryDays: number | null; lastReviewedAt: string | null;
+  archivedAt: string | null; deletedAt: string | null; updatedAt: string;
+}
+export const PROJECT_STATUSES = ['planning', 'active', 'on_hold', 'done'] as const;
 export interface Project {
-  id: Ref; key: string | null; name: string; areaId: Ref | null; status: 'planning' | 'active' | 'on_hold' | 'done' | 'archived'; outcome: string;
-  deadlineDate: string | null; rank: string; sections: Section[]; completedAt: string | null; deletedAt: string | null; updatedAt: string;
+  id: Ref; key: string | null; name: string; areaId: Ref | null; status: (typeof PROJECT_STATUSES)[number] | 'archived'; outcome: string;
+  deadlineDate: string | null; rank: string; sections: Section[]; completedAt: string | null;
+  /** archived: out of active lists (with its tasks), kept whole; restoring clears it */
+  archivedAt: string | null;
+  deletedAt: string | null; updatedAt: string;
 }
 export interface Section { id: Ref; key: string | null; name: string; rank: string }
-export interface Person { id: Ref; key: string | null; name: string; isSelf: boolean; relationship: string; preferredChannel: Channel | null; archivedAt: string | null; deletedAt: string | null; updatedAt: string }
-export const PRESETS = ['communication', 'chore', 'bill', 'maintenance', 'habit', 'work', 'admin', 'custom'] as const;
+export const PERSON_CATEGORIES = ['family', 'friend', 'work', 'contractor', 'service', 'other'] as const;
+export type PersonCategory = (typeof PERSON_CATEGORIES)[number];
+export const CATEGORY_LABEL: Record<PersonCategory, string> = { family: 'Family', friend: 'Friends', work: 'Work', contractor: 'Contractors', service: 'Services', other: 'Other' };
+export interface Person {
+  id: Ref; key: string | null; name: string; isSelf: boolean; relationship: string; preferredChannel: Channel | null;
+  /** optional: family, friends, work, contractors, services */
+  category: PersonCategory | null;
+  /** a few lines about them (not the dated log: that's notes) */
+  about: string;
+  /** be in touch at least every N days (null: no nudge) */
+  keepInTouchDays: number | null;
+  archivedAt: string | null; deletedAt: string | null; updatedAt: string;
+}
+export const NOTE_KINDS = ['note', 'follow_up', 'call', 'message', 'meeting', 'replied'] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
+/** A follow-up note with nothing more to say (the kind says it all) */
+export const FOLLOWED_UP = 'Followed up';
+export const NOTE_KIND_LABEL: Record<NoteKind, string> = { note: 'Note', follow_up: 'Followed up', call: 'Call', message: 'Message', meeting: 'Met', replied: 'Replied' };
+/** A dated note: on a person, a task or a project (a follow-up on Sam's task is in both logs). */
+export interface Note {
+  id: Ref; key: string | null; personId: Ref | null; taskId: Ref | null; projectId: Ref | null; kind: NoteKind; body: string;
+  /** when it happened (yours to change) */
+  notedAt: string; createdAt: string; updatedAt: string; deletedAt: string | null;
+}
+export const PRESETS = ['communication', 'chore', 'bill', 'maintenance', 'habit', 'work', 'admin', 'anniversary', 'custom'] as const;
 export type Preset = (typeof PRESETS)[number];
 export interface RoutineTemplate {
   checklist?: string[];
@@ -133,6 +169,12 @@ export interface Routine {
   template: RoutineTemplate; estimateMin: number | null; rules: RuleVersionRecord[]; lastCompletedAt: string | null;
   /** its own reminders (null: your defaults) */
   notify: ItemNotify | null;
+  /** an important date of someone's (a birthday, an anniversary) */
+  personId: Ref | null;
+  /** a prep routine (buy a gift) for that date's routine */
+  prepFor: Ref | null;
+  /** the original date (year 1904: unknown), for "turns 61" */
+  originDate: string | null;
   /** after-completion routines: the latest occurrence (the next is planned from it) */
   lastOccurrence: { key: string; date: string; completedAt: string | null; status: Status } | null;
   rank: string; createdAt: string; updatedAt: string; deletedAt: string | null; version: number;
@@ -154,7 +196,7 @@ export type SortBy = (typeof SORT_BYS)[number];
 
 /** Navigation: the order of sidebar items, hidden ones, and which four sit in the phone tab bar. */
 export interface NavPrefs { order: string[]; hidden: string[]; tabs: string[] }
-export const NAV_ITEMS = ['overview', 'today', 'inbox', 'upcoming', 'routines', 'tasks', 'waiting', 'projects', 'areas', 'people', 'communications', 'archive'] as const;
+export const NAV_ITEMS = ['overview', 'today', 'inbox', 'upcoming', 'routines', 'tasks', 'waiting', 'commitments', 'projects', 'areas', 'people', 'communications', 'archive'] as const;
 export const DEFAULT_NAV: NavPrefs = { order: [...NAV_ITEMS], hidden: [], tabs: ['today', 'inbox', 'upcoming', 'routines'] };
 
 /** Overview: which widgets, in what order (ids from OVERVIEW_WIDGETS). */
@@ -179,6 +221,7 @@ export interface WorkingSet {
   projects: Project[];
   areas: Area[];
   people: Person[];
+  notes: Note[];
   tags: string[];
   views: SavedView[];
   nav: NavPrefs;
@@ -218,6 +261,8 @@ export const TaskFields = z.object({
   followUpDate: date,
   followUpEveryDays: z.number().int().min(1).max(365).nullable(),
   notify: ItemNotifySchema.nullable(),
+  /** a project's milestone, or an ordinary task */
+  kind: z.enum(['task', 'milestone']),
   tags: z.array(z.string().trim().min(1).max(60)).max(30),
   people: z.array(z.object({ personId: ref, role: z.enum(ROLES) })).max(30),
   rank: z.string().min(1).max(64),

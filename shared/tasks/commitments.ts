@@ -13,6 +13,7 @@
 
 import type { Ref, Role, Task } from './model';
 import { TERMINAL } from './model';
+import { civilOf } from '../time/zone';
 
 export const BUCKETS = ['promised', 'requested', 'for', 'delegated', 'owed', 'followup', 'together'] as const;
 export type Bucket = (typeof BUCKETS)[number];
@@ -27,7 +28,7 @@ export const OWE_SIDE: Record<Bucket, 'mine' | 'theirs' | 'both'> = {
   promised: 'mine', requested: 'mine', for: 'mine', delegated: 'theirs', owed: 'theirs', followup: 'both', together: 'both',
 };
 
-const same = (a: Ref | null, b: Ref | null) => a !== null && b !== null && String(a) === String(b);
+const same = (a: Ref | string | null, b: Ref | string | null) => a !== null && b !== null && String(a) === String(b);
 
 /** The single place a task belongs for one person (or for anyone but you, when personId is null). Null: they're not on it. */
 export function bucketOf(t: Task, personId: Ref | null, selfId: Ref | null): Bucket | null {
@@ -72,4 +73,93 @@ export function waitingModel(tasks: Task[], selfId: Ref | null, today: string): 
   m.delegated.sort(byAge); m.owed.sort(byAge); m.things.sort(byAge);
   m.followup.sort((a, b) => a.followUpDate!.localeCompare(b.followUpDate!));
   return m;
+}
+
+// ── the commitments ledger ──────────────────────────────────────────────────
+//
+// Every promise and request between you and someone, from the same tasks (no
+// separate records to keep in step). Yours to keep: what you promised and what
+// they asked of you. Theirs: what you handed to them and what they owe you.
+// Each is outstanding, overdue, renegotiated (its date moved from the first
+// one), fulfilled or cancelled; a task with two people is a line for each.
+
+export type CommitmentState = 'outstanding' | 'overdue' | 'renegotiated' | 'fulfilled' | 'cancelled';
+export const STATE_LABEL: Record<CommitmentState, string> = {
+  outstanding: 'Outstanding', overdue: 'Overdue', renegotiated: 'Renegotiated', fulfilled: 'Kept', cancelled: 'Cancelled',
+};
+
+export interface Commitment {
+  task: Task;
+  personId: Ref;
+  bucket: 'promised' | 'requested' | 'delegated' | 'owed';
+  side: 'mine' | 'theirs';
+  /** when it's due now (its deadline, or the date it's expected) */
+  due: string | null;
+  /** the first date it was due, when that's changed */
+  movedFrom: string | null;
+  state: CommitmentState;
+  /** since when it's stood (for oldest first) */
+  since: string;
+}
+
+/** When a commitment is due: its deadline, or the date it's expected. */
+export const dueOf = (t: Pick<Task, 'deadlineDate' | 'expectedBy'>): string | null => t.deadlineDate ?? t.expectedBy;
+
+export function commitmentState(t: Task, today: string): { state: CommitmentState; movedFrom: string | null } {
+  const due = dueOf(t);
+  const movedFrom = t.firstDueDate && t.firstDueDate !== due ? t.firstDueDate : null;
+  if (t.status === 'done') return { state: 'fulfilled', movedFrom };
+  if (TERMINAL.has(t.status)) return { state: 'cancelled', movedFrom };
+  if (due && due < today) return { state: 'overdue', movedFrom };
+  return { state: movedFrom ? 'renegotiated' : 'outstanding', movedFrom };
+}
+
+export interface Ledger { mine: Commitment[]; theirs: Commitment[] }
+
+/** The ledger, for everyone or one person. Open ones oldest first, then closed ones newest first. */
+export function ledger(tasks: Task[], selfId: Ref | null, today: string, personId: Ref | null = null): Ledger {
+  const out: Ledger = { mine: [], theirs: [] };
+  for (const t of tasks) {
+    if (t.deletedAt || t.kind === 'occurrence') continue;
+    const people = [...new Set(t.people.map((p) => String(p.personId)))]
+      .filter((p) => !same(p, selfId) && (personId === null || same(p, personId)));
+    for (const p of people) {
+      const pid = t.people.find((x) => String(x.personId) === p)!.personId;
+      const b = bucketOf(t, pid, selfId);
+      if (b !== 'promised' && b !== 'requested' && b !== 'delegated' && b !== 'owed') continue;
+      const { state, movedFrom } = commitmentState(t, today);
+      const c: Commitment = { task: t, personId: pid, bucket: b, side: OWE_SIDE[b] === 'mine' ? 'mine' : 'theirs', due: dueOf(t), movedFrom, state, since: t.waitingSince ?? t.createdAt };
+      (c.side === 'mine' ? out.mine : out.theirs).push(c);
+    }
+  }
+  const order = (a: Commitment, b: Commitment) => {
+    const openA = a.state !== 'fulfilled' && a.state !== 'cancelled', openB = b.state !== 'fulfilled' && b.state !== 'cancelled';
+    if (openA !== openB) return openA ? -1 : 1;
+    return openA ? a.since.localeCompare(b.since) : (b.task.completedAt ?? '').localeCompare(a.task.completedAt ?? '');
+  };
+  out.mine.sort(order); out.theirs.sort(order);
+  return out;
+}
+
+// ── what needs a look, when someone else has it ─────────────────────────────
+
+/** Waiting this many days is longer than usual, whatever it is. */
+export const LONG_WAIT_DAYS = 14;
+
+export interface WaitSignals {
+  /** past the date it was expected (or due) */
+  overdue: boolean;
+  /** a follow-up is due today or earlier */
+  followUp: boolean;
+  /** waiting for LONG_WAIT_DAYS or more */
+  long: boolean;
+  /** whole days it's been waiting */
+  days: number;
+}
+
+export function waitSignals(t: Task, today: string, zone: string): WaitSignals {
+  const sinceDay = civilOf(new Date(t.waitingSince ?? t.createdAt), zone).date;
+  const days = Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${sinceDay}T00:00:00Z`)) / 86_400_000));
+  const due = dueOf(t);
+  return { overdue: !!due && due < today, followUp: !!t.followUpDate && t.followUpDate <= today, long: days >= LONG_WAIT_DAYS, days };
 }

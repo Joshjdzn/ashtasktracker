@@ -3,7 +3,7 @@
 // Every query is scoped by user_id.
 
 import type { Db } from '../db/db';
-import type { Area, ChecklistItem, NavPrefs, Person, Project, Ref, Role, SavedView, SyncedSettings, Task, TaskPerson } from '../../shared/tasks/model';
+import type { Area, ChecklistItem, NavPrefs, Note, Person, Project, Ref, Role, SavedView, SyncedSettings, Task, TaskPerson } from '../../shared/tasks/model';
 import { DEFAULT_NAV, NO_SETTINGS } from '../../shared/tasks/model';
 import { notFound } from '../http';
 
@@ -14,7 +14,7 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 
 export const TASK_COLUMNS = `id, idempotency_key, title, description, status, priority, necessity, channel, parent_id, project_id, section_id, area_id,
   scheduled_date, scheduled_time, duration_min, deadline_date, deadline_time, available_date, available_time, estimate_min,
-  waiting_for, waiting_since, expected_by, follow_up_date, follow_up_every_days, notify, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version,
+  waiting_for, waiting_since, expected_by, first_due_date, follow_up_date, follow_up_every_days, notify, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version,
   kind, routine_id, occurrence_key, slot_label, window_start, window_end, measure, target_amount, stretch_amount, unit,
   progress_amount, missed_count, detached`;
 
@@ -55,12 +55,12 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
       scheduledDate: str(r.scheduled_date), scheduledTime: hhmm(r.scheduled_time), durationMin: r.duration_min == null ? null : Number(r.duration_min),
       deadlineDate: str(r.deadline_date), deadlineTime: hhmm(r.deadline_time), availableDate: str(r.available_date), availableTime: hhmm(r.available_time),
       estimateMin: r.estimate_min == null ? null : Number(r.estimate_min), waitingFor: str(r.waiting_for),
-      waitingSince: str(r.waiting_since), expectedBy: str(r.expected_by), followUpDate: str(r.follow_up_date),
+      waitingSince: str(r.waiting_since), expectedBy: str(r.expected_by), firstDueDate: str(r.first_due_date), followUpDate: str(r.follow_up_date),
       followUpEveryDays: num(r.follow_up_every_days), trackedMin: minutes.get(id) ?? 0, notify: (r.notify as Task['notify']) ?? null,
       tags: tg.get(id) ?? [], people: pp.get(id) ?? [], checklist: cl.get(id) ?? [], dependsOn: dp.get(id) ?? [],
       rank: String(r.rank), source: String(r.source), timesPostponed: Number(r.times_postponed),
       completedAt: str(r.completed_at), createdAt: String(r.created_at), updatedAt: String(r.updated_at), deletedAt: str(r.deleted_at), version: Number(r.version),
-      kind: r.kind === 'occurrence' ? 'occurrence' : 'task', routineId: r.routine_id == null ? null : Number(r.routine_id), occurrenceKey: str(r.occurrence_key),
+      kind: r.kind === 'occurrence' ? 'occurrence' : r.kind === 'milestone' ? 'milestone' : 'task', routineId: r.routine_id == null ? null : Number(r.routine_id), occurrenceKey: str(r.occurrence_key),
       slotLabel: str(r.slot_label), windowStart: str(r.window_start), windowEnd: str(r.window_end), measure: (r.measure as Task['measure']) ?? 'check',
       target: num(r.target_amount), stretch: num(r.stretch_amount), unit: str(r.unit), progress: Number(r.progress_amount ?? 0),
       missedCount: Number(r.missed_count ?? 0), detached: Boolean(r.detached),
@@ -83,7 +83,7 @@ export async function loadTask(db: Db, userId: number, id: number): Promise<Task
 
 export async function loadProjects(db: Db, userId: number, where = 'true', params: unknown[] = []): Promise<Project[]> {
   const rows = await db.query<Row>(
-    `SELECT id, client_key, name, area_id, status, outcome, deadline_date, rank, completed_at, deleted_at, updated_at FROM projects
+    `SELECT id, client_key, name, area_id, status, outcome, deadline_date, rank, completed_at, archived_at, deleted_at, updated_at FROM projects
       WHERE user_id = $1 AND (${where}) ORDER BY rank, id`, [userId, ...params]);
   if (!rows.length) return [];
   const sections = await db.query<Row>(
@@ -91,24 +91,40 @@ export async function loadProjects(db: Db, userId: number, where = 'true', param
     [rows.map((r) => Number(r.id))]);
   return rows.map((r) => ({
     id: Number(r.id), key: str(r.client_key), name: String(r.name), areaId: r.area_id == null ? null : Number(r.area_id), status: r.status as Project['status'],
-    outcome: String(r.outcome), deadlineDate: str(r.deadline_date), rank: String(r.rank), completedAt: str(r.completed_at),
+    outcome: String(r.outcome), deadlineDate: str(r.deadline_date), rank: String(r.rank), completedAt: str(r.completed_at), archivedAt: str(r.archived_at),
     deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at),
     sections: sections.filter((s) => Number(s.project_id) === Number(r.id)).map((s) => ({ id: Number(s.id), key: str(s.client_key), name: String(s.name), rank: String(s.rank) })),
   }));
 }
 
 export async function loadAreas(db: Db, userId: number, where = 'true', params: unknown[] = []): Promise<Area[]> {
-  const rows = await db.query<Row>(`SELECT id, client_key, name, color, rank, archived_at, deleted_at, updated_at FROM areas WHERE user_id = $1 AND (${where}) ORDER BY rank, id`, [userId, ...params]);
-  return rows.map((r) => ({ id: Number(r.id), key: str(r.client_key), name: String(r.name), color: String(r.color), rank: String(r.rank), archivedAt: str(r.archived_at), deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at) }));
+  const rows = await db.query<Row>(
+    `SELECT id, client_key, name, color, rank, standard, review_every_days, last_reviewed_at, archived_at, deleted_at, updated_at FROM areas WHERE user_id = $1 AND (${where}) ORDER BY rank, id`,
+    [userId, ...params]);
+  return rows.map((r) => ({
+    id: Number(r.id), key: str(r.client_key), name: String(r.name), color: String(r.color), rank: String(r.rank), standard: String(r.standard ?? ''),
+    reviewEveryDays: num(r.review_every_days), lastReviewedAt: str(r.last_reviewed_at), archivedAt: str(r.archived_at), deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at),
+  }));
 }
 
 export async function loadPeople(db: Db, userId: number, where = 'true', params: unknown[] = []): Promise<Person[]> {
   const rows = await db.query<Row>(
-    `SELECT id, client_key, name, is_self, relationship, preferred_channel, archived_at, deleted_at, updated_at FROM people WHERE user_id = $1 AND (${where}) ORDER BY is_self DESC, lower(name)`,
+    `SELECT id, client_key, name, is_self, relationship, preferred_channel, category, notes, keep_in_touch_days, archived_at, deleted_at, updated_at FROM people WHERE user_id = $1 AND (${where}) ORDER BY is_self DESC, lower(name)`,
     [userId, ...params]);
   return rows.map((r) => ({
     id: Number(r.id), key: str(r.client_key), name: String(r.name), isSelf: Boolean(r.is_self), relationship: String(r.relationship),
-    preferredChannel: (r.preferred_channel as Person['preferredChannel']) ?? null, archivedAt: str(r.archived_at), deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at),
+    preferredChannel: (r.preferred_channel as Person['preferredChannel']) ?? null, category: (r.category as Person['category']) ?? null, about: String(r.notes ?? ''),
+    keepInTouchDays: num(r.keep_in_touch_days), archivedAt: str(r.archived_at), deletedAt: str(r.deleted_at), updatedAt: String(r.updated_at),
+  }));
+}
+
+export async function loadNotes(db: Db, userId: number, where = 'true', params: unknown[] = []): Promise<Note[]> {
+  const rows = await db.query<Row>(
+    `SELECT id, client_key, person_id, task_id, project_id, kind, body, noted_at, created_at, updated_at, deleted_at FROM notes
+      WHERE user_id = $1 AND (${where}) ORDER BY noted_at DESC, id DESC`, [userId, ...params]);
+  return rows.map((r) => ({
+    id: Number(r.id), key: str(r.client_key), personId: num(r.person_id), taskId: num(r.task_id), projectId: num(r.project_id), kind: r.kind as Note['kind'],
+    body: String(r.body), notedAt: String(r.noted_at), createdAt: String(r.created_at), updatedAt: String(r.updated_at), deletedAt: str(r.deleted_at),
   }));
 }
 
@@ -127,9 +143,9 @@ export async function loadNav(db: Db, userId: number): Promise<NavPrefs> {
 
 // ── references: a server id, or "k:<uuid>" for a row a device created ─────
 
-type RefTable = 'tasks' | 'projects' | 'areas' | 'people' | 'saved_views';
-const KEY_COLUMN: Record<RefTable, string> = { tasks: 'idempotency_key', projects: 'client_key', areas: 'client_key', people: 'client_key', saved_views: 'client_key' };
-const WHAT: Record<RefTable, string> = { tasks: 'That task', projects: 'That project', areas: 'That area', people: 'That person', saved_views: 'That view' };
+type RefTable = 'tasks' | 'projects' | 'areas' | 'people' | 'saved_views' | 'notes';
+const KEY_COLUMN: Record<RefTable, string> = { tasks: 'idempotency_key', projects: 'client_key', areas: 'client_key', people: 'client_key', saved_views: 'client_key', notes: 'client_key' };
+const WHAT: Record<RefTable, string> = { tasks: 'That task', projects: 'That project', areas: 'That area', people: 'That person', saved_views: 'That view', notes: 'That note' };
 
 /** The id a reference points to, checked to belong to this user. Deleted rows still resolve (so they can be restored). */
 export async function resolveRef(db: Db, userId: number, table: RefTable, ref: Ref): Promise<number> {

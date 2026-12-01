@@ -52,7 +52,7 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'tags', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'saved_views', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'routine_groups', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
-  { name: 'routines', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'routines', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id', selfRefs: ['prep_for'] },
   { name: 'routine_rules', mode: 'replace', userColumn: null, parent: { table: 'routines', column: 'routine_id' }, orderBy: 'id', sequence: 'id' },
   { name: 'routine_pauses', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'tasks', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id', selfRefs: ['parent_id', 'carried_into_id'] },
@@ -62,6 +62,7 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'task_tags', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, tag_id' },
   { name: 'progress_entries', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
   { name: 'time_entries', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'notes', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
 ];
 
 // notifications and deliveries are a log the planner remakes; push subscriptions belong to a device's browser (it subscribes again)

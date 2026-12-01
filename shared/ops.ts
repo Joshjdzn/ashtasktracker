@@ -8,7 +8,7 @@
 // a conflict for you to decide.
 
 import { z } from 'zod';
-import { CHANNELS, GROUP_BYS, NECESSITIES, PRESETS, PRIORITIES, ROLES, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs, type Routine, type RoutineGroup, type RoutinePause, type RunningTimer, OPEN_ENDED, OVERVIEW_WIDGETS, type SyncedSettings } from './tasks/model';
+import { CHANNELS, GROUP_BYS, NECESSITIES, NOTE_KINDS, PERSON_CATEGORIES, PRESETS, PRIORITIES, PROJECT_STATUSES, ROLES, type Note, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs, type Routine, type RoutineGroup, type RoutinePause, type RunningTimer, OPEN_ENDED, OVERVIEW_WIDGETS, type SyncedSettings } from './tasks/model';
 import { POLICIES, RuleSpecSchema } from './recurrence/rule';
 import { ItemNotifySchema } from './notify';
 
@@ -20,13 +20,25 @@ const ref = TaskFields.shape.parentId.unwrap().unwrap();
 const ProjectFields = z.object({
   name: z.string().trim().min(1, 'A project needs a name.').max(200),
   areaId: ref.nullable(),
-  status: z.enum(['planning', 'active', 'on_hold', 'done', 'archived']),
+  status: z.enum(PROJECT_STATUSES),
   outcome: z.string().max(2000),
   deadlineDate: TaskFields.shape.deadlineDate.unwrap(),
   rank: z.string().min(1).max(64),
+  /** archive (out of active lists, with its tasks) or restore */
+  archived: z.boolean(),
 }).partial();
-const AreaFields = z.object({ name: z.string().trim().min(1, 'An area needs a name.').max(120), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/), rank: z.string().min(1).max(64), archived: z.boolean() }).partial();
-const PersonFields = z.object({ name: z.string().trim().min(1, 'A person needs a name.').max(160), relationship: z.string().max(80), preferredChannel: z.enum(CHANNELS).nullable() }).partial();
+const AreaFields = z.object({
+  name: z.string().trim().min(1, 'An area needs a name.').max(120), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/), rank: z.string().min(1).max(64), archived: z.boolean(),
+  standard: z.string().max(2000), reviewEveryDays: z.number().int().min(1).max(366).nullable(),
+}).partial();
+const PersonFields = z.object({
+  name: z.string().trim().min(1, 'A person needs a name.').max(160), relationship: z.string().max(80), preferredChannel: z.enum(CHANNELS).nullable(),
+  category: z.enum(PERSON_CATEGORIES).nullable(), about: z.string().max(20000), keepInTouchDays: z.number().int().min(1).max(730).nullable(), archived: z.boolean(),
+}).partial();
+const NoteFields = z.object({
+  personId: ref.nullable(), taskId: ref.nullable(), projectId: ref.nullable(), kind: z.enum(NOTE_KINDS),
+  body: z.string().trim().min(1, 'Write something in the note.').max(20000), notedAt: z.iso.datetime(),
+}).partial();
 const ViewFields = z.object({ name: z.string().trim().min(1, 'Name the view.').max(80), query: z.string().max(1000), groupBy: z.enum(GROUP_BYS), sort: z.enum(SORT_BYS), pinned: z.boolean(), rank: z.string().min(1).max(64) }).partial();
 const SectionFields = z.object({ name: z.string().trim().min(1, 'A section needs a name.').max(120), rank: z.string().min(1).max(64) }).partial();
 const ChecklistFields = z.object({ text: z.string().trim().min(1).max(500), done: z.boolean(), rank: z.string().min(1).max(64) }).partial();
@@ -50,6 +62,12 @@ const RoutineFields = z.object({
   }),
   estimateMin: z.number().int().min(0).max(10000).nullable(),
   notify: ItemNotifySchema.nullable(),
+  /** an important date of this person's (a birthday) */
+  personId: ref.nullable(),
+  /** a prep routine for that date's routine (buy a gift) */
+  prepFor: ref.nullable(),
+  /** the original date (year 1904 when unknown) */
+  originDate: TaskFields.shape.scheduledDate.unwrap().nullable(),
   rank: z.string().min(1).max(64),
 }).partial();
 const GroupFields = z.object({ name: z.string().trim().min(1, 'Name the group.').max(80), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).nullable(), rank: z.string().min(1).max(64) }).partial();
@@ -116,6 +134,14 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('timer.stop'), taskRef: ref.nullable().optional() }),
   /** time spent without the timer ("45 min yesterday"); negative corrects */
   z.object({ ...base, type: z.literal('time.add'), taskRef: ref, minutes: z.number().int().min(-1440).max(1440).refine((n) => n !== 0, 'Add some minutes.'), note: z.string().max(500).optional() }),
+  // notes: a dated log on a person, a task or a project
+  z.object({ ...base, type: z.literal('note.create'), key: uuid, fields: NoteFields }),
+  z.object({ ...base, type: z.literal('note.update'), ref, changes: NoteFields, base: z.record(z.string(), z.unknown()) }),
+  z.object({ ...base, type: z.literal('note.delete'), ref }),
+  /** Nudge: you followed up (with someone, on a task): a note in both logs, and the next follow-up date (null: none). Sends nothing. */
+  z.object({ ...base, type: z.literal('task.followedUp'), taskRef: ref, personRef: ref.nullable(), noteKey: uuid, note: z.string().trim().max(20000).optional(), next: TaskFields.shape.followUpDate.unwrap().nullable() }),
+  /** an area reviewed: its cadence starts again */
+  z.object({ ...base, type: z.literal('area.reviewed'), ref }),
   z.object({ ...base, type: z.literal('undo'), batchId: uuid }),
 ]);
 export type Op = z.infer<typeof OpSchema>;
@@ -134,6 +160,7 @@ export interface OpResult {
   projects?: Project[];
   areas?: Area[];
   people?: Person[];
+  notes?: Note[];
   views?: SavedView[];
   nav?: NavPrefs;
   /** settings this change set (only the keys it touched) */

@@ -38,6 +38,7 @@ export async function userTime(db: Db, userId: number): Promise<UserTime> {
 export const ctxOf = (u: UserTime): WindowCtx => ({ zone: u.zone, rollover: u.rollover, weekStart: u.weekStart });
 
 export { versionsOf, pausesFor, baseAt } from '../../shared/recurrence/agenda';
+import { opensEarly } from '../../shared/recurrence/agenda';
 
 /**
  * Insert one occurrence (if its key isn't taken) with what the routine's
@@ -116,7 +117,8 @@ export async function materializeRoutine(db: Db, userId: number, routineId: numb
     const firstRun = !locked.through;
     const created = Date.parse(locked.created);
     const from = addDays(logicalDate(new Date(watermark), u.zone, u.rollover), -LOOKBACK_DAYS);
-    const to = addDays(logicalDate(new Date(horizon), u.zone, u.rollover), 2);
+    // a window that opens days before its date (an important date's prep, a week ahead) is planned far enough ahead to open on time
+    const to = addDays(logicalDate(new Date(horizon), u.zone, u.rollover), 2 + opensEarly(versions));
     // shift the schedule: while one is overdue, nothing new opens
     const blocked = r.missedPolicy === 'shift' && open.some(overdue);
     for (const p of plan(versions, pauses, from, to, ctx)) {

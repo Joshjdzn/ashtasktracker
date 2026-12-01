@@ -69,6 +69,8 @@ export async function resolveInstants(db: Db, id: number, userId: number, at: Da
                    WHERE id = $1 AND user_id = $2 AND (scheduled_at IS DISTINCT FROM $3::timestamptz OR deadline_at IS DISTINCT FROM $4::timestamptz
                      OR available_at IS DISTINCT FROM $5::timestamptz OR next_follow_up_at IS DISTINCT FROM $6::timestamptz)`,
     [id, userId, sAt, dAt, aAt, fAt]);
+  // a commitment's first due date stays when the date moves (the ledger's "renegotiated")
+  await db.query(`UPDATE tasks SET first_due_date = coalesce(deadline_date, expected_by) WHERE id = $1 AND user_id = $2 AND first_due_date IS NULL AND coalesce(deadline_date, expected_by) IS NOT NULL`, [id, userId]);
   // waiting since: from the moment it's delegated, owed to you, or marked waiting, until it isn't
   await db.query(
     `UPDATE tasks t SET waiting_since = CASE WHEN w.waiting THEN coalesce(t.waiting_since, $3::timestamptz) ELSE NULL END
@@ -140,7 +142,7 @@ export const SPECS: Record<string, EntitySpec> = {
     fields: {
       name: { read: 'name', label: 'the name' }, area_id: { read: 'area_id', label: 'the area' }, status: { read: 'status', label: 'the status' },
       outcome: { read: 'outcome', label: 'the outcome' }, deadline_date: { read: 'deadline_date', label: 'the deadline' }, rank: { read: 'rank', label: 'the order' },
-      completed_at: { read: 'completed_at', label: 'when it was done' },
+      completed_at: { read: 'completed_at', label: 'when it was done' }, archived_at: { read: 'archived_at', label: 'archiving' },
     },
     linked: [['status', 'completed_at']],
   },
@@ -150,11 +152,26 @@ export const SPECS: Record<string, EntitySpec> = {
   },
   area: {
     table: 'areas', owner: owned, label: 'area', softDelete: true,
-    fields: { name: { read: 'name', label: 'the name' }, color: { read: 'color', label: 'the colour' }, rank: { read: 'rank', label: 'the order' }, archived_at: { read: 'archived_at', label: 'archiving' } },
+    fields: {
+      name: { read: 'name', label: 'the name' }, color: { read: 'color', label: 'the colour' }, rank: { read: 'rank', label: 'the order' }, archived_at: { read: 'archived_at', label: 'archiving' },
+      standard: { read: 'standard', label: 'what good looks like' }, review_every_days: { read: 'review_every_days', label: 'how often to review it' },
+      last_reviewed_at: { read: 'last_reviewed_at', label: 'the last review' },
+    },
   },
   person: {
     table: 'people', owner: owned, label: 'person', softDelete: true,
-    fields: { name: { read: 'name', label: 'the name' }, relationship: { read: 'relationship', label: 'the relationship' }, preferred_channel: { read: 'preferred_channel', label: 'the preferred channel' } },
+    fields: {
+      name: { read: 'name', label: 'the name' }, relationship: { read: 'relationship', label: 'the relationship' }, preferred_channel: { read: 'preferred_channel', label: 'the preferred channel' },
+      category: { read: 'category', label: 'the category' }, notes: { read: 'notes', label: 'about them' }, keep_in_touch_days: { read: 'keep_in_touch_days', label: 'keeping in touch' },
+      archived_at: { read: 'archived_at', label: 'archiving' },
+    },
+  },
+  note: {
+    table: 'notes', owner: owned, label: 'note', softDelete: true,
+    fields: {
+      body: { read: 'body', label: 'the note' }, kind: { read: 'kind', label: 'the kind' }, noted_at: { read: 'noted_at', label: 'the date' },
+      person_id: { read: 'person_id', label: 'the person' }, task_id: { read: 'task_id', label: 'the task' }, project_id: { read: 'project_id', label: 'the project' },
+    },
   },
   routine: {
     table: 'routines', owner: owned, label: 'routine', softDelete: true,
@@ -165,6 +182,7 @@ export const SPECS: Record<string, EntitySpec> = {
       channel: { read: 'channel', label: 'the channel' }, missed_policy: { read: 'missed_policy', label: 'what happens when it’s missed' },
       template: { read: 'template', label: 'what each one includes' }, estimate_min: { read: 'estimate_min', label: 'the estimate' }, rank: { read: 'rank', label: 'the order' },
       materialized_through: { read: 'materialized_through', label: 'how far it’s been planned' },
+      person_id: { read: 'person_id', label: 'whose date it is' }, prep_for: { read: 'prep_for', label: 'what it prepares for' }, origin_date: { read: 'origin_date', label: 'the original date' },
     },
   },
   routine_rule: {

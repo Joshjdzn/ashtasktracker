@@ -24,11 +24,14 @@
 
 import type { Db } from '../db/db';
 import type { Config } from '../config';
-import { type NotifyChannel, type NotifySettings, type ItemNotify, type Reminder, inQuietHours, offsetText } from '../../shared/notify';
+import { type NotifyChannel, type NotifySettings, type ItemNotify, type Reminder, dayReminder, inQuietHours, offsetText } from '../../shared/notify';
+import { plan } from '../../shared/recurrence/plan';
+import { pausesFor, versionsOf } from '../../shared/recurrence/agenda';
+import { loadPauses, loadRoutines } from '../routines/load';
 import { addDays } from '../../shared/time/civil';
 import { civilOf, resolve } from '../../shared/time/zone';
 import { logicalDate } from '../../shared/time/logicalday';
-import { userTime, type UserTime } from '../routines/engine';
+import { ctxOf, userTime, type UserTime } from '../routines/engine';
 import { loadDiscord, loadNotifySettings, saveDiscord, discordSealer, vapidKeys } from './settings';
 import { type FetchFn, sendPush, topicFor } from './webpush';
 import { sendDiscord } from './discord';
@@ -74,7 +77,7 @@ export async function planUser(db: Db, userId: number, now: Date, s: NotifySetti
     `SELECT t.id, t.title, t.priority, t.notify, t.scheduled_at, t.deadline_at, to_char(t.deadline_time, 'HH24:MI') AS deadline_time, t.next_follow_up_at,
             (SELECT string_agg(p.name, ', ') FROM task_people tp JOIN people p ON p.id = tp.person_id WHERE tp.task_id = t.id AND NOT p.is_self) AS people
        FROM tasks t
-      WHERE t.user_id = $1 AND t.kind = 'task' AND t.deleted_at IS NULL AND t.completed_at IS NULL AND t.status <> 'someday'
+      WHERE t.user_id = $1 AND t.kind <> 'occurrence' AND t.deleted_at IS NULL AND t.completed_at IS NULL AND t.status <> 'someday'
         AND (t.scheduled_at IS NOT NULL OR t.deadline_at IS NOT NULL OR t.next_follow_up_at IS NOT NULL OR t.notify IS NOT NULL)`, [userId]);
   for (const t of tasks) {
     const n = t.notify;
@@ -127,6 +130,41 @@ export async function planUser(db: Db, userId: number, now: Date, s: NotifySetti
         // a session's reminder isn't worth sending once its window has closed
         staleAfter: o.window_end ? new Date(Math.min(Date.parse(o.window_end), stale(fireAt).getTime())) : stale(fireAt),
       });
+    }
+  }
+
+  // days ahead of a routine's date ('day' reminders: a birthday a week before, and on the day). The
+  // occurrence may not exist yet (rows are made hours ahead), so they're planned from the rule, with
+  // the same engine; one already done sends nothing.
+  const ahead = await loadRoutines(db, userId, `deleted_at IS NULL AND status = 'active' AND notify->>'mode' = 'custom'
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(notify->'reminders') x WHERE x->>'anchor' = 'day')`);
+  if (ahead.length) {
+    const pauses = await loadPauses(db, userId, 'deleted_at IS NULL');
+    const today = logicalDate(now, u.zone, u.rollover);
+    const rows = await db.query<{ id: number; routine_id: number; occurrence_key: string; done: boolean }>(
+      `SELECT id, routine_id, occurrence_key, (completed_at IS NOT NULL OR deleted_at IS NOT NULL) AS done FROM tasks
+        WHERE user_id = $1 AND routine_id = ANY($2::bigint[]) AND scheduled_date BETWEEN $3 AND $4`,
+      [userId, ahead.map((r) => Number(r.id)), addDays(today, -2), addDays(today, 40)]);
+    const row = new Map(rows.map((r) => [`${Number(r.routine_id)}|${r.occurrence_key}`, r]));
+    const dayLabel = (d: string) => new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T12:00:00Z`));
+    for (const r of ahead) {
+      const reminders = (r.notify?.reminders ?? []).filter((x) => x.anchor === 'day');
+      for (const p of plan(versionsOf(r), pausesFor(r, pauses), addDays(today, -1), addDays(today, 32), ctxOf(u))) {
+        const have = row.get(`${String(r.id)}|${p.slot.key}`);
+        if (have?.done) continue;
+        for (const x of reminders) {
+          const { daysBefore, time } = dayReminder(x.offsetMin);
+          const fireAt = resolve(addDays(p.slot.date, -daysBefore), time, u.zone);
+          const when = daysBefore === 0 ? 'today' : daysBefore === 1 ? 'tomorrow' : `in ${daysBefore} days`;
+          want({
+            key: `day:${String(r.id)}:${p.slot.key}:${x.offsetMin}`, category: 'routine', priority: r.necessity === 'must' ? 'high' : 'normal',
+            title: r.prepFor ? r.title : daysBefore === 0 ? r.title : `${r.title} ${when}`,
+            body: r.prepFor ? `By ${dayLabel(p.slot.date)}` : daysBefore === 0 ? 'Today' : dayLabel(p.slot.date),
+            link: r.personId ? `/people/${String(r.personId)}` : `/routines/${String(r.id)}`, subjectIds: have ? [Number(have.id)] : [],
+            channels: channelsFor(s, 'routine'), fireAt, staleAfter: stale(fireAt),
+          });
+        }
+      }
     }
   }
 
@@ -204,10 +242,10 @@ async function freshen(db: Db, userId: number, n: NotifRow, now: Date, u: UserTi
 /** "3 to do today (1 overdue), 2 deadlines · first: Messages at 10 AM" */
 async function agendaText(db: Db, userId: number, today: string, u: UserTime): Promise<string> {
   const c = await db.one<{ todo: string; overdue: string; due: string; waiting: string }>(
-    `SELECT count(*) FILTER (WHERE scheduled_date <= $2 AND kind = 'task') AS todo,
-            count(*) FILTER (WHERE deadline_date < $2 AND kind = 'task') AS overdue,
-            count(*) FILTER (WHERE deadline_date = $2 AND kind = 'task') AS due,
-            count(*) FILTER (WHERE follow_up_date <= $2 AND kind = 'task') AS waiting
+    `SELECT count(*) FILTER (WHERE scheduled_date <= $2 AND kind <> 'occurrence') AS todo,
+            count(*) FILTER (WHERE deadline_date < $2 AND kind <> 'occurrence') AS overdue,
+            count(*) FILTER (WHERE deadline_date = $2 AND kind <> 'occurrence') AS due,
+            count(*) FILTER (WHERE follow_up_date <= $2 AND kind <> 'occurrence') AS waiting
        FROM tasks WHERE user_id = $1 AND deleted_at IS NULL AND completed_at IS NULL AND status NOT IN ('someday')`, [userId, today]);
   const first = await db.one<{ title: string; label: string | null; at: string }>(
     `SELECT coalesce(g.name, t.title) AS title, t.slot_label AS label, t.window_start AS at FROM tasks t JOIN routines r ON r.id = t.routine_id

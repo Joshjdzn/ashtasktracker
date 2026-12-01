@@ -150,7 +150,7 @@ describe('the device’s guess matches what the server does', () => {
     expect(results.every((r) => r.ok), JSON.stringify(results.find((r) => !r.ok))).toBe(true);
     const ws: WorkingSet = {
       tasks: await loadTasks(t.db, userId, 'true'), projects: await loadProjects(t.db, userId), areas: await loadAreas(t.db, userId),
-      people: await loadPeople(t.db, userId), views: await loadViews(t.db, userId), tags: [], nav: { order: [], hidden: [], tabs: [] }, cursor: '', epoch: '', full: true,
+      people: await loadPeople(t.db, userId), notes: [], views: await loadViews(t.db, userId), tags: [], nav: { order: [], hidden: [], tabs: [] }, cursor: '', epoch: '', full: true,
       routines: [], groups: [], pauses: [], timer: null, settings: { overview: null, priorities: null, reviewedOn: null },
     };
     const server = fromLists(ws);

@@ -54,7 +54,7 @@ export function plannedTask(r: Routine, p: Planned, zone: string): Task {
     priority: r.priority, necessity: r.necessity, channel: r.channel, parentId: null, projectId: r.projectId, sectionId: null, areaId: r.areaId,
     scheduledDate: shown?.date ?? p.slot.date, scheduledTime: shown?.time ?? null, durationMin: null, deadlineDate: p.window.deadlineDate,
     deadlineTime: null, availableDate: null, availableTime: null, estimateMin: r.estimateMin, waitingFor: null, waitingSince: null,
-    expectedBy: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null, tags: r.template.tags ?? [],
+    expectedBy: null, firstDueDate: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null, tags: r.template.tags ?? [],
     people: r.template.people ?? [], checklist: (r.template.checklist ?? []).map((text, i) => ({ id: `k:${String(r.id)}|${p.slot.key}|${i}`, key: null, text, done: false, rank: `m${String(i).padStart(3, '0')}` })),
     dependsOn: [], rank: r.rank, source: 'routine', timesPostponed: 0, completedAt: null, createdAt: at, updatedAt: at, deletedAt: null, version: -1,
     routineId: r.id, occurrenceKey: p.slot.key, slotLabel: p.slot.label, windowStart: p.window.start.toISOString(), windowEnd: p.window.end?.toISOString() ?? null,
@@ -120,8 +120,15 @@ function inRange(t: Task, a: AgendaInput): boolean {
     return t.occurrenceKey.slice(2) <= a.to && last >= a.from;
   }
   const d = dateOf(t);
+  // a window that opens days before its date (a prep: "buy a gift", the week before) is on from the day it opens
+  const opens = t.windowStart ? logicalDate(new Date(t.windowStart), a.ctx.zone, a.ctx.rollover) : d;
+  if (opens < d) return opens <= a.to && d >= a.from;
   return d >= a.from && d <= a.to;
 }
+
+/** The most days any version's window opens before its date (flex windows), so planning looks that far ahead. */
+export const opensEarly = (versions: RuleVersion[]): number =>
+  Math.max(0, ...versions.map((v) => (v.spec.untimedWindow === 'flex' ? v.spec.windowBeforeDays ?? 0 : 0)));
 
 /**
  * Every occurrence on [from, to]: rows whose day falls in it, and planned
@@ -157,8 +164,9 @@ export function agenda(a: AgendaInput): Occ[] {
     const created = Date.parse(r.createdAt);
     // a goal's period can start before `from` (this week began on Monday); plan's range is end-exclusive
     const lo = versions.some((v) => v.spec.mode === 'goal') ? addDays(a.from, -31) : a.from;
-    for (const p of plan(versions, pausesFor(r, a.pauses), lo, addDays(a.to, 1), a.ctx)) {
+    for (const p of plan(versions, pausesFor(r, a.pauses), lo, addDays(a.to, 1 + opensEarly(versions)), a.ctx)) {
       if (taken.has(p.slot.key)) continue;
+      if (p.slot.date > a.to && !inRange(plannedTask(r, p, a.ctx.zone), a)) continue;
       if (p.slot.key.startsWith('g:') && !inRange({ occurrenceKey: p.slot.key, windowEnd: p.window.end?.toISOString() ?? null } as Task, a)) continue;
       const end = p.window.end?.getTime() ?? Infinity;
       if (end <= nowMs) continue;
