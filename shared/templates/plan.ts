@@ -26,15 +26,18 @@ export function resolveRel(r: RelDate | null, start: string, deadline: string | 
   return { date: addDays(addMonths(base, r.months), r.days), time: r.time };
 }
 
-/** "3 days after the start", "on the deadline", "1 month after the start", "2 days before the deadline, 09:00" */
+/** "3 days after the start", "on the deadline", "1 month after the start, less 1 day", "2 days before the deadline, 09:00" */
 export function describeRel(r: RelDate): string {
   const anchor = r.from === 'start' ? 'the start' : 'the deadline';
   const span = (n: number, unit: string) => `${Math.abs(n)} ${unit}${Math.abs(n) === 1 ? '' : 's'}`;
-  const bits: string[] = [];
-  if (r.months) bits.push(span(r.months, 'month'));
-  if (r.days) bits.push(span(r.days, 'day'));
-  const total = r.months * 31 + r.days;
-  const when = !bits.length ? `on ${anchor}` : `${bits.join(' and ')} ${total >= 0 ? 'after' : 'before'} ${anchor}`;
+  let when: string;
+  if (!r.months && !r.days) when = `on ${anchor}`;
+  else if (!r.months) when = `${span(r.days, 'day')} ${r.days > 0 ? 'after' : 'before'} ${anchor}`;
+  else {
+    when = `${span(r.months, 'month')} ${r.months > 0 ? 'after' : 'before'} ${anchor}`;
+    // months first, then days: "a month after the start, less a day" is the month's last day
+    if (r.days) when += `, ${r.days > 0 ? 'plus' : 'less'} ${span(r.days, 'day')}`;
+  }
   return r.time ? `${when}, ${r.time}` : when;
 }
 

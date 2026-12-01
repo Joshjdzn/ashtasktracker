@@ -106,7 +106,7 @@ function OccurrenceSheet({ routineId, occKey, onClose }: { routineId: Task['rout
   return (
     <Dialog open onClose={onClose} title={<>{t.title}{t.slotLabel ? <span className="dim"> · {t.slotLabel}</span> : null}</>}
       sub={<>{windowText(t, day.tz, day.today) || dayLabel(t.scheduledDate ?? day.today, day.today)}{spec ? ` · ${describe(spec)}` : ''}</>}
-      footer={<><Link className="btn ghost" to={`/routines/${String(routine.id)}`} onClick={onClose}>Open the routine</Link><Button onClick={onClose}>Close</Button></>}>
+      footer={<>{t.spawnedProjectId != null && <Link className="btn" to={`/projects/${String(t.spawnedProjectId)}`} onClick={onClose}>Open the project</Link>}<Link className="btn ghost" to={`/routines/${String(routine.id)}`} onClick={onClose}>Open the routine</Link><Button onClick={onClose}>Close</Button></>}>
       <div className="stack s3">
         <div className="tmeta"><StateChip t={t} now={day.now} zone={day.tz} />{t.missedCount > 0 && <span className="mchip plain">{t.missedCount} before this not done</span>}<span className="mchip plain">If missed: {POLICY_LABEL[routine.missedPolicy].toLowerCase()}</span></div>
         {measured && (

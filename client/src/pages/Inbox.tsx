@@ -7,6 +7,7 @@ import { Inbox } from 'lucide-react';
 import { useData, useDay } from '../store/react';
 import { liveTasks } from '../store/select';
 import { Rows } from '../components/Lists';
+import { QuestionsPanel } from '../components/Questions';
 import { CaptureBox } from '../components/QuickAdd';
 import { useCaptureScope } from '../components/QuickAdd';
 import { Empty, PageHead } from '../components/ui';
@@ -20,6 +21,7 @@ export function InboxPage() {
     <>
       <PageHead title="Inbox" sub={tasks.length ? `${tasks.length} to sort. Give each a day, a place, or let it go.` : undefined} />
       <div className="stack s4">
+        <QuestionsPanel />
         <div className="panel capture-panel"><CaptureBox scope={null} compact placeholder="Capture anything… sort it later" /></div>
         <div className="panel">
           {tasks.length

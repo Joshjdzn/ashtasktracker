@@ -16,14 +16,14 @@ import { agenda, currentVersion, pausesFor, versionsOf } from '../../../shared/r
 import { plan } from '../../../shared/recurrence/plan';
 import { describe } from '../../../shared/recurrence/describe';
 import { parseRecurrence } from '../../../shared/recurrence/parse';
-import { POLICIES, POLICY_HELP, POLICY_LABEL, type Policy, RuleSpecSchema, type RuleSpec, type SlotTime, WEEKDAY_CODES, normalizeSpec } from '../../../shared/recurrence/rule';
+import { POLICIES, POLICY_HELP, POLICY_LABEL, PROJECT_POLICIES, PROJECT_POLICY_HELP, type Policy, RuleSpecSchema, type RuleSpec, type SlotTime, WEEKDAY_CODES, normalizeSpec } from '../../../shared/recurrence/rule';
 import { addDays } from '../../../shared/time/civil';
 import { CHANNELS, CHANNEL_LABEL, type Channel, type Preset, type Ref, type Routine } from '../../../shared/tasks/model';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
 import { ctxOfDay } from '../store/routines';
-import { groupList, pauseList, rowsByRoutine } from '../store/select';
+import { groupList, pauseList, rowsByRoutine, templateList } from '../store/select';
 import { ChannelIcon } from '../components/Occurrences';
 import { DEFAULT_ITEM_NOTIFY, type ItemNotify } from '../../../shared/notify';
 import { Button, Empty, Field, FormError, PageHead, Panel } from '../components/ui';
@@ -89,11 +89,26 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
   };
 
   const [preset, setPreset] = useState<Preset>(initialPreset);
-  const [title, setTitle] = useState(routine?.title ?? '');
-  const [spec, setSpec] = useState<RuleSpec>(() => (routine ? currentVersion(routine, day.today)?.spec ?? startSpec('custom') : startSpec(initialPreset)));
-  const [text, setText] = useState(routine ? '' : PRESETS[initialPreset]?.when ?? '');
+  // from a template's page ("Make it repeat"): named after it, monthly on the 1st to begin with
+  const startTemplate = !routine && params.get('template') ? find(data, data.templates, /^\d+$/.test(params.get('template')!) ? Number(params.get('template')) : (params.get('template') as Ref)) : undefined;
+  const FIRST = 'monthly on the 1st';
+  const [title, setTitle] = useState(routine?.title ?? startTemplate?.name ?? '');
+  const [spec, setSpec] = useState<RuleSpec>(() => (routine ? currentVersion(routine, day.today)?.spec ?? startSpec('custom') : startTemplate ? parseRecurrence(FIRST, pctx).spec : startSpec(initialPreset)));
+  const [text, setText] = useState(routine ? '' : startTemplate ? FIRST : PRESETS[initialPreset]?.when ?? '');
   const [understood, setUnderstood] = useState<string | null>(null);
-  const [policy, setPolicy] = useState<Policy>(routine?.missedPolicy ?? PRESETS[initialPreset]?.policy ?? 'expire');
+  // a recurring project: each occurrence makes a project from a template (?template=… from a template's page)
+  const fromTemplate = params.get('template');
+  const [creates, setCreates] = useState<'task' | 'project'>(routine?.creates ?? (fromTemplate ? 'project' : 'task'));
+  const [templateId, setTemplateId] = useState<Ref | null>(routine?.templateId ?? (fromTemplate ? (/^\d+$/.test(fromTemplate) ? Number(fromTemplate) : (fromTemplate as Ref)) : null));
+  const [carryCap, setCarryCap] = useState<number | null>(routine?.carryCap ?? null);
+  const [policy, setPolicy] = useState<Policy>(routine?.missedPolicy ?? (fromTemplate ? 'ask' : PRESETS[initialPreset]?.policy ?? 'expire'));
+  const policies: readonly Policy[] = creates === 'project' ? PROJECT_POLICIES : POLICIES;
+  const helpFor = (p: Policy) => (creates === 'project' ? PROJECT_POLICY_HELP[p as (typeof PROJECT_POLICIES)[number]] : POLICY_HELP[p]);
+  const chooseCreates = (c: 'task' | 'project') => {
+    setCreates(c);
+    if (c === 'project' && !(PROJECT_POLICIES as readonly string[]).includes(policy)) setPolicy('ask');
+  };
+  const recurring = { creates, templateId: creates === 'project' ? templateId : null, carryCap: policy === 'carry_each' ? carryCap : null };
   const [necessity, setNecessity] = useState<'must' | 'optional'>(routine?.necessity ?? PRESETS[initialPreset]?.necessity ?? 'must');
   const [channel, setChannel] = useState<Channel | null>(routine?.channel ?? null);
   const [platforms, setPlatforms] = useState<Set<Channel>>(() => new Set(initialPreset === 'communication' && !routine ? ['text', 'whatsapp', 'imessage'] as Channel[] : []));
@@ -179,7 +194,8 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
         return;
       }
       if (!title.trim()) { setError('Give it a name.'); return; }
-      const ref = act.routine.create({ title: title.trim(), preset, missedPolicy: policy, necessity, channel, groupId: group, template, notify: notifyValue }, s);
+      if (creates === 'project' && templateId == null) { setError('Choose the template each project is made from.'); return; }
+      const ref = act.routine.create({ title: title.trim(), preset, missedPolicy: policy, necessity, channel, groupId: group, template, notify: notifyValue, ...recurring }, s);
       navigate(`/routines/${String(ref)}`);
       return;
     }
@@ -188,6 +204,10 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
     const changes: Parameters<typeof act.routine.update>[1] = {};
     if (title.trim() !== r.title) changes.title = title.trim();
     if (policy !== r.missedPolicy) changes.missedPolicy = policy;
+    if (creates === 'project' && templateId == null) { setError('Choose the template each project is made from.'); return; }
+    if (creates !== r.creates) changes.creates = creates;
+    if (!sameRef(data, recurring.templateId, r.templateId) && !(recurring.templateId == null && r.templateId == null)) changes.templateId = recurring.templateId;
+    if (recurring.carryCap !== r.carryCap) changes.carryCap = recurring.carryCap;
     if (necessity !== r.necessity) changes.necessity = necessity;
     if (channel !== r.channel) changes.channel = channel;
     if (!sameRef(data, group, r.groupId) && !(group == null && r.groupId == null)) changes.groupId = group;
@@ -250,6 +270,23 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
                   <input id="r-title" className="input" value={title} maxLength={500} placeholder={preset === 'bill' ? 'e.g. Rent' : preset === 'habit' ? 'e.g. Gym' : preset === 'chore' ? 'e.g. Take out the bins' : 'What do you do?'} onChange={(e) => setTitle(e.target.value)} autoFocus={!editing} />
                 </Field>
               )}
+              {!many && (
+                <Field label="Each time, make">
+                  <div className="seg" role="radiogroup" aria-label="Each time, make">
+                    <button role="radio" aria-checked={creates === 'task'} className={creates === 'task' ? 'on' : ''} onClick={() => chooseCreates('task')}>A task</button>
+                    <button role="radio" aria-checked={creates === 'project'} className={creates === 'project' ? 'on' : ''} onClick={() => chooseCreates('project')}>A project from a template</button>
+                  </div>
+                </Field>
+              )}
+              {creates === 'project' && !many && (
+                <Field label="Template" htmlFor="r-tpl" help="Each time, a new project is made from its latest version, dated to that time (a monthly one within its month). Projects already made never change.">
+                  <select id="r-tpl" className="select" value={templateId != null ? String(templateId) : ''} onChange={(e) => setTemplateId(e.target.value ? (/^\d+$/.test(e.target.value) ? Number(e.target.value) : (e.target.value as Ref)) : null)}>
+                    <option value="">Choose a template…</option>
+                    {templateList(data).map((t) => <option key={String(t.id)} value={String(t.id)}>{t.name}</option>)}
+                  </select>
+                  {!templateList(data).length && <p className="small"><Link className="link" to="/templates/new">Make a template first</Link></p>}
+                </Field>
+              )}
               <Field label="When" htmlFor="r-when" help={understood ?? undefined}>
                 <input id="r-when" className="input" value={text} placeholder={describe(normalizeSpec(spec))} onChange={(e) => onText(e.target.value)} />
               </Field>
@@ -271,15 +308,20 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
             </button>
             {more && (
               <div className="stack s4 more-body">
-                <Field label="If one isn’t done in its window">
+                <Field label={creates === 'project' ? 'If one isn’t finished in its time' : 'If one isn’t done in its window'}>
                   <div className="policy-cards" role="radiogroup" aria-label="If missed">
-                    {POLICIES.map((p) => (
+                    {policies.map((p) => (
                       <button key={p} role="radio" aria-checked={policy === p} className={`policy ${policy === p ? 'on' : ''}`} onClick={() => setPolicy(p)}>
-                        <b>{POLICY_LABEL[p]}</b><span>{POLICY_HELP[p]}</span>
+                        <b>{POLICY_LABEL[p]}</b><span>{helpFor(p)}</span>
                       </button>
                     ))}
                   </div>
                 </Field>
+                {policy === 'carry_each' && (
+                  <Field label="Ask me when more than this many are open" optional htmlFor="r-cap" help="Past this, you’re asked what to do with the oldest. Empty: never ask.">
+                    <input id="r-cap" className="input num" type="number" min={1} max={50} value={carryCap ?? ''} onChange={(e) => setCarryCap(e.target.value ? Math.max(1, Math.min(50, Number(e.target.value))) : null)} />
+                  </Field>
+                )}
                 <div className="fields g-2">
                   <Field label="Importance" htmlFor="r-nec">
                     <select id="r-nec" className="select" value={necessity} onChange={(e) => setNecessity(e.target.value as 'must' | 'optional')}><option value="must">Must do</option><option value="optional">Optional</option></select>

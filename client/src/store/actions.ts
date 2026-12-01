@@ -500,7 +500,21 @@ function actions(store: Store, toast: Toast) {
   };
 
   const occurrence = {
-    done(t: Task) { run({ type: 'occurrence.act', occurrence: occ(t), action: 'done' }, `Done: ${quote(t.title)}${slot(t)}`); },
+    done(t: Task) {
+      // a recurring project's occurrence is done with its project: with steps still open, you're asked, never closed silently
+      const p = t.spawnedProjectId != null ? find(data(), data().projects, t.spawnedProjectId) : undefined;
+      if (p && !p.deletedAt) {
+        const open = [...data().tasks.values()].filter((x) => sameRef(data(), x.projectId, p.id) && !x.deletedAt && !x.completedAt).length;
+        if (!open) { project.update(p, { status: 'done' }, `Finished ${quote(p.name)}`); return; }
+        toast({ kind: 'ok', message: `${quote(p.name)} still has ${plural(open, 'open step')}. Finish them, or mark it done anyway.`, action: { label: 'Mark it done', run: () => project.update(p, { status: 'done' }, `Finished ${quote(p.name)}`) } });
+        return;
+      }
+      run({ type: 'occurrence.act', occurrence: occ(t), action: 'done' }, `Done: ${quote(t.title)}${slot(t)}`);
+    },
+    /** An *ask* routine's question answered: keep it open (on a new day if you choose). */
+    keep(t: Task, scheduledDate?: string) {
+      run({ type: 'occurrence.act', occurrence: occ(t), action: 'keep', ...(scheduledDate ? { changes: { scheduledDate } } : {}) }, scheduledDate ? `Kept ${quote(t.title)} for ${scheduledDate}` : `Kept ${quote(t.title)} open`);
+    },
     reopen(t: Task) { run({ type: 'occurrence.act', occurrence: occ(t), action: 'reopen' }, `Not done: ${quote(t.title)}${slot(t)}`); },
     toggle(t: Task) { if (t.status === 'done') occurrence.reopen(t); else occurrence.done(t); },
     skip(t: Task) { run({ type: 'occurrence.act', occurrence: occ(t), action: 'skip' }, `Skipped ${quote(t.title)}${slot(t)}. It won’t count as missed.`); },

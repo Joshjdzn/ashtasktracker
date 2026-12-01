@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import type { OpResult, OpSchema } from '../shared/ops';
-import type { Project, Task } from '../shared/tasks/model';
+import type { Project, Routine, Task } from '../shared/tasks/model';
 import { NOT_AN_OCCURRENCE } from '../shared/tasks/model';
 import { checkValue, compareValues, formatValue, valueMatches } from '../shared/fields';
 import { groupTasks, matchesQuery, parseQuery, sortTasks } from '../shared/tasks/filter';
@@ -19,6 +19,8 @@ import { derivedKey } from '../shared/keys';
 import { changesForMove, fixedColumns, rankAt } from '../shared/tasks/board';
 import { dependentsOf, moveConflicts, place, shiftDates, slipReasons, timelineRange } from '../shared/tasks/timeline';
 import { spec } from '../shared/recurrence/rule';
+import { questions } from '../shared/recurrence/ask';
+import { loadRoutines } from '../server/routines/load';
 import { runOps } from '../server/ops/run';
 import { loadProjects, loadTasks, loadTemplates } from '../server/tasks/load';
 import { materializeUser } from '../server/routines/engine';
@@ -166,6 +168,7 @@ describe('templates (pure)', () => {
     expect(resolveRel({ from: 'deadline', months: 0, days: -2, time: null }, '2027-02-01', null)).toBeNull();
     expect(describeRel({ from: 'deadline', months: 0, days: -2, time: '09:00' })).toBe('2 days before the deadline, 09:00');
     expect(describeRel({ from: 'start', months: 1, days: 0, time: null })).toBe('1 month after the start');
+    expect(describeRel({ from: 'start', months: 1, days: -1, time: null })).toBe('1 month after the start, less 1 day');
   });
 
   it('a plan: variables, dates, sections, subtasks, dependencies, and what you leave out', () => {
@@ -336,6 +339,34 @@ describe('recurring projects', () => {
     expect(await t.db.one<{ n: number }>(`SELECT count(*)::int AS n FROM tasks WHERE title = 'Pay bills' AND status = 'open' AND project_id IN (SELECT spawned_project_id FROM tasks WHERE routine_id = $1)`, [exp.id])).toEqual({ n: 2 });
     const s = await projectsOf(Number(shift.id));
     expect(s.map((m) => m.name)).toEqual(['Bills February']);
+  });
+});
+
+describe('the ask policy', () => {
+  it('an occurrence whose time ended undone is asked about, nothing more; keeping it answers, and the next one still comes', async () => {
+    at('2027-04-05T13:00:00Z'); // a Monday, 9:00 in New York
+    const [r] = await run({ type: 'routine.create', key: randomUUID(), ruleKey: randomUUID(), rule: spec({ startDate: '2027-04-05', freq: 'daily' }), fields: { title: 'Water the seedlings', missedPolicy: 'ask', preset: 'chore' } });
+    const routine = r!.routines![0]!;
+    await materializeUser(t.db, userId, clock.now());
+    at('2027-04-06T13:00:00Z');
+    await materializeUser(t.db, userId, clock.now());
+    const occ = await loadTasks(t.db, userId, 'routine_id = $2', [routine.id]);
+    const monday = occ.find((x) => x.occurrenceKey === '2027-04-05')!;
+    expect(monday.status).toBe('open'); // not missed, not moved: you're asked
+    const [fresh1] = await loadRoutinesNow(routine.id);
+    expect(questions([fresh1!], occ, clock.now()).map((q) => q.task.occurrenceKey)).toEqual(['2027-04-05']);
+    await run({ type: 'occurrence.act', occurrence: { routineRef: routine.id, key: '2027-04-05' }, action: 'keep', changes: { scheduledDate: '2027-04-06' } });
+    const after = await loadTasks(t.db, userId, 'routine_id = $2', [routine.id]);
+    expect(after.find((x) => x.occurrenceKey === '2027-04-05')).toMatchObject({ status: 'open', scheduledDate: '2027-04-06' });
+    expect(questions([fresh1!], after, clock.now())).toEqual([]);
+    expect(after.some((x) => x.occurrenceKey === '2027-04-06')).toBe(true);
+  });
+
+  it('carry each forward with a limit: past it, the oldest is asked about (pure)', () => {
+    const r = routineFixture({ id: 3, missedPolicy: 'carry_each', carryCap: 2, title: 'Pay the invoices' });
+    const occ = (k: string) => mk({ title: 'Pay', kind: 'occurrence', routineId: 3, occurrenceKey: k, windowStart: `${k}T09:00:00Z`, windowEnd: `${k}T23:00:00Z` });
+    const list = [occ('2027-04-01'), occ('2027-04-02'), occ('2027-04-03')];
+    expect(questions([r], list, new Date('2027-04-04T12:00:00Z')).map((q) => `${q.why} ${q.task.occurrenceKey} ${q.open}`)).toEqual(['cap 2027-04-01 3']);
   });
 });
 
@@ -582,6 +613,13 @@ describe('references on the device', () => {
 });
 
 // ── pure helpers ──────────────────────────────────────────────────────────
+
+const loadRoutinesNow = (id: unknown) => loadRoutines(t.db, userId, 'id = $2', [id]);
+const routineFixture = (p: Partial<Routine>): Routine => ({
+  id: 1, key: null, title: 'Routine', description: '', groupId: null, areaId: null, projectId: null, preset: 'custom', status: 'active', priority: 'normal', necessity: 'must',
+  channel: null, missedPolicy: 'expire', template: {}, estimateMin: null, rules: [], lastCompletedAt: null, notify: null, personId: null, prepFor: null, originDate: null,
+  creates: 'task', templateId: null, carryCap: null, lastOccurrence: null, rank: 'm', createdAt: '2027-04-01T00:00:00Z', updatedAt: '2027-04-01T00:00:00Z', deletedAt: null, version: 1, ...p,
+});
 
 let n = 0;
 function mk(p: Partial<Task> & { title: string }): Task {
