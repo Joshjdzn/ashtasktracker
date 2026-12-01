@@ -170,12 +170,12 @@ function Priorities({ period, candidates }: { period: string; candidates: Task[]
   return (
     <div className="stack s3">
       <p className="muted">Up to {MAX_PRIORITIES} you most want done this coming week. They’re shown at the top of Today all week.</p>
-      <ul className="pick-list">
+      <ul className="prio-list">
         {list.map((t) => {
           const on = picked.some((r) => sameRef(data, r, t.id));
           return (
             <li key={String(t.id)}>
-              <button className={`pick ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => toggle(t)} disabled={!on && picked.length >= MAX_PRIORITIES}>
+              <button className={`prio ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => toggle(t)} disabled={!on && picked.length >= MAX_PRIORITIES}>
                 <Star aria-hidden />{t.title}{t.deadlineDate && <span className="dim small">due {dayInline(t.deadlineDate, day.today)}</span>}
               </button>
             </li>

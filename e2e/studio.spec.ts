@@ -108,7 +108,7 @@ test('the studio as a template: made again with a step left out and one renamed;
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Make a project');
   await page.getByRole('textbox', { name: 'Project name' }).fill('Build the garage studio');
   await page.getByRole('checkbox', { name: 'Include Measure the room' }).uncheck();
-  const panels = page.locator('.preview-list li').filter({ hasText: 'Order panels' });
+  const panels = page.locator('.plan-list li').filter({ hasText: 'Order panels' });
   await panels.getByRole('button', { name: 'Change' }).click();
   await panels.getByRole('textbox', { name: 'Title for this project' }).fill('Order foam panels');
   await page.getByRole('button', { name: 'Make the project' }).click();

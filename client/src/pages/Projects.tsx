@@ -4,7 +4,7 @@
 // project shows its outcome, milestones, next actions, sections, notes and
 // history; archive takes it (and its tasks) out of your lists, whole.
 
-import { useMemo, useState } from 'react';
+import { Suspense, lazy, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Archive, ArchiveRestore, CheckCircle2, ChevronDown, Diamond, Flag, Folder, FolderKanban, History, LayoutTemplate, MoreHorizontal, Pencil, Plus, Settings2, Trash2, TriangleAlert } from 'lucide-react';
 import { PROJECT_STATUSES, type Project, type Ref, type Task } from '../../../shared/tasks/model';
@@ -16,18 +16,21 @@ import { useActions } from '../store/actions';
 import { canon, find, sameRef } from '../store/local';
 import { useData, useDay, useFilterCtx } from '../store/react';
 import { areaList, fieldList, noteList, projectList, tasksByProject } from '../store/select';
-import { Board } from '../components/Board';
-import { Timeline } from '../components/Timeline';
 import { ViewBar, useProjectView } from '../components/ProjectViews';
-import { ProjectSettings, SaveAsTemplate } from '../components/ProjectSettings';
 import { Attachments } from '../components/Attachments';
 import { DatePanel } from '../components/DatePanel';
 import { Rows } from '../components/Lists';
 import { NotesLog } from '../components/Notes';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
-import { Button, Empty, PageHead } from '../components/ui';
+import { Button, Empty, Loading, PageHead } from '../components/ui';
 import { clock, dayHeading, dayInline, dayLabel, minutesLabel, dayOfInstant } from '../format';
+
+// the Board, the Timeline and the settings dialogs load when first opened
+const Board = lazy(() => import('../components/Board').then((m) => ({ default: m.Board })));
+const Timeline = lazy(() => import('../components/Timeline').then((m) => ({ default: m.Timeline })));
+const ProjectSettings = lazy(() => import('../components/ProjectSettings').then((m) => ({ default: m.ProjectSettings })));
+const SaveAsTemplate = lazy(() => import('../components/ProjectSettings').then((m) => ({ default: m.SaveAsTemplate })));
 
 const STATUS_LABEL: Record<(typeof PROJECT_STATUSES)[number], string> = { planning: 'Planning', active: 'Active', on_hold: 'On hold', done: 'Done' };
 const toRef = (s: string): Ref => (/^\d+$/.test(s) ? Number(s) : (s as Ref));
@@ -249,9 +252,9 @@ export function ProjectPage() {
         <ViewBar p={p} state={pv.state} set={pv.set} />
 
         {pv.state.layout === 'board' && (
-          <div className="panel board-panel"><Board p={p} tasks={shown.filter((t) => t.parentId == null || !shown.some((x) => sameRef(data, x.id, t.parentId)))} groupBy={pv.state.groupBy} cardFields={cardFields} showDone={pv.state.showDone} /></div>
+          <div className="panel board-panel"><Suspense fallback={<Loading label="Opening the Board…" />}><Board p={p} tasks={shown.filter((t) => t.parentId == null || !shown.some((x) => sameRef(data, x.id, t.parentId)))} groupBy={pv.state.groupBy} cardFields={cardFields} showDone={pv.state.showDone} /></Suspense></div>
         )}
-        {pv.state.layout === 'timeline' && <div className="panel"><Timeline p={p} tasks={shown} zoom={pv.state.zoom} showDone={pv.state.showDone} /></div>}
+        {pv.state.layout === 'timeline' && <div className="panel"><Suspense fallback={<Loading label="Opening the Timeline…" />}><Timeline p={p} tasks={shown} zoom={pv.state.zoom} showDone={pv.state.showDone} /></Suspense></div>}
 
         {pv.state.layout === 'list' && <>
         <section className="panel" aria-label="Milestones">
@@ -308,8 +311,10 @@ export function ProjectPage() {
 
         <ProjectHistory p={p} />
       </div>
-      {settings === 'health' && <ProjectSettings p={p} onClose={() => setSettings(null)} />}
-      {settings === 'template' && <SaveAsTemplate p={p} tasks={tasks} onClose={() => setSettings(null)} />}
+      <Suspense fallback={null}>
+        {settings === 'health' && <ProjectSettings p={p} onClose={() => setSettings(null)} />}
+        {settings === 'template' && <SaveAsTemplate p={p} tasks={tasks} onClose={() => setSettings(null)} />}
+      </Suspense>
     </>
   );
 }

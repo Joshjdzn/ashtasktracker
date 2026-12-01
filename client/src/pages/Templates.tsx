@@ -174,7 +174,7 @@ export function TemplatePage() {
         </section>
 
         <div className="save-bar">
-          {problem && dirty && <span className="form-error small"><TriangleAlert aria-hidden />{problem}</span>}
+          {problem && dirty && <span className="inline-error small"><TriangleAlert aria-hidden />{problem}</span>}
           <Button variant="primary" disabled={!dirty || !!problem} onClick={save}>{creating ? 'Save the template' : 'Save changes'}</Button>
           {!creating && dirty && <Button variant="ghost" onClick={() => { setDraft(null); setName(null); setDescription(null); }}>Discard</Button>}
         </div>
@@ -372,7 +372,7 @@ export function UseTemplatePage() {
         </div>
         <section className="panel" aria-label="What it makes">
           <div className="group-head"><h2>What it makes</h2><span className="muted small">{plural(plan.tasks.length, 'step')}{plan.excluded.length ? `, ${plan.excluded.length} left out` : ''}</span></div>
-          <ul className="preview-list">
+          <ul className="plan-list">
             {steps.map((i) => {
               const p = planned.get(i.key);
               const left = !p;

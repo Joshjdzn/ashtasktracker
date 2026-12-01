@@ -20,8 +20,6 @@ import { InboxPage } from './pages/Inbox';
 import { UpcomingPage } from './pages/Upcoming';
 import { TasksPage, ViewPage } from './pages/Tasks';
 import { ProjectPage, ProjectsPage } from './pages/Projects';
-import { AreaPage, AreasPage } from './pages/Areas';
-import { PeoplePage, PersonPage } from './pages/People';
 
 // Loaded when first opened (and kept by the service worker for offline use):
 // the pages you don't need the moment the app opens.
@@ -39,6 +37,10 @@ const NotificationsPage = lazy(() => import('./pages/Notifications').then((m) =>
 const FocusPage = lazy(() => import('./pages/Focus').then((m) => ({ default: m.FocusPage })));
 const WhatsNewPage = lazy(() => import('./pages/WhatsNew').then((m) => ({ default: m.WhatsNewPage })));
 const SharePage = lazy(() => import('./pages/Share').then((m) => ({ default: m.SharePage })));
+const AreasPage = lazy(() => import('./pages/Areas').then((m) => ({ default: m.AreasPage })));
+const AreaPage = lazy(() => import('./pages/Areas').then((m) => ({ default: m.AreaPage })));
+const PeoplePage = lazy(() => import('./pages/People').then((m) => ({ default: m.PeoplePage })));
+const PersonPage = lazy(() => import('./pages/People').then((m) => ({ default: m.PersonPage })));
 const CommitmentsPage = lazy(() => import('./pages/Commitments').then((m) => ({ default: m.CommitmentsPage })));
 const TemplatesPage = lazy(() => import('./pages/Templates').then((m) => ({ default: m.TemplatesPage })));
 const TemplatePage = lazy(() => import('./pages/Templates').then((m) => ({ default: m.TemplatePage })));
@@ -125,10 +127,10 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="views/:id" element={<ViewPage />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:id" element={<ProjectPage />} />
-        <Route path="areas" element={<AreasPage />} />
-        <Route path="areas/:id" element={<AreaPage />} />
-        <Route path="people" element={<PeoplePage />} />
-        <Route path="people/:id" element={<PersonPage />} />
+        <Route path="areas" element={later(<AreasPage />)} />
+        <Route path="areas/:id" element={later(<AreaPage />)} />
+        <Route path="people" element={later(<PeoplePage />)} />
+        <Route path="people/:id" element={later(<PersonPage />)} />
         <Route path="routines" element={later(<RoutinesPage />)} />
         <Route path="routines/new" element={later(<NewRoutinePage />)} />
         <Route path="routines/:id" element={later(<RoutinePage />)} />
