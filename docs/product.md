@@ -462,8 +462,13 @@ when you need it.
     as it was.
   - Editing a template makes a new version; projects already made keep the
     version they came from.
-  - Other kinds (a task, a checklist, a routine), appointment-link defaults
-    and starter templates are later (plan.md R32).
+  - **Starter templates** (an optional library: moving home, a room or
+    studio, a trip, monthly finances, annual admin, home maintenance, an
+    event, a general project). Each can be looked at; *Add to my templates*
+    makes an ordinary template of your own. Nothing is made, and nothing is
+    added to your account, until you choose.
+  - Other kinds (a task, a checklist, a routine) and appointment-link
+    defaults are later.
 - **Recurring projects** (Phase 5): a routine can make a project from a
   template each time (*Monthly finances*, *Quarterly taxes*), on a schedule or
   after the last one's done. Each month's project is its own, with its own

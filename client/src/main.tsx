@@ -45,6 +45,7 @@ const CommitmentsPage = lazy(() => import('./pages/Commitments').then((m) => ({ 
 const TemplatesPage = lazy(() => import('./pages/Templates').then((m) => ({ default: m.TemplatesPage })));
 const TemplatePage = lazy(() => import('./pages/Templates').then((m) => ({ default: m.TemplatePage })));
 const UseTemplatePage = lazy(() => import('./pages/Templates').then((m) => ({ default: m.UseTemplatePage })));
+const StarterPage = lazy(() => import('./pages/Templates').then((m) => ({ default: m.StarterPage })));
 const WeeklyReviewPage = lazy(() => import('./pages/WeeklyReview').then((m) => ({ default: m.WeeklyReviewPage })));
 const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
 
@@ -148,6 +149,7 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="share" element={later(<SharePage />)} />
         <Route path="commitments" element={later(<CommitmentsPage />)} />
         <Route path="templates" element={later(<TemplatesPage />)} />
+        <Route path="templates/starters/:id" element={later(<StarterPage />)} />
         <Route path="templates/:id" element={later(<TemplatePage />)} />
         <Route path="templates/:id/use" element={later(<UseTemplatePage />)} />
         <Route path="*" element={<Empty title="That page doesn’t exist" action={<Link className="btn" to="/">Go to Today</Link>} />} />

@@ -106,7 +106,7 @@ shared/                 domain rules for both sides (no imports from server/ or 
                         thresholds, area reviews), board.ts (columns, a move as field changes, ranks), timeline.ts (what
                         each task draws as from its own dates, why it may slip, what a moved date pushes)
   templates/            model.ts (a template's payload, relative dates, versions), plan.ts (template + your choices →
-                        the exact project, sections and tasks to make; templateFromProject)
+                        the exact project, sections and tasks to make; templateFromProject), starters.ts (the starter library)
   review/weekly.ts      the weekly review's content and steps (derived; it changes nothing)
   people/               dates.ts (important dates as routines: the yearly rule, the prep's flex window, 'day' reminders),
                         contact.ts (a drafted follow-up, and links that open it in your own app)

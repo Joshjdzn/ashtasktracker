@@ -12,9 +12,9 @@ export const CHANGELOG: Change[] = [
   {
     id: 11,
     date: '2026-12-01',
-    title: 'Off-site copies kept for as long as you choose',
+    title: 'Reorder a project’s list, starter templates, and off-site copies kept as long as you choose',
     body:
-      'Off-site backups are now kept for a set time (90 days unless you change it), and older ones are removed for you. A file you’ve removed is deleted from your storage only once nothing kept could need it: not anything here, not the trash, not any backup still kept here or off-site, and only after a further 7 days. When Ash Tasks can’t be sure, it keeps everything and says why. Settings → Backups shows the policy, what the last cleanup did, and a preview of the next one.',
+      'In a project’s List, drag a task to another place or section, or use Alt and the arrow keys; on a phone each task has a Move button. The Board shows the same order. Templates now has a library of starter templates (moving home, a room or studio, a trip, monthly finances, annual admin, home maintenance, an event, a general project): look at one, and Add to my templates makes it yours to change. Nothing is made until you use it. Off-site backups are now kept for a set time (90 days unless you change it), and older ones are removed for you. A file you’ve removed is deleted from your storage only once nothing kept could need it: not anything here, not the trash, not any backup still kept here or off-site, and only after a further 7 days. When Ash Tasks can’t be sure, it keeps everything and says why. Settings → Backups shows the policy, what the last cleanup did, and a preview of the next one.',
   },
   {
     id: 10,

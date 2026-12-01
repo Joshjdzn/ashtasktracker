@@ -1,4 +1,5 @@
-// Templates: projects you make again and again. The list; a template's page,
+// Templates: projects you make again and again. The list (and an optional
+// library of starter templates, copied into yours only when you choose); a template's page,
 // where its steps are edited (dates relative to the start or the deadline);
 // and the preview before making a project from it, where any step can be
 // changed or left out for this project only. The template never changes when
@@ -10,6 +11,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Copy, Diamond, LayoutTemplate, Plus, T
 import { PRIORITIES, type Ref, ROLES, ROLE_LABEL } from '../../../shared/tasks/model';
 import { type InstanceInput, type ItemOverride, type RelDate, type TemplateItem, TemplateItemSchema, type TemplatePayload, TemplatePayloadSchema } from '../../../shared/templates/model';
 import { describeRel, planProject } from '../../../shared/templates/plan';
+import { STARTERS, type Starter } from '../../../shared/templates/starters';
 import { checkValue } from '../../../shared/fields';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
@@ -45,7 +47,7 @@ export function TemplatesPage() {
           Or open a project you’ll want again and choose <b>Save it as a template</b> from its menu.
         </Empty></div>
       ) : (
-        <div className="template-grid">
+        <div className="template-grid" aria-label="Your templates">
           {list.map((t) => (
             <div key={String(t.id)} className="template-card">
               <Link to={`/templates/${String(t.id)}`} className="tc-main">
@@ -62,6 +64,83 @@ export function TemplatesPage() {
           ))}
         </div>
       )}
+      <StarterLibrary />
+    </>
+  );
+}
+
+// ── starter templates (R32): a library to begin from; nothing is yours until you add it ──
+
+function StarterLibrary() {
+  const data = useData();
+  const mine = new Set(templateList(data).map((t) => t.name.toLowerCase()));
+  return (
+    <section className="stack s3 starter-library" aria-labelledby="starters-title">
+      <div>
+        <h2 id="starters-title" className="block-title">Starter templates</h2>
+        <p className="muted small">Ready-made shapes to begin from. Adding one makes a template of your own to change; nothing is made until you use it.</p>
+      </div>
+      <div className="template-grid">
+        {STARTERS.map((st) => (
+          <div key={st.id} className="template-card starter">
+            <Link to={`/templates/starters/${st.id}`} className="tc-main">
+              <b>{st.name}</b>
+              <span className="muted small">{plural(st.payload.items?.length ?? 0, 'step')}{st.payload.sections?.length ? ` in ${plural(st.payload.sections.length, 'section')}` : ''}</span>
+              <span className="small">{st.description}</span>
+            </Link>
+            <div className="tc-tools">
+              <Link className="btn sm" to={`/templates/starters/${st.id}`}>Look at it</Link>
+              {mine.has(st.name.toLowerCase()) && <span className="dim small">In your templates</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** A starter template, read only: its steps and their dates, and the one thing to do with it (add it to yours). */
+export function StarterPage() {
+  const { id } = useParams();
+  const act = useActions();
+  const nav = useNavigate();
+  const st: Starter | undefined = STARTERS.find((x) => x.id === id);
+  const payload = useMemo(() => (st ? TemplatePayloadSchema.parse(st.payload) : null), [st]);
+  if (!st || !payload) return <Empty icon={<LayoutTemplate aria-hidden />} title="That starter template isn’t here" action={<Link className="btn" to="/templates">Templates</Link>}>It may have been renamed.</Empty>;
+  const groups: { name: string | null; items: TemplateItem[] }[] = [
+    { name: null, items: payload.items.filter((i) => !i.sectionKey) },
+    ...payload.sections.map((sec) => ({ name: sec.name, items: payload.items.filter((i) => i.sectionKey === sec.key) })),
+  ].filter((g) => g.items.length);
+  const when = (i: TemplateItem) => [i.deadline && `due ${describeRel(i.deadline)}`, i.scheduled && `planned ${describeRel(i.scheduled)}`,
+    i.start && i.end && `${describeRel(i.start)} to ${describeRel(i.end)}`].filter(Boolean).join(' · ');
+  const add = () => {
+    const ref = act.template.create(st.name, st.payload, st.description);
+    nav(`/templates/${String(ref)}`);
+  };
+  return (
+    <>
+      <PageHead crumbs={<Link to="/templates">Templates</Link>} title={st.name}
+        sub={`${st.description}${payload.deadline ? ` The deadline is ${describeRel(payload.deadline)}.` : ''}`}
+        tools={<Button variant="primary" icon={<Plus aria-hidden />} onClick={add}>Add to my templates</Button>} />
+      <div className="stack s4">
+        <p className="muted small">A starter template: nothing here is yours until you add it. Then it’s an ordinary template you can change, and a project is made only when you use it.</p>
+        {groups.map((g) => (
+          <section key={g.name ?? '~'} className="panel" aria-label={g.name ?? 'Steps'}>
+            {g.name && <h2 className="block-title">{g.name}</h2>}
+            <ul className="plan-list">
+              {g.items.map((i) => (
+                <li key={i.key} className={i.parentKey ? 'sub' : ''}>
+                  <div className="pl-main">
+                    <span className="pl-title">{i.kind === 'milestone' && <Diamond className="ms" aria-label="Milestone" />}{i.title}{i.optional && <span className="mchip plain">Optional</span>}</span>
+                    <span className="dim small">{[when(i), i.estimateMin ? `~${minutesLabel(i.estimateMin)}` : '', i.dependsOn.length ? `after ${i.dependsOn.map((k) => payload.items.find((x) => x.key === k)?.title ?? k).join(', ')}` : '', i.checklist.length ? plural(i.checklist.length, 'checklist item') : ''].filter(Boolean).join(' · ') || 'No date'}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+        {payload.variables.length > 0 && <p className="small"><span className="dim">You fill in when you use it:</span> {payload.variables.map((v) => v.label).join(', ')}.</p>}
+      </div>
     </>
   );
 }

@@ -5,7 +5,7 @@ import { morningZone, noSidewaysScroll, saved, setZone } from './helpers';
 test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) => {
   for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',
     '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new', '/routines', '/routines/new',
-    '/routines/new?preset=communication', '/communications', '/focus', '/overview', '/review', '/waiting', '/notifications', '/settings/notifications', '/settings/this-device', '/commitments', '/archive?view=projects',
+    '/routines/new?preset=communication', '/communications', '/focus', '/overview', '/review', '/waiting', '/notifications', '/settings/notifications', '/settings/this-device', '/commitments', '/archive?view=projects', '/templates', '/templates/starters/travel',
     `/share?text=${encodeURIComponent('A long shared note with a link https://example.com/a/very/long/path/that/should/wrap/rather/than/scroll/sideways?q=1')}`]) {
     await page.goto(path);
     await expect(page.locator('h1')).toBeVisible();

@@ -254,3 +254,25 @@ test('the List: drag a row into place or into another section, move one by keybo
   await expect.poll(() => column(page, 'No section').locator('.card-open').allInnerTexts()).toEqual(['Label the boxes', 'Book the van']);
   await expect(column(page, 'Moving day')).toContainText('Pack the books');
 });
+
+test('starter templates: looking creates nothing; adding one makes an ordinary template of your own, and still no project (R32)', async ({ page }) => {
+  const projectsBefore = (await (await page.request.get('/api/sync')).json() as { projects: unknown[] }).projects.length;
+  await page.goto('/templates');
+  const library = page.getByRole('region', { name: 'Starter templates' });
+  for (const name of ['Moving home', 'Set up a room or studio', 'A trip', 'Monthly finances', 'Annual admin', 'Home maintenance', 'An event', 'A general project']) {
+    await expect(library.getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
+  }
+  await library.getByRole('link', { name: 'Look at it' }).nth(2).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('A trip');
+  await expect(page.locator('main')).toContainText('Check passport and visa for {{destination}}');
+  await expect(page.locator('main')).toContainText('due 28 days before the deadline');
+  // nothing was added by looking
+  expect((await (await page.request.get('/api/sync')).json() as { templates: { name: string }[] }).templates.some((t) => t.name === 'A trip')).toBe(false);
+  await page.getByRole('button', { name: 'Add to my templates' }).click();
+  await expect(page.getByRole('textbox', { name: 'Template name' })).toHaveValue('A trip');
+  await saved(page);
+  await page.goto('/templates');
+  await expect(page.getByLabel('Your templates').getByRole('link', { name: /^A trip/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Starter templates' }).locator('.template-card').filter({ hasText: 'A trip' })).toContainText('In your templates');
+  expect((await (await page.request.get('/api/sync')).json() as { projects: unknown[] }).projects.length).toBe(projectsBefore);
+});
