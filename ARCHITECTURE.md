@@ -86,45 +86,58 @@ checks the core values.
 
 ## 4. Where things live
 
-Built in Phase 0, plus (marked) where later phases add theirs:
+Built in Phases 0 and 1, plus (marked) where later phases add theirs:
 
 ```
 shared/                 domain rules for both sides (no imports from server/ or client/)
   time/                 civil.ts (date arithmetic on strings), zone.ts (DST-safe resolve), logicalday.ts
   api.ts                request and response types, header names, token scopes
+  ops.ts                OpSchema: every change a device can make, OpResult, MAX_OPS_PER_REQUEST
   changelog.ts          What's new entries
+  rank.ts               fractional rank keys (rankBetween, ranksBetween)
+  capture/              parse.ts (one line → task fields and chips), bulk.ts (a pasted list), fields.ts (parsed → fields)
+  tasks/                model.ts (Task, Project… and TaskFields), state.ts (derived state, Today's lanes, attention),
+                        filter.ts (the filter language, sort, group)
+  search/fuzzy.ts       trigram similarity, like pg_trgm, for search on the device
   recurrence/           the engine (docs/recurrence.md)                         [Phase 2]
-  capture/              the natural-language and multiline parser               [Phase 1]
-  tasks/                state derivation, lanes, attention score                [Phase 1–2]
 server/
   index.ts              start: config → db → migrate → owner → startup snapshot → jobs → listen
   app.ts                buildApp(): headers + CSP, CSRF + Origin, auth → req.auth, routes, the built client, errors;
                         PUBLIC_ROUTES and PARTIAL_ROUTES (each public route has its reason beside it)
   config.ts             loadConfig(): every environment variable, validated; ENV_VARS (checked against .env.example)
   http.ts               HttpError and helpers, parse() with zod, clientIp
-  owner.ts              the one account from OWNER_EMAIL / OWNER_PASSWORD; OWNER_PASSWORD_RESET recovery
-  db/                   db.ts (Db: pg or PGlite, tx, exec, withLock), migrate.ts (MIGRATIONS, SCHEMA_VERSION), migrations/
-  auth/                 password.ts (scrypt), totp.ts (RFC 6238 + recovery codes), sessions.ts, throttle.ts,
-                        tokens.ts (API tokens), guard.ts (requireUser, requirePartial, requireScope, requireRecentMfa)
+  owner.ts              the one account from OWNER_EMAIL / OWNER_PASSWORD (and its "Me" person); OWNER_PASSWORD_RESET
+  db/                   db.ts (Db: pg or PGlite with pg_trgm, tx, exec, withLock), migrate.ts (MIGRATIONS, SCHEMA_VERSION), migrations/
+  auth/                 password.ts (scrypt), totp.ts (RFC 6238 + recovery codes), sessions.ts (trusted devices),
+                        throttle.ts, tokens.ts (API tokens), guard.ts (requireUser, requirePartial, requireScope, requireRecentMfa)
   crypto/seal.ts        AES-256-GCM sealing of stored secrets (HKDF from SESSION_SECRET)
-  activity/             record.ts (history in batches, diff), undo.ts (conflict-safe; UNDOABLE lists what it may touch)
-  jobs/                 runner.ts (period-keyed runs in job_runs under advisory locks), index.ts (the jobs)
+  activity/             record.ts (history in batches, diff), undo.ts (writeWithHistory, conflict-safe undoBatch; EntitySpec)
+  tasks/                load.ts (records as the API sends them; resolveRef for "k:<key>" references),
+                        specs.ts (each entity's history spec; resolveInstants)
+  ops/                  handlers.ts (what each op does), run.ts (exactly once, in order, stored results)
+  jobs/                 runner.ts (period-keyed runs in job_runs under advisory locks), index.ts (JOBS)
   backup/               crypto.ts (ATB1 file format), snapshot.ts (BACKUP_TABLES / NOT_BACKED_UP, createSnapshot),
                         restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload)
   routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices),
-                        tokens.ts, backups.ts
+                        tokens.ts, backups.ts, data.ts (ops, sync, search, history, archive, capture)
 client/
   index.html, public/   manifest, icons
   sw.js                 the service worker template; vite.config.ts writes dist/client/sw.js with the build's file list
-  src/main.tsx          the gate (offline, signed out, signed in), routes, providers, service worker registration
+  src/main.tsx          the gate (offline with this device's copy, signed out, signed in), routes, providers, service worker
   src/api.ts            api() (CSRF header, errors with fields), queryClient, useSave
   src/reauth.tsx        withReauth: asks for a code when the server answers "reauth", then retries
-  src/format.ts         dates (M/D/YYYY, times with their zone), sizes, device names
-  src/components/       Shell.tsx (sidebar, phone tab bar), ui.tsx (Button, PageHead, Panel, Field, Dialog, toasts…)
-  src/pages/            SignIn, Today, Settings (profile, security, devices, tokens, backups), WhatsNew
+  src/format.ts         dates (M/D/YYYY, task day labels, times with their zone), sizes, device names
+  src/store/            local.ts (the device's copy and what an op does to it; pure), store.ts (outbox, sync, tabs),
+                        react.tsx (StoreProvider, useData, useDay, useFilterCtx), actions.ts (every user action),
+                        select.ts (cached lists and indexes)
+  src/components/       Shell.tsx (sidebar, phone tab bar, shortcuts), ui.tsx (Button, PageHead, Panel, Dialog, toasts…),
+                        TaskRow, Lists, TaskDetail (panel / sheet), QuickAdd (capture + bulk), Palette (⌘K), Popover,
+                        Picker, DatePanel, MovePicker, Selection, BulkBar, Conflicts
+  src/pages/            SignIn, Today, Inbox, Upcoming, Tasks (and saved views), Projects, Areas, People, Archive,
+                        Settings (profile, navigation, security, devices, tokens, backups), WhatsNew
   src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens)
 test/                   vitest: unit and API suites (PGlite, or real PostgreSQL with TEST_DATABASE_URL); fixtures/
-e2e/                    Playwright: setup (sign-in + enrolment), desktop and phone specs, against the production build
+e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks) and phone specs, on the production build
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
@@ -207,32 +220,64 @@ occurrence keys · notification and suggestion dedupe keys ·
 
 ## 8. Offline and sync
 
-The device never holds the only copy of anything. The server is the source of
-truth; the client keeps a **cache** and an **outbox**.
+The device never holds the only copy of anything for long. The server is the
+source of truth; each device keeps **a copy** and **an outbox**
+(`client/src/store/`).
 
-- **Cache:** TanStack Query, persisted to IndexedDB, so the last-seen Today,
-  Overview, Inbox, Communications and task details open instantly, online or not.
-- **Outbox:** every mutation (create, update, complete, progress entry,
-  reorder) is recorded in IndexedDB *before* it's sent, with a UUID
-  idempotency key and, for edits, the **base values** of the fields it changes.
-  It's applied to the cache optimistically, then sent in order when online
-  (immediately, on reconnect, on app start, and by Background Sync where the
-  browser supports it).
-- **Server rules:** a replayed key returns the stored first response
-  (`request_keys`), so nothing is ever applied twice. An edit is applied
-  **field by field**: a field whose current value still equals the base value
-  (or already equals the new value) is written; a field someone else changed
-  since is **not overwritten**. The server returns it as a conflict, and the
-  client shows *keep mine / keep theirs* for just that field. Changes to
-  different fields merge silently.
-- **Creation offline** uses client-generated keys. The task gets its server id
-  on sync, and the cache is re-keyed.
-- **Visibility:** an offline dot and *"3 changes waiting"*. Nothing is reported
-  as saved until the server has confirmed it (SCALE's rule).
+- **The copy** (the *working set*): open tasks, plus those finished in the
+  last 14 days, and every project, area, person, saved view and the
+  navigation, all in IndexedDB. The app opens from it at once, online or not.
+  `GET /api/sync` sends everything (`full`) the first time, then only rows
+  changed since the last cursor (overlapping by 60 s, so a slow transaction
+  is never missed). A full sync also runs once a day, and whenever the
+  account's `sync_epoch` changes (a restore), because what changed underneath
+  can't come as a delta. The archive and trash are read from the server page
+  by page.
+- **Ops:** every change is an op (`shared/ops.ts`) with its own UUID, the time
+  it was made, and for edits the **base values** you saw. An op is written
+  down *before* anything else: synchronously, one localStorage key per op (so
+  closing the tab the moment after loses nothing), with IndexedDB as the
+  fallback when that's full. Then it's sent (`POST /api/ops`, up to 100 at a
+  time, in order) straight away, on reconnect, on focus and every minute.
+- **What you see** is always *the copy + the outbox*, recomputed whenever
+  either changes (`project()` in local.ts). `apply()` mirrors the server's
+  rules (defaults, side effects such as clearing a time with its date), so a
+  change shows instantly; the server's answer then replaces the guess. A
+  refused op simply drops out, with a message. A mirror test runs a week of
+  offline changes through both and requires the same result.
+- **Server rules:** each op id is applied **exactly once** (`request_keys`,
+  written in the op's own transaction): a replay returns the first answer.
+  An edit is applied **field by field**: a field whose current value still
+  equals the base (or already equals the new value) is written; a field
+  changed since is **not overwritten** and comes back as a conflict, shown as
+  *Keep mine / Keep theirs* for just that field. Different fields merge
+  silently. A failure that can never succeed is stored too (the device drops
+  it); one that might succeed later stops the batch, keeping order.
+- **Rows made offline** have a client key (`k:<uuid>` references) that the
+  server resolves; every record carries its key, so the device swaps its
+  guess for the server's row, and later ops that still say `k:` keep working.
+  A task's checklist, people, tags and dependencies travel with it as one
+  record, and changing any of them bumps the task's version.
+- **Time:** an op says when it was made; the server uses that for completion
+  times and history if it's plausible (not ahead of the server, not over 30
+  days old), so something finished offline last night isn't stamped "today".
+- **Tabs:** one tab at a time talks to the server (a Web Lock); the others
+  hear about changes (BroadcastChannel and the storage event) and reload the
+  shared copy. Each request times out after 20 s, and coming back online
+  cancels whatever was in flight and starts again; resending is always safe.
+- **Visibility:** *All saved*, *Saving…*, or *Offline · 3 to save*. Nothing is
+  reported as saved until the server has confirmed it (SCALE's rule).
+  Signing out with changes still waiting asks first.
+- **Opening offline:** the start-up gate keeps the last profile it saw
+  (name, email and time settings) and opens the app with this device's copy
+  when the server can't be reached. Once open, the app stays open while the
+  connection comes and goes; only the server saying you're signed out closes it.
+- **Undo** is shown at once (the inverse is worked out from what was there
+  before) and confirmed by the server's conflict-safe undo (§9).
 - **Service worker:** precaches the app shell (HTML, JS, CSS, fonts, icons)
   from the build manifest, serves navigations offline, and later handles push
   and notification actions. API responses are never cached by the SW: the
-  cache layer above owns data.
+  store owns data.
 
 ## 9. History and conflict-safe undo
 
@@ -386,3 +431,7 @@ settable in Settings, where they're stored sealed.
 | D13 | Encrypted snapshots + nightly off-site copy, separate backup key | Decided (yours) |
 | D14 | Notifications: bell + Web Push + Discord | Decided (yours) |
 | D15 | Google: read selected calendars, write only to its own | Decided (yours) |
+| D16 | Phase 1 data layer: a working set on the device + ops applied exactly once with field-level conflicts (§8), instead of a query cache | Decided |
+| D17 | The outbox is written synchronously (localStorage, per op), the copy to IndexedDB; the server stays the source of truth | Decided |
+| D18 | Search on the device (trigrams, like pg_trgm) first, then the server for older and finished work | Decided |
+| D19 | A page's context (Today, a project, a person) is the default for quick add, shown as a removable chip; a page's date only fills lines without one | Decided |

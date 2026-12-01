@@ -131,7 +131,7 @@ manifest, icons and an app-shell service worker; CI; Railway config.
 | 11 | ✅ | `test/jobs.test.ts`: one run per period, retry after 15 min, and two real processes on PostgreSQL → one runs, one skips |
 | 12 | ✅ | `e2e/app.spec.ts`: computed tokens equal SCALE's, both fonts load from this site, zero requests to any other host |
 | 13 | ✅ | `e2e/phone.spec.ts`: 390 px, no sideways scroll on every page, tab bar pinned to the bottom, 44 px targets |
-| 14 | ✅ | `e2e/app.spec.ts`: valid manifest and icons, the service worker takes control, offline reload shows the shell and *You're offline*, and it reconnects by itself |
+| 14 | ✅ | `e2e/app.spec.ts`: valid manifest and icons, the service worker takes control, an offline reload opens the app (since Phase 1, with this device's copy of your tasks, saying *Offline*), and it reconnects by itself |
 
 Not verifiable from this environment, so not yet claimed: deploying to your Railway
 project, and the real off-site bucket. Both are steps for you (§2).
@@ -175,6 +175,32 @@ palette · **offline outbox and field-level sync** · undo everywhere · Archive
    can be rearranged, with both following you to another device.
 10. Phone: capture, complete, reschedule and open detail are reachable with
     one thumb at 390 px. The ＋ button is always within reach.
+
+**Status: built, awaiting your review.** All 10 criteria are met. What moved
+to a later phase, and why, is listed under the table.
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✅ | Measured in Chromium against the production build (10 runs): a title-only quick add shows in **4.7 ms** median (8 ms max) and is confirmed by the server in **26 ms** median (71 ms max). On Railway, add one network round trip to the second figure. |
+| 2 | ✅ | `test/capture.test.ts`: 108 realistic phrases plus every date form with every marker (≥ 200 in all), the three dates, `for @Mom` (promise), `from @Mom` (request), `ask @Sam to …`, `on whatsapp`, `!must`; a property test (2,000 runs) shows no word is ever dropped. "Get … from @Landlord" is *with*, not a request (found while using it). |
+| 3 | ✅ | `test/tasks-api.test.ts` (#3): 12 lines with bullets, two indented lines and a heading parse with the right nesting; *apply to all* fills every line (a line's own words win); one batch; one Undo removes them all; replaying the save, or resending it under a new id, adds nothing. `e2e/tasks.spec.ts`: the same through the UI, headings becoming sections of the project. |
+| 4 | ✅ | `test/tasks-logic.test.ts`: scheduled yesterday → *carried over*, not overdue; available from tomorrow → not on Today, listed in All tasks (`is:later`). |
+| 5 | ✅ | `test/tasks-logic.test.ts`: a 30-task fixture, each in exactly one lane or deliberately not shown, with each item's reason. |
+| 6 | ✅ | `test/tasks-api.test.ts` (#6): 3 new, 1 finished, 1 edited, sent twice, arrive exactly once (same answers, no extra history). `e2e/tasks.spec.ts`: offline changes, a reload while offline (the app opens from this device's copy, changes still waiting), back online, and another device sees them. `test/store.test.ts`: the device's guess equals the server's result for a week of offline changes. |
+| 7 | ✅ | `e2e/tasks.spec.ts`: two devices rename the same task, one offline; it isn't overwritten, the device that was offline is asked, and *Keep mine* wins. `test/tasks-api.test.ts`: a different field merges silently; the same change from two devices isn't a conflict. |
+| 8 | ✅ | `test/tasks-api.test.ts`: 50 tasks bulk-edited and undone in one step; Undo keeps a later change to the same field and says why. |
+| 9 | ✅ | `test/tasks-api.test.ts` (server) and `e2e/tasks.spec.ts` (device): `renew pasport`, `dry claening`. `area:Home due:<7d -is:done` in `test/tasks-logic.test.ts` (a saved view stores that same text). E2E: a saved view and a rearranged navigation appear on a second device. |
+| 10 | ✅ | `e2e/phone.spec.ts` at 390 px: every page without sideways scroll; the + button (58 px), 44 px check targets; capture, complete, reschedule (long press → bulk bar) and the full-screen task sheet that Back closes. |
+
+Moved to later phases (none needed for daily use now):
+
+- **Timer** → Phase 2, with Focus. **Notes log** (dated notes on a task or
+  person) → Phase 4, with people. **Attachments** → Phase 5, with projects.
+  Tasks have plain notes now.
+- **Drag to reorder** within a list → Phase 5, with the Board (the rank keys
+  are in place; today lists sort by time and attention).
+- **Background Sync API**: not used. The outbox sends on reconnect, focus,
+  open and every minute, which covers the browsers you'll use.
 
 ### Phase 2: Routines, Today and Communications
 

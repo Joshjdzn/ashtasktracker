@@ -46,6 +46,7 @@ CREATE TABLE users (
   day_rollover        time NOT NULL DEFAULT '04:00',               -- the logical day starts here
   working_hours       jsonb NOT NULL DEFAULT '{"1":["09:00","18:00"],"2":["09:00","18:00"],"3":["09:00","18:00"],"4":["09:00","18:00"],"5":["09:00","18:00"]}',
   daily_capacity_min  integer NOT NULL DEFAULT 360 CHECK (daily_capacity_min BETWEEN 0 AND 1440),
+  sync_epoch          uuid NOT NULL DEFAULT gen_random_uuid(),   -- changed by a restore: devices reload everything
   created_at          timestamptz NOT NULL DEFAULT now(),
   updated_at          timestamptz NOT NULL DEFAULT now(),
   disabled_at         timestamptz
@@ -63,6 +64,7 @@ CREATE TABLE sessions (
   mfa_at        timestamptz,                    -- when the second factor was passed
   user_agent    text NOT NULL DEFAULT '',
   ip            inet,
+  trusted       boolean NOT NULL DEFAULT false, -- "keep me signed in": a year from last use, else 12 hours
   revoked_at    timestamptz
 );
 CREATE INDEX sessions_user ON sessions (user_id) WHERE revoked_at IS NULL;
@@ -110,6 +112,7 @@ CREATE TABLE user_settings (                    -- per person: navigation, defau
 CREATE TABLE areas (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                 bigserial PRIMARY KEY,
+  client_key         uuid,                      -- the key the device that made it chose (offline creation)
   name               text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   color              text NOT NULL DEFAULT '#4A5CD4',
   icon               text,
@@ -129,6 +132,7 @@ CREATE TRIGGER areas_touch BEFORE UPDATE ON areas FOR EACH ROW EXECUTE FUNCTION 
 CREATE TABLE projects (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                bigserial PRIMARY KEY,
+  client_key        uuid,
   area_id           bigint REFERENCES areas(id) ON DELETE SET NULL,
   name              text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
   outcome           text NOT NULL DEFAULT '',   -- completion criteria
@@ -158,16 +162,20 @@ CREATE TRIGGER projects_touch BEFORE UPDATE ON projects FOR EACH ROW EXECUTE FUN
 CREATE TABLE project_sections (
   id          bigserial PRIMARY KEY,
   project_id  bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  client_key  uuid,
   name        text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   rank        text COLLATE "C" NOT NULL DEFAULT 'm',
   collapsed   boolean NOT NULL DEFAULT false,
-  created_at  timestamptz NOT NULL DEFAULT now()
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  deleted_at  timestamptz
 );
 CREATE INDEX project_sections_project ON project_sections (project_id, rank);
 
 CREATE TABLE people (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                  bigserial PRIMARY KEY,
+  client_key          uuid,
   name                text NOT NULL CHECK (length(name) BETWEEN 1 AND 160),
   nickname            text,
   is_self             boolean NOT NULL DEFAULT false,   -- the user, so "me" is a person like anyone else
@@ -406,7 +414,7 @@ CREATE TABLE tasks (
   -- bookkeeping
   rank                 text COLLATE "C" NOT NULL DEFAULT 'm',
   source               text NOT NULL DEFAULT 'manual'
-                       CHECK (source IN ('manual','quick_add','api','share','email','ai','routine',
+                       CHECK (source IN ('manual','quick_add','bulk','api','share','email','ai','routine',
                                          'template','import','automation','calendar')),
   source_ref           text,
   idempotency_key      uuid,                    -- client-generated per create: offline retries never duplicate
@@ -493,10 +501,13 @@ CREATE TABLE task_field_values (
 CREATE TABLE checklist_items (
   id          bigserial PRIMARY KEY,
   task_id     bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  client_key  uuid,
   text        text NOT NULL CHECK (length(text) BETWEEN 1 AND 500),
   done_at     timestamptz,
   rank        text COLLATE "C" NOT NULL DEFAULT 'm',
-  created_at  timestamptz NOT NULL DEFAULT now()
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  deleted_at  timestamptz
 );
 CREATE INDEX checklist_items_task ON checklist_items (task_id, rank);
 
@@ -788,11 +799,12 @@ CREATE TRIGGER notifications_touch BEFORE UPDATE ON notifications FOR EACH ROW E
 CREATE TABLE saved_views (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id          bigserial PRIMARY KEY,
+  client_key  uuid,
   name        text NOT NULL,
   icon        text,
-  query       jsonb NOT NULL,                    -- the filter AST (docs/04 §4.6), never SQL
-  sort        jsonb NOT NULL DEFAULT '[]',
-  group_by    text,
+  query       text NOT NULL DEFAULT '' CHECK (length(query) <= 1000),   -- the filter language as typed (shared/tasks/filter.ts), never SQL
+  sort        text NOT NULL DEFAULT 'smart',
+  group_by    text NOT NULL DEFAULT 'none',
   layout      text NOT NULL DEFAULT 'list' CHECK (layout IN ('list','board','calendar','timeline')),
   pinned      boolean NOT NULL DEFAULT false,
   rank        text COLLATE "C" NOT NULL DEFAULT 'm',
