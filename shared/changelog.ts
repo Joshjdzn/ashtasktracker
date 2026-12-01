@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 10,
+    date: '2026-12-01',
+    title: 'Boards, timelines, templates and the weekly review',
+    body:
+      'A project can now be a List, a Board or a Timeline of the same tasks. On the Board, columns are sections, status, priority, who it’s with, or one of your fields; drag a card, use its Move menu, or Alt and the arrow keys. The Timeline shows only the dates tasks have (a start and end, a planned day, a deadline, a milestone), arrows for what waits for what, and what’s likely to slip and why; moving a task asks first if something waiting for it would start too early. Save a setup as a view of the project. Templates: save a project as one, or start from scratch, with dates counted from the start or the deadline; check every date in the preview and change anything for that project only. A routine can make a project from a template each time (Monthly finances), and a routine set to “Ask me” asks on your Inbox when one isn’t done in its time. Fields: your own details on tasks (Settings → Fields), shown only when used, and usable in filters (field:Amount>100), sorting and the Board. The weekly review (from the end-of-day review, or Today at the turn of the week) brings your week together in fifteen minutes and picks next week’s priorities. Files can be attached to tasks and projects. People have contact details, and Nudge can draft a message to copy or open in your app (it never sends one). Settings → Projects sets when a project needs attention; a project can have its own. Kept and cancelled commitments now go back as far as you have them.',
+  },
+  {
     id: 9,
     date: '2026-12-01',
     title: 'People, commitments, projects and areas',

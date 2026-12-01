@@ -20,6 +20,8 @@ import { changesForMove, fixedColumns, rankAt } from '../shared/tasks/board';
 import { dependentsOf, moveConflicts, place, shiftDates, slipReasons, timelineRange } from '../shared/tasks/timeline';
 import { spec } from '../shared/recurrence/rule';
 import { questions } from '../shared/recurrence/ask';
+import { STEPS, hasContent, weeklyReview } from '../shared/review/weekly';
+import { appLinks, draftMessage } from '../shared/people/contact';
 import { loadRoutines } from '../server/routines/load';
 import { runOps } from '../server/ops/run';
 import { loadProjects, loadTasks, loadTemplates } from '../server/tasks/load';
@@ -372,6 +374,40 @@ describe('the ask policy', () => {
 
 // ── the weekly review ─────────────────────────────────────────────────────
 
+describe('the weekly review’s content (pure)', () => {
+  it('a realistic week: what got done, what slipped, what’s due, routines and goals; empty steps skipped', () => {
+    const today = '2026-12-06'; // a Sunday; the week starts Monday 11/30
+    const c = { today, zone: 'America/New_York', rollover: '04:00', weekStart: 1, selfId: 100 };
+    const studio = proj({ id: 7, name: 'Studio', deadlineDate: '2026-12-10', updatedAt: '2026-12-05T12:00:00Z' });
+    const tasks = [
+      mk({ title: 'Paid rent', status: 'done', completedAt: '2026-12-01T15:00:00Z', projectId: null }),
+      mk({ title: 'Done long ago', status: 'done', completedAt: '2026-11-20T15:00:00Z', projectId: null }),
+      mk({ title: 'Insurance claim', deadlineDate: '2026-12-03', projectId: null }),
+      mk({ title: 'Call the bank', scheduledDate: '2026-12-02', projectId: null }),
+      mk({ title: 'Order panels', projectId: 7, deadlineDate: '2026-12-09' }),
+      mk({ title: 'Lena owes the quote', projectId: null, people: [{ personId: 4, role: 'waiting_on' }], waitingSince: '2026-11-15T12:00:00Z', expectedBy: '2026-12-20' }),
+      mk({ title: 'Promised Mom the photos', projectId: null, people: [{ personId: 5, role: 'promised_to' }], deadlineDate: '2026-12-08' }),
+      mk({ title: 'An idea', status: 'inbox', projectId: null }),
+      mk({ title: 'Gym', kind: 'occurrence', routineId: 30, occurrenceKey: 'g:2026-11-30', projectId: null, target: 4, progress: 3, measure: 'count', unit: 'sessions' }),
+      mk({ title: 'Texts', kind: 'occurrence', routineId: 31, occurrenceKey: '2026-12-04T10:00', scheduledDate: '2026-12-04', projectId: null, status: 'done', completedAt: '2026-12-04T15:10:00Z' }),
+      mk({ title: 'Texts', kind: 'occurrence', routineId: 31, occurrenceKey: '2026-12-05T10:00', scheduledDate: '2026-12-05', projectId: null, status: 'missed', completedAt: '2026-12-05T18:00:00Z' }),
+    ];
+    const routines = [routineFixture({ id: 30, title: 'Gym' }), routineFixture({ id: 31, title: 'Texts' }), routineFixture({ id: 32, title: 'Quiet one' })];
+    const w = weeklyReview({ tasks, projects: [studio], areas: [], routines }, c);
+    expect(w.period).toBe('2026-11-30');
+    expect(w.done.map((t) => t.title)).toEqual(['Paid rent']);
+    expect(w.overdue.map((t) => t.title)).toEqual(['Insurance claim']);
+    expect(w.carried.map((t) => t.title)).toEqual(['Call the bank']);
+    expect(w.deadlines.map((t) => t.title)).toEqual(['Promised Mom the photos', 'Order panels']);
+    expect(w.inbox.map((t) => t.title)).toEqual(['An idea']);
+    expect(w.waiting.long.map((t) => t.title)).toEqual(['Lena owes the quote']);
+    expect(w.promises.map((x) => x.task.title)).toEqual(['Promised Mom the photos']);
+    expect(w.projects.map((p) => `${p.project.name}: ${p.flags.map((f) => f.rule).join(',')}`)).toEqual(['Studio: at_risk']);
+    expect(w.routines.map((r) => `${r.routine.title} ${r.done}/${r.missed} ${r.goal ? `${r.goal.progress} of ${r.goal.target}` : ''}`.trim())).toEqual(['Gym 0/0 3 of 4', 'Texts 1/1']);
+    expect(STEPS.filter((s) => hasContent(w, s))).toEqual(['done', 'inbox', 'overdue', 'deadlines', 'projects', 'waiting', 'promises', 'routines', 'priorities', 'mind']);
+  });
+});
+
 describe('the weekly review', () => {
   it('keeps your place, so another device resumes at the same step; picks are kept; done is recorded', async () => {
     const a1 = await task('Book the movers');
@@ -513,6 +549,19 @@ describe('contact details, thresholds and board views', () => {
     expect(u!.people![0]!.contacts).toHaveLength(2);
     const [back] = await undo(u!);
     expect(back!.people![0]!.contacts).toHaveLength(1);
+  });
+
+  it('a drafted follow-up opens in their app, their preferred way first; nothing is sent (pure)', () => {
+    const t = mk({ title: 'Book the van', people: [{ personId: 3, role: 'waiting_on' }] });
+    const draft = draftMessage(t, 'Sam Ortiz', 'Fri');
+    expect(draft).toBe('Hi Sam, just checking in about Book the van (we said Fri). Any news?');
+    const sam = { contacts: [{ kind: 'phone' as const, value: '+1 (555) 010-0100', label: 'Mobile' }, { kind: 'email' as const, value: 'sam@example.com', label: '' }], preferredChannel: 'whatsapp' as const };
+    const links = appLinks(sam, 'See you & thanks?');
+    expect(links.map((l) => l.kind)).toEqual(['whatsapp', 'text', 'email', 'call']);
+    expect(links[0]!.href).toBe('https://wa.me/15550100100?text=See%20you%20%26%20thanks%3F');
+    expect(links.find((l) => l.kind === 'text')!.href).toBe('sms:+15550100100?&body=See%20you%20%26%20thanks%3F');
+    expect(links.find((l) => l.kind === 'email')!.href).toMatch(/^mailto:sam%40example\.com\?subject=Following%20up&body=/);
+    expect(appLinks({ contacts: [], preferredChannel: null }, 'x')).toEqual([]);
   });
 
   it('health: your thresholds, a project’s own, and a rule switched off (pure)', () => {

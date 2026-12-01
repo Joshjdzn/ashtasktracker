@@ -4,8 +4,9 @@
 // puts it on today.
 
 import { useMemo, useState } from 'react';
+import { addDays, weekStartOf } from '../../../shared/time/civil';
 import { Link } from 'react-router-dom';
-import { CalendarCheck2, ChevronDown, Crosshair, Inbox, Moon, Star, Sun } from 'lucide-react';
+import { CalendarCheck, CalendarCheck2, ChevronDown, Crosshair, Inbox, Moon, Star, Sun } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { find } from '../store/local';
 import { focusPath } from './Focus';
@@ -42,6 +43,11 @@ export function TodayPage() {
     ? data.settings.priorities.refs.map((r: Ref) => find(data, data.tasks, r)).filter((t): t is Task => !!t && !t.deletedAt) : [];
   const evening = day.time >= '18:00' || day.today < calendarToday;
   const reviewed = data.settings.reviewedOn === day.today;
+  // the week: its priorities (from the weekly review), and a nudge on its first and last day if it isn't reviewed yet
+  const weekOf = weekStartOf(day.today, day.weekStart);
+  const week = data.reviews.get(`weekly:${weekOf}`);
+  const weekPriorities = (week?.progress.priorities ?? []).map((r) => find(data, data.tasks, r)).filter((t): t is Task => !!t && !t.deletedAt);
+  const turnOfWeek = day.today === weekOf || addDays(day.today, 1) === addDays(weekOf, 7);
 
   return (
     <>
@@ -60,6 +66,14 @@ export function TodayPage() {
         <div className="panel capture-panel"><CaptureBox scope={scope} compact placeholder="Add to today… e.g. “call the movers 3pm”" /></div>
         {evening && !reviewed && (m.must.length + m.could.length + m.now.length > 0) && (
           <Link to="/review" className="nudge"><Moon aria-hidden />Wrapping up? A two-minute look back, and pick tomorrow’s priorities.<span className="link">Review the day</span></Link>
+        )}
+        {turnOfWeek && !week?.completedAt && (
+          <Link to="/review/week" className="nudge"><CalendarCheck aria-hidden />A new week. Fifteen minutes to look back and plan it.<span className="link">Weekly review</span></Link>
+        )}
+        {weekPriorities.some((t) => !t.completedAt) && (
+          <Lane title="This week" tone="lavender" count={weekPriorities.filter((t) => !t.completedAt).length} sub="Your priorities from the weekly review." collapsible defaultOpen={false}>
+            <Rows tasks={weekPriorities} day={day} />
+          </Lane>
         )}
         {priorities.length > 0 && (
           <Lane title="Your priorities" tone="yellow" count={priorities.filter((t) => !t.completedAt).length} sub="The ones you picked for today."

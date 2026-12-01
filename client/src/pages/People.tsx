@@ -7,7 +7,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Archive, ArchiveRestore, Cake, CalendarHeart, ChevronDown, MoreHorizontal, Trash2, Users, UserPlus } from 'lucide-react';
-import { CATEGORY_LABEL, CHANNELS, CHANNEL_LABEL, PERSON_CATEGORIES, TERMINAL, type Person, type PersonCategory, type Ref, type Role, type Routine, type Task } from '../../../shared/tasks/model';
+import { CATEGORY_LABEL, CHANNELS, CHANNEL_LABEL, CONTACT_KINDS, CONTACT_KIND_LABEL, type Contact, type ContactKind, ContactSchema, PERSON_CATEGORIES, TERMINAL, type Person, type PersonCategory, type Ref, type Role, type Routine, type Task } from '../../../shared/tasks/model';
 import { BUCKETS, BUCKET_LABEL, OWE_SIDE, bucketOf, ledger, type Bucket } from '../../../shared/tasks/commitments';
 import { DATE_KINDS, type DateKind, kindOf, yearsText } from '../../../shared/people/dates';
 import { dayReminder } from '../../../shared/notify';
@@ -25,7 +25,7 @@ import { CommitmentRows } from '../components/Commitments';
 import { NotesLog } from '../components/Notes';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
-import { Button, Empty, PageHead, Panel } from '../components/ui';
+import { Button, Empty, PageHead, Panel, useToast } from '../components/ui';
 import { dayInline, dayOfInstant, initials, shortDay } from '../format';
 import { NameEdit } from './Projects';
 
@@ -322,8 +322,50 @@ function AboutPanel({ p, last }: { p: Person; last: string | null }) {
           </select>
           <span className="dim small">{last ? `Last in touch ${dayInline(last, day.today)}` : 'No notes or finished tasks with them yet'}</span>
         </div>
+        <Contacts p={p} />
       </div>
     </Panel>
+  );
+}
+
+/** Phones, emails, links and handles: kept here, used only by you (Nudge's drafts open them in your apps). */
+function Contacts({ p }: { p: Person }) {
+  const act = useActions();
+  const toast = useToast();
+  const [kind, setKind] = useState<ContactKind>('phone');
+  const [value, setValue] = useState('');
+  const [label, setLabel] = useState('');
+  const add = () => {
+    const c = ContactSchema.safeParse({ kind, value, label });
+    if (!c.success) { toast({ kind: 'error', message: c.error.issues[0]?.message ?? 'That doesn’t look right.' }); return; }
+    act.person.update(p, { contacts: [...p.contacts, c.data] }, `Added ${CONTACT_KIND_LABEL[kind].toLowerCase()} for ${p.name}`);
+    setValue(''); setLabel('');
+  };
+  const href = (c: Contact) => (c.kind === 'phone' ? `tel:${c.value.replace(/[^\d+]/g, '')}` : c.kind === 'email' ? `mailto:${c.value}` : c.kind === 'link' ? c.value : undefined);
+  return (
+    <div className="stack s2">
+      <span className="legend">How to reach them</span>
+      {p.contacts.length > 0 && (
+        <ul className="contact-list">
+          {p.contacts.map((c, i) => (
+            <li key={`${c.kind}${i}`}>
+              <span className="mchip plain">{c.label || CONTACT_KIND_LABEL[c.kind]}</span>
+              {href(c) ? <a href={href(c)} target={c.kind === 'link' ? '_blank' : undefined} rel="noopener noreferrer">{c.value}</a> : <span>{c.value}</span>}
+              <button className="icon-btn sm" aria-label={`Remove ${c.value}`} onClick={() => act.person.update(p, { contacts: p.contacts.filter((_, j) => j !== i) }, `Removed ${c.value}`)}><Trash2 aria-hidden /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="inline-form wrap">
+        <select className="select compact" value={kind} onChange={(e) => setKind(e.target.value as ContactKind)} aria-label="Kind of contact">
+          {CONTACT_KINDS.map((k) => <option key={k} value={k}>{CONTACT_KIND_LABEL[k]}</option>)}
+        </select>
+        <input className="input sm" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Number, address or link" placeholder={kind === 'phone' ? '+1 555 010 0100' : kind === 'email' ? 'name@example.com' : kind === 'link' ? 'https://…' : '@handle'}
+          onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
+        <input className="input sm" value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Label" placeholder="Label (Mobile, Work…)" onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
+        <Button variant="sm" disabled={!value.trim()} onClick={add}>Add</Button>
+      </div>
+    </div>
   );
 }
 

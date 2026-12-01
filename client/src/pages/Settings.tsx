@@ -1,10 +1,11 @@
-// Settings, like a phone's: a menu, then one page per area. Phase 0 areas:
-// Profile & time, Security, Devices, API tokens, Backups.
+// Settings, like a phone's: a menu, then one page per area: profile and time,
+// navigation, notifications, fields, projects, security, devices, this device,
+// API tokens, backups.
 
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArchiveRestore, ArrowDown, ArrowUp, BellRing, Clock3, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react';
+import { ArchiveRestore, ArrowDown, ArrowUp, BellRing, Clock3, FolderKanban, SlidersHorizontal, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react';
 import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
 import { api, ApiError, useSave } from '../api';
 import { NAV_META, useBoot } from '../components/Shell';
@@ -17,11 +18,14 @@ import { useReauth } from '../reauth';
 import { canPromptInstall, isIos, isStandalone, onInstallChange, promptInstall } from '../install';
 import { downloadText } from './SignIn';
 import { NotifySettingsPage } from './NotifySettings';
+import { FieldSettings, ProjectHealthSettings } from './FieldSettings';
 
 const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = [
   { to: 'profile', title: 'Profile & time', sub: 'Name, time zones, when your day starts', icon: <Clock3 aria-hidden /> },
   { to: 'navigation', title: 'Navigation', sub: 'Your sections, their order, the phone tabs', icon: <PanelsTopLeft aria-hidden /> },
   { to: 'notifications', title: 'Notifications', sub: 'Push, Discord, quiet hours, reminders, agenda and review', icon: <BellRing aria-hidden /> },
+  { to: 'fields', title: 'Fields', sub: 'Your own details on tasks: an amount, a room, paid or not', icon: <SlidersHorizontal aria-hidden /> },
+  { to: 'projects', title: 'Projects', sub: 'When a project needs attention', icon: <FolderKanban aria-hidden /> },
   { to: 'security', title: 'Security', sub: 'Password, two-step sign-in, recovery codes', icon: <ShieldCheck aria-hidden /> },
   { to: 'devices', title: 'Devices', sub: 'Where you’re signed in, and for how long', icon: <LaptopMinimal aria-hidden /> },
   { to: 'this-device', title: 'This device', sub: 'Its copy of your tasks, storage, changes waiting', icon: <HardDrive aria-hidden /> },
@@ -36,6 +40,8 @@ export function SettingsPage() {
       <Route path="profile" element={<Section title="Profile & time"><ProfileSettings /></Section>} />
       <Route path="navigation" element={<Section title="Navigation"><NavigationSettings /></Section>} />
       <Route path="notifications" element={<Section title="Notifications"><NotifySettingsPage /></Section>} />
+      <Route path="fields" element={<Section title="Fields"><FieldSettings /></Section>} />
+      <Route path="projects" element={<Section title="Projects"><ProjectHealthSettings /></Section>} />
       <Route path="security" element={<Section title="Security"><SecuritySettings /></Section>} />
       <Route path="devices" element={<Section title="Devices"><TrustedDays /><DeviceSettings /></Section>} />
       <Route path="this-device" element={<Section title="This device"><ThisDevice /></Section>} />

@@ -110,11 +110,13 @@ function TaskQuery({ q, group, sort, onChange }: { q: string; group: GroupBy; so
           </div>
           <label className="sr-only" htmlFor="group-by">Group by</label>
           <select id="group-by" className="select compact" value={group} onChange={(e) => onChange({ group: e.target.value as GroupBy })}>
-            {GROUP_BYS.map((g) => <option key={g} value={g}>{g === 'none' ? GROUP_LABEL[g] : `By ${GROUP_LABEL[g].toLowerCase()}`}</option>)}
+            {GROUP_BYS.filter((g) => g !== 'section').map((g) => <option key={g} value={g}>{g === 'none' ? GROUP_LABEL[g] : `By ${GROUP_LABEL[g].toLowerCase()}`}</option>)}
+            {ctx.fields?.filter((f) => !f.deletedAt && (f.type === 'select' || f.type === 'multi_select' || f.type === 'checkbox')).map((f) => <option key={String(f.id)} value={`field:${String(f.id)}`}>By {f.name}</option>)}
           </select>
           <label className="sr-only" htmlFor="sort-by">Sort by</label>
           <select id="sort-by" className="select compact" value={sort} onChange={(e) => onChange({ sort: e.target.value as SortBy })}>
             {SORT_BYS.map((s) => <option key={s} value={s}>{SORT_LABEL[s]}</option>)}
+            {ctx.fields?.filter((f) => !f.deletedAt).map((f) => <option key={String(f.id)} value={`field:${String(f.id)}`}>{f.name}</option>)}
           </select>
         </div>
         <div className="quick-filters">
@@ -130,6 +132,7 @@ function TaskQuery({ q, group, sort, onChange }: { q: string; group: GroupBy; so
               <dt><code>due:week</code> <code>due:&lt;3d</code> <code>due:overdue</code></dt><dd>deadlines (also <code>scheduled:</code>, <code>available:</code>; values today, tomorrow, none, any, a date)</dd>
               <dt><code>!high</code> <code>!must</code></dt><dd>priority; must or optional today</dd>
               <dt><code>channel:whatsapp</code></dt><dd>how to reply</dd>
+              <dt><code>field:Amount&gt;100</code> <code>field:Room=Kitchen</code> <code>-field:Paid</code></dt><dd>your fields (Settings → Fields): =, !=, &gt;, &lt;, ~ (contains); alone, “has a value”</dd>
               <dt><code>is:…</code></dt><dd>{IS_VALUES.join(', ')}</dd>
             </dl>
             <p className="dim">Other words search titles, notes and checklists, typos and all.</p>

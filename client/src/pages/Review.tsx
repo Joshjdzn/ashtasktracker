@@ -82,7 +82,7 @@ export function ReviewPage() {
 
   return (
     <>
-      <PageHead title="Your day" sub={`${longDate(day.today)}. A quick look back; nothing changes unless you choose it.`} />
+      <PageHead title="Your day" sub={`${longDate(day.today)}. A quick look back; nothing changes unless you choose it.`} tools={<Link className="btn sm ghost" to="/review/week">Weekly review</Link>} />
       <div className="review">
         <Panel title={doneToday.length + routinesDone.length ? 'What you got done' : 'Done today'}>
           {doneToday.length + routinesDone.length === 0 ? <p className="muted">Nothing ticked off today, and that’s fine. Some days are like that.</p> : (
