@@ -55,3 +55,40 @@ export function minutesOf(time: WallTime): number {
   if (!m) throw new Error(`not a time: ${time}`);
   return Number(m[1]) * 60 + Number(m[2]);
 }
+
+/** Whole days from `a` to `b` (negative if b is earlier). */
+export function daysBetween(a: CivilDate, b: CivilDate): number {
+  const pa = parts(a), pb = parts(b);
+  return Math.round((Date.UTC(pb.y, pb.m - 1, pb.d) - Date.UTC(pa.y, pa.m - 1, pa.d)) / 86_400_000);
+}
+
+/** The first day of the week containing `date`, for weeks starting on `weekStart` (0 = Sunday). */
+export function weekStartOf(date: CivilDate, weekStart: number): CivilDate {
+  return addDays(date, -((weekdayOf(date) - weekStart + 7) % 7));
+}
+
+/** The first day of the month containing `date`. */
+export function monthStartOf(date: CivilDate): CivilDate {
+  const { y, m } = parts(date);
+  return fromParts(y, m, 1);
+}
+
+/** Months after a date's month (the day clamped to the month's length). */
+export function addMonths(date: CivilDate, n: number): CivilDate {
+  const { y, m, d } = parts(date);
+  const total = y * 12 + (m - 1) + n;
+  const ny = Math.floor(total / 12), nm = (total % 12) + 1;
+  return fromParts(ny, nm, Math.min(d, daysInMonth(ny, nm)));
+}
+
+/** Whole months between the months of two dates. */
+export function monthsBetween(a: CivilDate, b: CivilDate): number {
+  const pa = parts(a), pb = parts(b);
+  return (pb.y - pa.y) * 12 + (pb.m - pa.m);
+}
+
+/** 'HH:MM' plus minutes, within the day (wraps past midnight). */
+export function addMinutesToTime(time: WallTime, minutes: number): WallTime {
+  const t = ((minutesOf(time) + minutes) % 1440 + 1440) % 1440;
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+}
