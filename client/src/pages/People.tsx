@@ -31,6 +31,8 @@ import { NameEdit } from './Projects';
 
 const toRef = (s: string): Ref => (/^\d+$/.test(s) ? Number(s) : (s as Ref));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const AHEAD: [number, string][] = [[0, 'not before'], [1, 'the day before'], [3, '3 days before'], [7, 'a week before'], [14, 'two weeks before']];
+const PREP: [number, string][] = [[3, 'from 3 days before'], [7, 'from a week before'], [14, 'from two weeks before'], [30, 'from a month before']];
 const KEEP_IN_TOUCH: [number | null, string][] = [[null, 'No reminder'], [14, 'Every two weeks'], [30, 'Every month'], [91, 'Every three months'], [182, 'Every six months']];
 
 /** Everything open between you and one person, each task in exactly one place (shared/tasks/commitments.ts). */
@@ -242,7 +244,7 @@ function ImportantDates({ p, dates }: { p: Person; dates: ReturnType<typeof date
               <span className="date-main">
                 <Link to={`/routines/${String(r.id)}`}><b>{r.title}</b></Link>
                 <span className="muted small">
-                  {next ? `${next === day.today ? 'Today' : `${shortDay(next)} (${dayLabel(next, day.today).toLowerCase()})`}${years ? `: ${years}` : ''}` : 'No upcoming date'}
+                  {next ? `${next === day.today ? 'Today' : `${shortDay(next)}, in ${daysBetween(day.today, next)} ${daysBetween(day.today, next) === 1 ? 'day' : 'days'}`}${years ? `: ${years}` : ''}` : 'No upcoming date'}
                   {' · '}reminder on the day{reminders.length ? ` and ${reminders.map((d) => (d === 7 ? 'a week' : d === 1 ? 'a day' : `${d} days`)).join(', ')} before` : ''}
                   {prep ? ` · prep: ${prep.title}` : ''}
                 </span>
@@ -263,15 +265,16 @@ function DateForm({ p, onDone }: { p: Person; onDone: () => void }) {
   const [month, setMonth] = useState(1);
   const [dayN, setDayN] = useState(1);
   const [year, setYear] = useState('');
-  const [weekBefore, setWeekBefore] = useState(true);
+  const [ahead, setAhead] = useState(7);
   const [prep, setPrep] = useState(true);
+  const [prepDays, setPrepDays] = useState(7);
   const [prepTitle, setPrepTitle] = useState(`Buy a gift for ${p.name}`);
   const [error, setError] = useState<string | null>(null);
   const save = () => {
     const y = year.trim() ? Number(year) : null;
     if (y !== null && (!Number.isInteger(y) || y < 1900 || y > 2200)) { setError('Use a year like 1958, or leave it empty.'); return; }
     if (kind !== 'birthday' && !label.trim()) { setError('Say what the date is, e.g. “Wedding anniversary”.'); return; }
-    const ref = act.importantDate.create(p, { kind, label, month, day: dayN, year: y, remindDaysBefore: weekBefore ? [7] : [], prep: prep && prepTitle.trim() ? { title: prepTitle.trim(), daysBefore: 7 } : null });
+    const ref = act.importantDate.create(p, { kind, label, month, day: dayN, year: y, remindDaysBefore: ahead ? [ahead] : [], prep: prep && prepTitle.trim() ? { title: prepTitle.trim(), daysBefore: prepDays } : null });
     if (!ref) { setError('That date doesn’t exist.'); return; }
     onDone();
   };
@@ -286,9 +289,17 @@ function DateForm({ p, onDone }: { p: Person; onDone: () => void }) {
         <input className="input sm" type="number" min={1} max={31} value={dayN} onChange={(e) => setDayN(Number(e.target.value))} aria-label="Day" />
         <input className="input sm" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} placeholder="Year (if you know it)" aria-label="Year" />
       </div>
-      <label className="check"><input type="checkbox" checked={weekBefore} onChange={(e) => setWeekBefore(e.target.checked)} /> Remind me a week before, as well as on the day</label>
-      <label className="check"><input type="checkbox" checked={prep} onChange={(e) => setPrep(e.target.checked)} /> A prep task, from a week before</label>
-      {prep && <input className="input" value={prepTitle} onChange={(e) => setPrepTitle(e.target.value)} aria-label="Prep task" />}
+      <div className="inline-form">
+        <label className="small dim" htmlFor="date-ahead">Remind me on the day, and</label>
+        <select id="date-ahead" className="select compact" value={ahead} onChange={(e) => setAhead(Number(e.target.value))}>{AHEAD.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select>
+      </div>
+      <label className="check"><input type="checkbox" checked={prep} onChange={(e) => setPrep(e.target.checked)} /> A prep task</label>
+      {prep && (
+        <div className="inline-form">
+          <input className="input" value={prepTitle} onChange={(e) => setPrepTitle(e.target.value)} aria-label="Prep task" />
+          <select className="select compact" value={prepDays} onChange={(e) => setPrepDays(Number(e.target.value))} aria-label="From how long before">{PREP.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select>
+        </div>
+      )}
       {error && <p className="note bad" role="alert">{error}</p>}
       <div className="inline-form"><Button variant="primary" onClick={save}>Add the date</Button><Button variant="ghost" onClick={onDone}>Cancel</Button></div>
     </div>
@@ -329,7 +340,7 @@ function DonePanel({ p, kept }: { p: Person; kept: ReturnType<typeof ledger>['mi
   };
   return (
     <section className="panel" aria-label="History">
-      <button className="lane-toggle" onClick={toggle} aria-expanded={open}><h2>History</h2><span className="lane-count tnum">{earlier ? earlier.length : kept.length}</span><ChevronDown className={`chev ${open ? 'up' : ''}`} aria-hidden /></button>
+      <button className="lane-toggle" onClick={toggle} aria-expanded={open}><h2>History</h2>{earlier && <span className="lane-count tnum">{earlier.length}</span>}<ChevronDown className={`chev ${open ? 'up' : ''}`} aria-hidden /></button>
       {open && (
         <div className="stack s3">
           {kept.length > 0 && <CommitmentRows list={kept} showPerson={false} empty="" />}

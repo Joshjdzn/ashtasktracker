@@ -173,7 +173,7 @@ function AreaReview({ a, due, nextOn, projects, flags, open, waiting }: {
           <p className="muted small">{a.lastReviewedAt ? `Last reviewed ${dayLabel(dayOfInstant(a.lastReviewedAt, day), day.today).toLowerCase()}` : 'Not reviewed yet'}{!due && nextOn ? `; next ${dayLabel(nextOn, day.today).toLowerCase()}` : ''}.</p>
           {due && (
             <ul className="review-checks">
-              {look.map((p) => <li key={String(p.id)}><TriangleAlert aria-hidden /><Link to={`/projects/${String(p.id)}`}>{p.name}</Link>: {flags.get(String(p.id))!.map((f) => flagText(f, day.today)).join('; ')}</li>)}
+              {look.map((p) => <li key={String(p.id)}><TriangleAlert aria-hidden /><span><Link to={`/projects/${String(p.id)}`}>{p.name}</Link>: {flags.get(String(p.id))!.map((f) => flagText(f, day.today)).join('; ')}</span></li>)}
               {overdue.length > 0 && <li>{overdue.length} overdue task{overdue.length === 1 ? '' : 's'}: {overdue.slice(0, 3).map((t) => `“${t.title}”`).join(', ')}{overdue.length > 3 ? '…' : ''}</li>}
               {untouched.length > 0 && <li>{untouched.length} task{untouched.length === 1 ? '' : 's'} with no date, untouched for a month: {untouched.slice(0, 3).map((t) => `“${t.title}”`).join(', ')}{untouched.length > 3 ? '…' : ''}</li>}
               {waiting.length > 0 && <li>{waiting.length} waiting on others</li>}

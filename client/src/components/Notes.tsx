@@ -10,7 +10,7 @@ import { FOLLOWED_UP, NOTE_KIND_LABEL, type Note, type NoteKind, type Ref } from
 import { civilOf, resolve } from '../../../shared/time/zone';
 import { searchScore } from '../../../shared/search/fuzzy';
 import { useActions } from '../store/actions';
-import { find } from '../store/local';
+import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
 import { clock, dayLabel, dayOfInstant } from '../format';
 import { Button } from './ui';
@@ -47,13 +47,13 @@ export function NotesLog({ on, notes, placeholder, showLinks = true }: {
         <label className="note-search"><Search aria-hidden /><input className="input sm" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search these notes" aria-label="Search notes" /></label>
       )}
       {list.length === 0 ? (notes.length ? <p className="muted small">No notes match “{q}”.</p> : null) : (
-        <ol className="note-list">{list.map((n) => <NoteItem key={String(n.key ?? n.id)} n={n} showLinks={showLinks} />)}</ol>
+        <ol className="note-list">{list.map((n) => <NoteItem key={String(n.key ?? n.id)} n={n} showLinks={showLinks} on={on} />)}</ol>
       )}
     </div>
   );
 }
 
-function NoteItem({ n, showLinks }: { n: Note; showLinks: boolean }) {
+function NoteItem({ n, showLinks, on }: { n: Note; showLinks: boolean; on: { personId?: Ref; taskId?: Ref; projectId?: Ref } }) {
   const act = useActions();
   const data = useData();
   const day = useDay();
@@ -61,8 +61,9 @@ function NoteItem({ n, showLinks }: { n: Note; showLinks: boolean }) {
   const [edit, setEdit] = useState<{ body: string; date: string } | null>(null);
   const Icon = ICON[n.kind];
   const local = civilOf(new Date(n.notedAt), day.tz);
-  const task = showLinks && n.taskId != null ? find(data, data.tasks, n.taskId) : undefined;
-  const person = showLinks && n.personId != null ? find(data, data.people, n.personId) : undefined;
+  // links to what else the note is about (not to the page it's on)
+  const task = showLinks && n.taskId != null && !(on.taskId != null && sameRef(data, n.taskId, on.taskId)) ? find(data, data.tasks, n.taskId) : undefined;
+  const person = showLinks && n.personId != null && !(on.personId != null && sameRef(data, n.personId, on.personId)) ? find(data, data.people, n.personId) : undefined;
   const save = () => {
     if (!edit) return;
     const changes: { body?: string; notedAt?: string } = {};

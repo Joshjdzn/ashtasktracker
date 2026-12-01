@@ -37,6 +37,7 @@ function CommitmentRow({ c, showPerson }: { c: Commitment; showPerson: boolean }
           <span className={`mchip ${TONE[c.state]}`}>{STATE_LABEL[c.state]}{c.state === 'fulfilled' && c.task.completedAt ? ` ${dayLabel(dayOfInstant(c.task.completedAt, day), day.today).toLowerCase()}` : ''}</span>
           {c.due && <span className={`mchip ${c.state === 'overdue' ? 'red' : ''}`}>{c.side === 'mine' ? 'Due' : 'Expected'} {dayLabel(c.due, day.today).toLowerCase()}</span>}
           {c.movedFrom && <span className="mchip yellow">Moved from {dayLabel(c.movedFrom, day.today).toLowerCase()}</span>}
+          {open && c.task.followUpDate && <span className={`mchip ${c.task.followUpDate <= day.today ? 'salmon' : 'cyan'}`}>Follow up {dayLabel(c.task.followUpDate, day.today).toLowerCase()}</span>}
         </span>
       </button>
       {open && (
