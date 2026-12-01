@@ -17,6 +17,7 @@ import { logicalDate } from '../../shared/time/logicalday';
 import { civilOf } from '../../shared/time/zone';
 import { loadAreas, loadNav, loadPeople, loadProjects, loadTasks, loadViews, resolveRef } from '../tasks/load';
 import { runOps } from '../ops/run';
+import { loadGroups, loadPauses, loadRoutines, loadTimer } from '../routines/load';
 import '../tasks/specs';
 
 /** Recently finished work stays on the device (Done today, quick undo); older work is in the archive. */
@@ -38,7 +39,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const u = await ctx.db.one<{ epoch: string; now: string }>(`SELECT sync_epoch AS epoch, now() AS now FROM users WHERE id = $1`, [userId]);
     const full = !q.since || q.epoch !== u!.epoch;
     const since = q.since ? new Date(Date.parse(q.since) - OVERLAP_SECONDS * 1000).toISOString() : null;
-    const [tasks, projects, areas, people, views, tags, nav] = await Promise.all([
+    const [tasks, projects, areas, people, views, tags, nav, routines, groups, pauses, timer] = await Promise.all([
       full ? loadTasks(ctx.db, userId, `deleted_at IS NULL AND (completed_at IS NULL OR completed_at > now() - make_interval(days => ${KEEP_DONE_DAYS}))`)
         : loadTasks(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadProjects(ctx.db, userId, 'deleted_at IS NULL')
@@ -48,8 +49,14 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
       full ? loadViews(ctx.db, userId, 'deleted_at IS NULL') : loadViews(ctx.db, userId, 'updated_at > $2', [since]),
       ctx.db.query<{ name: string }>(`SELECT name FROM tags WHERE user_id = $1 ORDER BY lower(name)`, [userId]),
       loadNav(ctx.db, userId),
+      full ? loadRoutines(ctx.db, userId, 'deleted_at IS NULL') : loadRoutines(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadGroups(ctx.db, userId, 'deleted_at IS NULL') : loadGroups(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadPauses(ctx.db, userId, 'deleted_at IS NULL') : loadPauses(ctx.db, userId, 'updated_at > $2', [since]),
+      loadTimer(ctx.db, userId),
     ]);
-    return { tasks, projects, areas, people, views, tags: tags.map((t) => t.name), nav, cursor: u!.now, epoch: u!.epoch, full } satisfies WorkingSet;
+    return {
+      tasks, projects, areas, people, views, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, cursor: u!.now, epoch: u!.epoch, full,
+    } satisfies WorkingSet;
   });
 
   app.get('/api/search', async (req) => {

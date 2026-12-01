@@ -16,6 +16,7 @@ import { hashRecoveryCode, newRecoveryCodes } from '../auth/totp';
 import { checkSecondFactor } from './auth';
 import { diff, newBatch, record } from '../activity/record';
 import { undoBatch } from '../activity/undo';
+import { reresolveFloating } from '../routines/engine';
 
 export function toMe(u: UserRow): Me {
   return {
@@ -57,6 +58,8 @@ export function registerMe(app: FastifyInstance, ctx: AppCtx) {
       await record(t, { userId: user.id, actor: 'me', batchId, entity: 'profile', entityId: user.id, action: 'updated', before: change.before, after: change.after });
     });
     const fresh = { ...user, ...change.after } as UserRow;
+    // you moved: floating routines follow you; history stays where it happened
+    if ('current_tz' in change.after) await reresolveFloating(ctx.db, user.id, ctx.now());
     return { me: toMe(fresh), batchId };
   });
 

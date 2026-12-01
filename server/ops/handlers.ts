@@ -12,9 +12,10 @@ import { type Actor, type Fields, record, sameValue } from '../activity/record';
 import { recordCreated, undoBatch, writeWithHistory } from '../activity/undo';
 import { loadAreas, loadNav, loadPeople, loadProjects, loadTask, loadTasks, loadViews, resolveChecklist, resolveRef, resolveSection } from '../tasks/load';
 import { SPECS, resolveInstants } from '../tasks/specs';
+import { loadGroups, loadPauses, loadRoutines } from '../routines/load';
 
 export interface OpCtx { db: Db; userId: number; batchId: string; actor: Actor; now: Date }
-type Result = Omit<OpResult, 'id' | 'ok'>;
+export type Result = Omit<OpResult, 'id' | 'ok'>;
 
 // ── tasks: from the shape the device sends to database columns ────────────
 
@@ -177,11 +178,13 @@ async function softDeleteTasks(c: OpCtx, ids: number[]): Promise<number[]> {
 
 // ── the handlers ──────────────────────────────────────────────────────────
 
-type Handlers = { [K in Op['type']]: (c: OpCtx, op: Extract<Op, { type: K }>) => Promise<Result> };
+export type Handlers = { [K in Op['type']]: (c: OpCtx, op: Extract<Op, { type: K }>) => Promise<Result> };
+/** The ops server/routines/handlers.ts answers. */
+export type RoutineOpType = Extract<Op['type'], `routine.${string}` | `group.${string}` | `pause.${string}` | 'occurrence.act' | 'progress.add' | `timer.${string}`>;
 
-const taskResult = async (c: OpCtx, ids: number[]): Promise<Result> => ({ tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) });
+export const taskResult = async (c: OpCtx, ids: number[]): Promise<Result> => ({ tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) });
 
-export const HANDLERS: Handlers = {
+export const TASK_HANDLERS: Omit<Handlers, RoutineOpType> = {
   async 'task.create'(c, op) {
     const id = await createTask(c, op.key, op.fields, 'quick_add');
     return taskResult(c, [id]);
@@ -418,8 +421,16 @@ export const HANDLERS: Handlers = {
     const ids = (kind: string) => r.touched.filter((x) => x.entity === kind).map((x) => x.id);
     const checklistTasks = ids('checklist_item').length
       ? (await c.db.query<{ task_id: number }>(`SELECT DISTINCT task_id FROM checklist_items WHERE id = ANY($1::bigint[])`, [ids('checklist_item')])).map((x) => Number(x.task_id)) : [];
-    const taskIds = [...new Set([...ids('task'), ...checklistTasks])];
+    const progressTasks = ids('progress_entry').length
+      ? (await c.db.query<{ task_id: number }>(`SELECT DISTINCT task_id FROM progress_entries WHERE id = ANY($1::bigint[])`, [ids('progress_entry')])).map((x) => Number(x.task_id)) : [];
+    const taskIds = [...new Set([...ids('task'), ...checklistTasks, ...progressTasks])];
+    const ruleRoutines = ids('routine_rule').length
+      ? (await c.db.query<{ routine_id: number }>(`SELECT DISTINCT routine_id FROM routine_rules WHERE id = ANY($1::bigint[])`, [ids('routine_rule')])).map((x) => Number(x.routine_id)) : [];
+    const routineIds = [...new Set([...ids('routine'), ...ruleRoutines])];
     return {
+      routines: routineIds.length ? await loadRoutines(c.db, c.userId, 'id = ANY($2::bigint[])', [routineIds]) : undefined,
+      groups: ids('routine_group').length ? await loadGroups(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('routine_group')]) : undefined,
+      pauses: ids('pause').length ? await loadPauses(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('pause')]) : undefined,
       undo: { undone: r.undone, skipped: r.skipped },
       tasks: taskIds.length ? await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [taskIds]) : undefined,
       projects: ids('project').length ? await loadProjects(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('project')]) : undefined,

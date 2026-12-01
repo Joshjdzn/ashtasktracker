@@ -11,7 +11,8 @@ import type { Db } from '../db/db';
 import { type Op, type OpResult, OpSchema } from '../../shared/ops';
 import { HttpError } from '../http';
 import type { Actor } from '../activity/record';
-import { HANDLERS, type OpCtx } from './handlers';
+import type { OpCtx } from './handlers';
+import { HANDLERS } from './all';
 
 export async function runOps(db: Db, userId: number, raw: unknown[], o: { now: () => Date; actor?: Actor }): Promise<OpResult[]> {
   const results: OpResult[] = [];

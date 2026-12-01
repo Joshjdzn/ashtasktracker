@@ -10,10 +10,13 @@ import { notFound } from '../http';
 type Row = Record<string, unknown>;
 const hhmm = (v: unknown) => (typeof v === 'string' ? v.slice(0, 5) : null);
 const str = (v: unknown) => (v == null ? null : String(v));
+const num = (v: unknown) => (v == null ? null : Number(v));
 
 export const TASK_COLUMNS = `id, idempotency_key, title, description, status, priority, necessity, channel, parent_id, project_id, section_id, area_id,
   scheduled_date, scheduled_time, duration_min, deadline_date, deadline_time, available_date, available_time, estimate_min,
-  waiting_for, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version`;
+  waiting_for, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version,
+  kind, routine_id, occurrence_key, slot_label, window_start, window_end, measure, target_amount, stretch_amount, unit,
+  progress_amount, missed_count, detached`;
 
 /** Load tasks matching a WHERE clause (on `tasks`, with $1 = user id) with their children. */
 export async function loadTasks(db: Db, userId: number, where: string, params: unknown[] = []): Promise<Task[]> {
@@ -52,6 +55,10 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
       tags: tg.get(id) ?? [], people: pp.get(id) ?? [], checklist: cl.get(id) ?? [], dependsOn: dp.get(id) ?? [],
       rank: String(r.rank), source: String(r.source), timesPostponed: Number(r.times_postponed),
       completedAt: str(r.completed_at), createdAt: String(r.created_at), updatedAt: String(r.updated_at), deletedAt: str(r.deleted_at), version: Number(r.version),
+      kind: r.kind === 'occurrence' ? 'occurrence' : 'task', routineId: r.routine_id == null ? null : Number(r.routine_id), occurrenceKey: str(r.occurrence_key),
+      slotLabel: str(r.slot_label), windowStart: str(r.window_start), windowEnd: str(r.window_end), measure: (r.measure as Task['measure']) ?? 'check',
+      target: num(r.target_amount), stretch: num(r.stretch_amount), unit: str(r.unit), progress: Number(r.progress_amount ?? 0),
+      missedCount: Number(r.missed_count ?? 0), detached: Boolean(r.detached),
     };
   });
 }

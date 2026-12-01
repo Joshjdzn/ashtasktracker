@@ -85,9 +85,18 @@ export const TASK_FIELDS: Record<string, { read: string; label: string }> = {
   waiting_for: { read: 'waiting_for', label: 'what it’s waiting for' },
   waiting_since: { read: 'waiting_since', label: 'waiting since' },
   rank: { read: 'rank', label: 'the order' },
+  // routine occurrences
+  progress_amount: { read: 'progress_amount', label: 'the progress' },
+  window_start: { read: 'window_start', label: 'when it opens' },
+  window_end: { read: 'window_end', label: 'when it closes' },
+  detached: { read: 'detached', label: 'its own schedule' },
+  kind: { read: 'kind', label: 'what it is' },
+  routine_id: { read: 'routine_id', label: 'its routine' },
+  occurrence_key: { read: 'occurrence_key', label: 'its place in the schedule' },
 };
 
 const owned = 'user_id = $2';
+const viaRoutine = 'routine_id IN (SELECT id FROM routines WHERE user_id = $2)';
 const viaTask = 'task_id IN (SELECT id FROM tasks WHERE user_id = $2)';
 const viaProject = 'project_id IN (SELECT id FROM projects WHERE user_id = $2)';
 
@@ -99,7 +108,8 @@ export const SPECS: Record<string, EntitySpec> = {
       people: { label: 'the people', read: readPeople, write: writePeople },
       depends_on: { label: 'what it waits for', read: readDeps, write: writeDeps },
     },
-    linked: [['status', 'completed_at'], ['scheduled_date', 'scheduled_time'], ['deadline_date', 'deadline_time'], ['available_date', 'available_time'], ['project_id', 'section_id']],
+    linked: [['status', 'completed_at', 'progress_amount'], ['scheduled_date', 'scheduled_time', 'window_start', 'window_end', 'detached'], ['deadline_date', 'deadline_time'],
+      ['available_date', 'available_time'], ['project_id', 'section_id'], ['kind', 'routine_id', 'occurrence_key']],
     afterWrite: resolveInstants,
   },
   checklist_item: {
@@ -126,6 +136,33 @@ export const SPECS: Record<string, EntitySpec> = {
   person: {
     table: 'people', owner: owned, label: 'person', softDelete: true,
     fields: { name: { read: 'name', label: 'the name' }, relationship: { read: 'relationship', label: 'the relationship' }, preferred_channel: { read: 'preferred_channel', label: 'the preferred channel' } },
+  },
+  routine: {
+    table: 'routines', owner: owned, label: 'routine', softDelete: true,
+    fields: {
+      title: { read: 'title', label: 'the name' }, description: { read: 'description', label: 'the notes' }, group_id: { read: 'group_id', label: 'the group' },
+      area_id: { read: 'area_id', label: 'the area' }, project_id: { read: 'project_id', label: 'the project' }, preset: { read: 'preset', label: 'the kind' },
+      status: { read: 'status', label: 'whether it runs' }, priority: { read: 'priority', label: 'the priority' }, necessity: { read: 'necessity', label: 'must or optional' },
+      channel: { read: 'channel', label: 'the channel' }, missed_policy: { read: 'missed_policy', label: 'what happens when it’s missed' },
+      template: { read: 'template', label: 'what each one includes' }, estimate_min: { read: 'estimate_min', label: 'the estimate' }, rank: { read: 'rank', label: 'the order' },
+      materialized_through: { read: 'materialized_through', label: 'how far it’s been planned' },
+    },
+  },
+  routine_rule: {
+    table: 'routine_rules', owner: viaRoutine, label: 'schedule', softDelete: true,
+    fields: { effective_until: { read: 'effective_until', label: 'when that schedule ends' }, effective_from: { read: 'effective_from', label: 'when that schedule starts' } },
+  },
+  routine_group: {
+    table: 'routine_groups', owner: owned, label: 'group', softDelete: true,
+    fields: { name: { read: 'name', label: 'the name' }, color: { read: 'color', label: 'the colour' }, rank: { read: 'rank', label: 'the order' } },
+  },
+  pause: {
+    table: 'routine_pauses', owner: owned, label: 'pause', softDelete: true,
+    fields: { starts_on: { read: 'starts_on', label: 'the start' }, ends_on: { read: 'ends_on', label: 'the end' }, reason: { read: 'reason', label: 'the reason' }, except_routines: { read: 'except_routines', label: 'what keeps going' } },
+  },
+  progress_entry: {
+    table: 'progress_entries', owner: 'task_id IN (SELECT id FROM tasks WHERE user_id = $2)', label: 'progress', softDelete: true,
+    fields: { amount: { read: 'amount', label: 'the amount' } },
   },
   view: {
     table: 'saved_views', owner: owned, label: 'view', softDelete: true,

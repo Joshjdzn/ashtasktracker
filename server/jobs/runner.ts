@@ -31,6 +31,9 @@ export const everyHours = (hours: number) => (now: Date, ctx: JobCtx) => {
   return `${date}T${String(slot).padStart(2, '0')}`;
 };
 
+/** Every minute: "2026-12-01T15:04" (UTC). */
+export const everyMinute = () => (now: Date) => now.toISOString().slice(0, 16);
+
 /** Once a day, from `at` (HH:MM) in the configured zone: "2026-12-01". */
 export const dailyAt = (at: string) => (now: Date, ctx: JobCtx) => {
   const { date, time } = civilOf(now, ctx.config.defaultTz);

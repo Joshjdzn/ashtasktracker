@@ -149,6 +149,7 @@ describe('the device’s guess matches what the server does', () => {
     const ws: WorkingSet = {
       tasks: await loadTasks(t.db, userId, 'true'), projects: await loadProjects(t.db, userId), areas: await loadAreas(t.db, userId),
       people: await loadPeople(t.db, userId), views: await loadViews(t.db, userId), tags: [], nav: { order: [], hidden: [], tabs: [] }, cursor: '', epoch: '', full: true,
+      routines: [], groups: [], pauses: [], timer: null,
     };
     const server = fromLists(ws);
     // compare by key, with references as keys too (ids differ, that's expected)

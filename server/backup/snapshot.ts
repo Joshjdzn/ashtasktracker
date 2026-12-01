@@ -51,11 +51,17 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'people', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'tags', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'saved_views', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'routine_groups', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'routines', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'routine_rules', mode: 'replace', userColumn: null, parent: { table: 'routines', column: 'routine_id' }, orderBy: 'id', sequence: 'id' },
+  { name: 'routine_pauses', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'tasks', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id', selfRefs: ['parent_id', 'carried_into_id'] },
   { name: 'checklist_items', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
   { name: 'task_dependencies', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, depends_on_id' },
   { name: 'task_people', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, person_id, role' },
   { name: 'task_tags', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, tag_id' },
+  { name: 'progress_entries', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
+  { name: 'time_entries', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
 ];
 
 export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups'];

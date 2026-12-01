@@ -5,6 +5,7 @@
 
 import { z } from 'zod';
 import { isRealDate, isWallTime } from '../time/civil';
+import type { Measure, Policy, RuleSpec } from '../recurrence/rule';
 
 export const STATUSES = ['inbox', 'open', 'in_progress', 'waiting', 'someday', 'done', 'skipped', 'canceled', 'missed'] as const;
 export type Status = (typeof STATUSES)[number];
@@ -39,6 +40,8 @@ export interface Task {
   id: Ref;
   /** the key the device that created it chose (a uuid), so it can match its own copy */
   key: string | null;
+  /** 'occurrence': one occurrence of a routine (docs/recurrence.md) */
+  kind: 'task' | 'occurrence';
   title: string;
   description: string;
   status: Status;
@@ -70,7 +73,31 @@ export interface Task {
   updatedAt: string;
   deletedAt: string | null;
   version: number;
+  // ── routine occurrences (null / defaults for ordinary tasks) ──
+  routineId: Ref | null;
+  occurrenceKey: string | null;
+  /** "Morning", "Evening" */
+  slotLabel: string | null;
+  /** when it's on time: [windowStart, windowEnd) */
+  windowStart: string | null;
+  windowEnd: string | null;
+  /** how it completes: tick it, or reach a target (times, minutes, an amount) */
+  measure: Measure;
+  target: number | null;
+  stretch: number | null;
+  unit: string | null;
+  progress: number;
+  /** keep-the-latest: how many before it were missed */
+  missedCount: number;
+  /** edited on its own, so schedule changes leave it alone */
+  detached: boolean;
 }
+
+/** The occurrence fields of an ordinary task. */
+export const NOT_AN_OCCURRENCE = {
+  kind: 'task', routineId: null, occurrenceKey: null, slotLabel: null, windowStart: null, windowEnd: null,
+  measure: 'check', target: null, stretch: null, unit: null, progress: 0, missedCount: 0, detached: false,
+} as const satisfies Partial<Task>;
 
 export interface Area { id: Ref; key: string | null; name: string; color: string; rank: string; archivedAt: string | null; deletedAt: string | null; updatedAt: string }
 export interface Project {
@@ -79,6 +106,30 @@ export interface Project {
 }
 export interface Section { id: Ref; key: string | null; name: string; rank: string }
 export interface Person { id: Ref; key: string | null; name: string; isSelf: boolean; relationship: string; preferredChannel: Channel | null; archivedAt: string | null; deletedAt: string | null; updatedAt: string }
+export const PRESETS = ['communication', 'chore', 'bill', 'maintenance', 'habit', 'work', 'admin', 'custom'] as const;
+export type Preset = (typeof PRESETS)[number];
+export interface RoutineTemplate {
+  checklist?: string[];
+  tags?: string[];
+  people?: TaskPerson[];
+  description?: string;
+}
+export interface RuleVersionRecord { id: Ref; key: string | null; layer: 'base' | 'override'; effectiveFrom: string; effectiveUntil: string | null; spec: RuleSpec }
+export interface Routine {
+  id: Ref; key: string | null; title: string; description: string; groupId: Ref | null; areaId: Ref | null; projectId: Ref | null;
+  preset: Preset; status: 'active' | 'ended'; priority: Priority; necessity: Necessity; channel: Channel | null; missedPolicy: Policy;
+  template: RoutineTemplate; estimateMin: number | null; rules: RuleVersionRecord[]; lastCompletedAt: string | null;
+  rank: string; createdAt: string; updatedAt: string; deletedAt: string | null; version: number;
+}
+export interface RoutineGroup { id: Ref; key: string | null; name: string; color: string | null; rank: string; deletedAt: string | null; updatedAt: string }
+/** A pause: one routine, a group, or (both null) everything: Away Mode. endsOn 9999-12-31 = until you resume. */
+export interface RoutinePause {
+  id: Ref; key: string | null; routineId: Ref | null; groupId: Ref | null; startsOn: string; endsOn: string; reason: string;
+  exceptRoutines: Ref[]; deletedAt: string | null; updatedAt: string;
+}
+export const OPEN_ENDED = '9999-12-31';
+export interface RunningTimer { id: number; taskId: Ref; startedAt: string }
+
 export interface SavedView { id: Ref; key: string | null; name: string; query: string; groupBy: GroupBy; sort: SortBy; pinned: boolean; rank: string; deletedAt: string | null; updatedAt: string }
 export const GROUP_BYS = ['none', 'area', 'project', 'day', 'priority', 'status', 'tag'] as const;
 export type GroupBy = (typeof GROUP_BYS)[number];
@@ -93,6 +144,10 @@ export const DEFAULT_NAV: NavPrefs = { order: [...NAV_ITEMS], hidden: [], tabs: 
 /** Everything a device keeps: sync's answer. */
 export interface WorkingSet {
   tasks: Task[];
+  routines: Routine[];
+  groups: RoutineGroup[];
+  pauses: RoutinePause[];
+  timer: RunningTimer | null;
   projects: Project[];
   areas: Area[];
   people: Person[];

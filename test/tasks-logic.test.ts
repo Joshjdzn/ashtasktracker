@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import type { Ref, Task } from '../shared/tasks/model';
+import { NOT_AN_OCCURRENCE, type Ref, type Task } from '../shared/tasks/model';
 import { type DayContext, derive, todayModel } from '../shared/tasks/state';
 import { type FilterContext, groupTasks, matchesQuery, parseQuery, sortTasks } from '../shared/tasks/filter';
 import { rankBetween, ranksBetween } from '../shared/rank';
@@ -19,7 +19,7 @@ export function task(p: Partial<Task> & { title: string }): Task {
     id: n, key: null, description: '', status: 'open', priority: 'normal', necessity: null, channel: null, parentId: null, projectId: null, sectionId: null, areaId: null,
     scheduledDate: null, scheduledTime: null, durationMin: null, deadlineDate: null, deadlineTime: null, availableDate: null, availableTime: null,
     estimateMin: null, waitingFor: null, tags: [], people: [], checklist: [], dependsOn: [], rank: `m${String(n).padStart(3, '0')}`, source: 'manual',
-    timesPostponed: 0, completedAt: null, createdAt: '2026-11-20T12:00:00Z', updatedAt: '2026-11-20T12:00:00Z', deletedAt: null, version: 1, ...p,
+    timesPostponed: 0, completedAt: null, createdAt: '2026-11-20T12:00:00Z', updatedAt: '2026-11-20T12:00:00Z', deletedAt: null, version: 1, ...NOT_AN_OCCURRENCE, ...p,
   };
 }
 

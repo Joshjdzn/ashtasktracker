@@ -2,7 +2,8 @@
 
 import { createSnapshot } from '../backup/snapshot';
 import { copyNewestOffsite } from '../backup/offsite';
-import { type Job, dailyAt, everyHours } from './runner';
+import { type Job, dailyAt, everyHours, everyMinute } from './runner';
+import { materializeUser } from '../routines/engine';
 
 export const backupJob: Job = {
   name: 'backup',
@@ -30,7 +31,7 @@ export const cleanupJob: Job = {
     const sessions = await db.query(`DELETE FROM sessions WHERE expires_at < now() - interval '30 days' OR revoked_at < now() - interval '30 days' RETURNING id`);
     const attempts = await db.query(`DELETE FROM login_attempts WHERE at < now() - interval '30 days' RETURNING id`);
     const keys = await db.query(`DELETE FROM request_keys WHERE created_at < now() - interval '7 days' RETURNING key`);
-    const runs = await db.query(`DELETE FROM job_runs WHERE started_at < now() - interval '90 days' RETURNING id`);
+    const runs = await db.query(`DELETE FROM job_runs WHERE started_at < now() - interval '90 days' OR (job = 'routines' AND started_at < now() - interval '2 days') RETURNING id`);
     return { status: 'ok', detail: { sessions: sessions.length, attempts: attempts.length, requestKeys: keys.length, jobRuns: runs.length } };
   },
 };
@@ -42,11 +43,11 @@ export const purgeTrashJob: Job = {
   period: dailyAt('04:45'),
   async run({ db }) {
     const counts: Record<string, number> = {};
-    for (const table of ['tasks', 'projects', 'areas', 'people', 'saved_views']) {
+    for (const table of ['tasks', 'projects', 'areas', 'people', 'saved_views', 'routines', 'routine_groups', 'routine_pauses']) {
       const rows = await db.query(`DELETE FROM ${table} WHERE deleted_at < now() - make_interval(days => ${TRASH_DAYS}) RETURNING id`);
       counts[table] = rows.length;
     }
-    for (const table of ['checklist_items', 'project_sections']) {
+    for (const table of ['checklist_items', 'project_sections', 'routine_rules', 'progress_entries']) {
       const rows = await db.query(`DELETE FROM ${table} WHERE deleted_at < now() - make_interval(days => ${TRASH_DAYS}) RETURNING id`);
       counts[table] = rows.length;
     }
@@ -57,4 +58,20 @@ export const purgeTrashJob: Job = {
   },
 };
 
-export const JOBS: Job[] = [backupJob, offsiteJob, cleanupJob, purgeTrashJob];
+/**
+ * Routines, every minute (docs/recurrence.md §11): occurrences due within the
+ * lead time are made, closed ones get their missed policy. Idempotent: a run
+ * for the same minute (another process, a retry) changes nothing.
+ */
+export const routinesJob: Job = {
+  name: 'routines',
+  period: everyMinute(),
+  async run({ db, now }) {
+    const users = await db.query<{ id: number }>(`SELECT DISTINCT user_id AS id FROM routines WHERE deleted_at IS NULL AND status = 'active'`);
+    let inserted = 0, missed = 0;
+    for (const u of users) { const r = await materializeUser(db, u.id, now()); inserted += r.inserted; missed += r.missed; }
+    return { status: 'ok', detail: { inserted, missed } };
+  },
+};
+
+export const JOBS: Job[] = [routinesJob, backupJob, offsiteJob, cleanupJob, purgeTrashJob];

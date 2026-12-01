@@ -8,7 +8,8 @@
 // a conflict for you to decide.
 
 import { z } from 'zod';
-import { CHANNELS, GROUP_BYS, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs } from './tasks/model';
+import { CHANNELS, GROUP_BYS, NECESSITIES, PRESETS, PRIORITIES, ROLES, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs, type Routine, type RoutineGroup, type RoutinePause, type RunningTimer, OPEN_ENDED } from './tasks/model';
+import { POLICIES, RuleSpecSchema } from './recurrence/rule';
 
 const uuid = z.uuid();
 /** when the change was made on the device (offline changes arrive later); the server keeps it within reason */
@@ -28,6 +29,34 @@ const PersonFields = z.object({ name: z.string().trim().min(1, 'A person needs a
 const ViewFields = z.object({ name: z.string().trim().min(1, 'Name the view.').max(80), query: z.string().max(1000), groupBy: z.enum(GROUP_BYS), sort: z.enum(SORT_BYS), pinned: z.boolean(), rank: z.string().min(1).max(64) }).partial();
 const SectionFields = z.object({ name: z.string().trim().min(1, 'A section needs a name.').max(120), rank: z.string().min(1).max(64) }).partial();
 const ChecklistFields = z.object({ text: z.string().trim().min(1).max(500), done: z.boolean(), rank: z.string().min(1).max(64) }).partial();
+const RoutineFields = z.object({
+  title: z.string().trim().min(1, 'A routine needs a name.').max(500),
+  description: z.string().max(20000),
+  groupId: ref.nullable(),
+  areaId: ref.nullable(),
+  projectId: ref.nullable(),
+  preset: z.enum(PRESETS),
+  status: z.enum(['active', 'ended']),
+  priority: z.enum(PRIORITIES),
+  necessity: z.enum(NECESSITIES),
+  channel: z.enum(CHANNELS).nullable(),
+  missedPolicy: z.enum(POLICIES),
+  template: z.object({
+    checklist: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+    tags: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+    people: z.array(z.object({ personId: ref, role: z.enum(ROLES) })).max(30).optional(),
+    description: z.string().max(20000).optional(),
+  }),
+  estimateMin: z.number().int().min(0).max(10000).nullable(),
+  rank: z.string().min(1).max(64),
+}).partial();
+const GroupFields = z.object({ name: z.string().trim().min(1, 'Name the group.').max(80), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).nullable(), rank: z.string().min(1).max(64) }).partial();
+const civil = TaskFields.shape.scheduledDate.unwrap().unwrap();
+const PauseFields = z.object({ startsOn: civil, endsOn: civil.or(z.literal(OPEN_ENDED)), reason: z.string().max(200), exceptRoutines: z.array(ref).max(500) }).partial();
+const OccurrenceChanges = z.object({ title: TaskFields.shape.title.unwrap(), scheduledDate: civil, scheduledTime: TaskFields.shape.scheduledTime.unwrap(), description: z.string().max(20000) }).partial();
+/** an occurrence, named by its routine and its permanent key (it may not exist as a row yet) */
+const occurrence = z.object({ routineRef: ref, key: z.string().min(1).max(40) });
+
 const NavSchema = z.object({ order: z.array(z.string().max(80)).max(60), hidden: z.array(z.string().max(80)).max(60), tabs: z.array(z.string().max(80)).max(4) });
 
 export const OpSchema = z.discriminatedUnion('type', [
@@ -57,6 +86,26 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('view.update'), ref, changes: ViewFields }),
   z.object({ ...base, type: z.literal('view.delete'), ref }),
   z.object({ ...base, type: z.literal('nav.set'), nav: NavSchema }),
+  // routines (docs/recurrence.md)
+  z.object({ ...base, type: z.literal('routine.create'), key: uuid, fields: RoutineFields, rule: RuleSpecSchema, ruleKey: uuid }),
+  z.object({ ...base, type: z.literal('routine.update'), ref, changes: RoutineFields, base: z.record(z.string(), z.unknown()) }),
+  /** a new schedule from a date on ("this and future"; "all" is from today): past occurrences are untouched */
+  z.object({ ...base, type: z.literal('routine.reschedule'), ref, ruleKey: uuid, rule: RuleSpecSchema, from: civil, keepAsTasks: z.array(z.string().max(40)).max(200).default([]) }),
+  /** a temporary exception: a different schedule for a date range, then the usual one resumes */
+  z.object({ ...base, type: z.literal('routine.exception'), ref, ruleKey: uuid, rule: RuleSpecSchema, from: civil, until: civil }),
+  z.object({ ...base, type: z.literal('routine.exceptionRemove'), ref, versionRef: ref }),
+  z.object({ ...base, type: z.literal('routine.delete'), ref }),
+  z.object({ ...base, type: z.literal('group.create'), key: uuid, fields: GroupFields }),
+  z.object({ ...base, type: z.literal('group.update'), ref, changes: GroupFields }),
+  z.object({ ...base, type: z.literal('group.delete'), ref }),
+  z.object({ ...base, type: z.literal('pause.create'), key: uuid, routineRef: ref.nullable(), groupRef: ref.nullable(), fields: PauseFields.required({ startsOn: true, endsOn: true }) }),
+  z.object({ ...base, type: z.literal('pause.update'), ref, changes: PauseFields }),
+  z.object({ ...base, type: z.literal('pause.delete'), ref }),
+  z.object({ ...base, type: z.literal('occurrence.act'), occurrence, action: z.enum(['done', 'reopen', 'skip', 'progress', 'edit']), amount: z.number().min(-100000).max(100000).refine((n) => n !== 0).optional(), changes: OccurrenceChanges.optional() }),
+  // progress toward any measured task, and timers
+  z.object({ ...base, type: z.literal('progress.add'), taskRef: ref, amount: z.number().min(-100000).max(100000).refine((n) => n !== 0, 'Add something other than zero.'), note: z.string().max(500).optional() }),
+  z.object({ ...base, type: z.literal('timer.start'), taskRef: ref.nullable(), occurrence: occurrence.nullable() }),
+  z.object({ ...base, type: z.literal('timer.stop') }),
   z.object({ ...base, type: z.literal('undo'), batchId: uuid }),
 ]);
 export type Op = z.infer<typeof OpSchema>;
@@ -77,6 +126,11 @@ export interface OpResult {
   people?: Person[];
   views?: SavedView[];
   nav?: NavPrefs;
+  routines?: Routine[];
+  groups?: RoutineGroup[];
+  pauses?: RoutinePause[];
+  /** the running timer after this change (null: none running) */
+  timer?: RunningTimer | null;
   /** tasks that left the working set (deleted) */
   removed?: string[];
   conflicts?: Conflict[];

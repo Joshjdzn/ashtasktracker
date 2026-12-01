@@ -71,7 +71,7 @@ export interface RuleSpec {
   afterAt: string | null;                  // a time of day for the next one, if any
   // goal
   goalPeriod: 'day' | 'week' | 'month' | null;
-  preferredDays: string[];
+  preferredDays: WeekdayCode[];
   // how it completes
   measure: Measure;
   target: number | null;

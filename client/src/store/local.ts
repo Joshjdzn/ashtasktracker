@@ -15,7 +15,7 @@
 import type { Op } from '../../../shared/ops';
 import {
   type Area, type ChecklistItem, DEFAULT_NAV, type NavPrefs, type Person, type Project, type Ref, type SavedView, type Task,
-  type TaskChanges, TERMINAL, isLocalRef,
+  type TaskChanges, TERMINAL, isLocalRef, NOT_AN_OCCURRENCE,
 } from '../../../shared/tasks/model';
 import { rankBetween } from '../../../shared/rank';
 import type { OpResult } from '../../../shared/ops';
@@ -164,6 +164,7 @@ export function newTask(d: Data, key: string, fields: TaskChanges, at: string, s
     waitingFor: f.waitingFor ?? null, tags: f.tags ?? [], people: f.people ?? [], checklist: [], dependsOn: [],
     rank: f.rank ?? rankBetween(lastRank(siblings), null), source, timesPostponed: 0,
     completedAt: TERMINAL.has(status) ? at : null, createdAt: at, updatedAt: at, deletedAt: null, version: 0,
+    ...NOT_AN_OCCURRENCE,
   };
 }
 
