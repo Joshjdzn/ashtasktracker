@@ -11,6 +11,7 @@ import { type Data, type Entry, emptyData, find, fromLists, merge, previewUndo, 
 import { runOps } from '../server/ops/run';
 import { loadAreas, loadPeople, loadProjects, loadTasks, loadViews } from '../server/tasks/load';
 import { loadGroups, loadPauses, loadRoutines } from '../server/routines/load';
+import { loadBlocks, loadCalendars, loadEvents, loadLinks } from '../server/calendar/load';
 import { spec } from '../shared/recurrence/rule';
 import { testApp } from './helpers';
 
@@ -168,6 +169,48 @@ describe('the device’s guess matches what the server does', () => {
     expect(shape(local)).toEqual(shape(server));
     expect([...local.projects.values()].map((p) => [p.key, p.name, p.deadlineDate, p.sections.map((s) => s.name)]))
       .toEqual([...server.projects.values()].map((p) => [p.key, p.name, p.deadlineDate, p.sections.map((s) => s.name)]));
+  });
+
+  it('for a dentist appointment and the tasks tied to it, offline: dated from it, one set by hand stays put, moved when it moves, a question answered', async () => {
+    const ctx = { zone: 'America/New_York', rollover: '04:00', weekStart: 1 };
+    const docs = id(), leave = id(), book = id(), dentist = id(), l1 = id(), l2 = id(), l3 = id(), blk = id();
+    const ops: Op[] = [
+      op({ type: 'task.create', key: docs, fields: { title: 'Prepare the insurance documents' } }),
+      op({ type: 'task.create', key: leave, fields: { title: 'Leave for the dentist' } }),
+      op({ type: 'task.create', key: book, fields: { title: 'Book the next check-up' } }),
+      op({ type: 'event.create', key: dentist, fields: { title: 'Dentist', startAt: '2027-03-15T14:00:00.000Z', endAt: '2027-03-15T15:00:00.000Z', tz: 'America/New_York' } }),
+      op({ type: 'link.create', key: l1, taskRef: `k:${docs}`, eventRef: `k:${dentist}`, fields: { relation: 'prep', offset: { kind: 'local', days: -2, time: null }, moves: ['deadline'], onMove: 'ask' }, apply: true }),
+      op({ type: 'link.create', key: l2, taskRef: `k:${leave}`, eventRef: `k:${dentist}`, fields: { relation: 'prep', offset: { kind: 'elapsed', minutes: -30 }, moves: ['scheduled'], onMove: 'auto' }, apply: true }),
+      op({ type: 'link.create', key: l3, taskRef: `k:${book}`, eventRef: `k:${dentist}`, fields: { relation: 'followup', offset: { kind: 'local', days: 1, time: '09:00' }, moves: ['scheduled'], onMove: 'auto' }, apply: true }),
+      op({ type: 'task.update', ref: `k:${book}`, changes: { scheduledDate: '2027-03-20' }, base: {} }), // set by hand: stays put
+      op({ type: 'block.create', key: blk, taskRef: `k:${docs}`, fields: { startAt: '2027-03-12T15:00:00.000Z', endAt: '2027-03-12T16:00:00.000Z' } }),
+      op({ type: 'event.update', ref: `k:${dentist}`, changes: { startAt: '2027-03-17T19:00:00.000Z', endAt: '2027-03-17T20:00:00.000Z' }, base: {} }),
+      op({ type: 'block.update', ref: `k:${blk}`, changes: { startAt: '2027-03-13T15:00:00.000Z', endAt: '2027-03-13T16:30:00.000Z' }, base: {} }),
+      op({ type: 'link.decide', ref: `k:${l1}`, action: 'move' }),
+    ];
+    const local = project(emptyData(), ops.map(entry), ctx);
+    const results: OpResult[] = await runOps(t.db, userId, ops.map((o) => ({ ...o, at: AT })), { now: () => new Date(AT) });
+    expect(results.every((r) => r.ok), JSON.stringify(results.find((r) => !r.ok))).toBe(true);
+    const ws: WorkingSet = {
+      tasks: await loadTasks(t.db, userId, 'true'), projects: [], areas: [], people: [], notes: [], views: [], tags: [], nav: { order: [], hidden: [], tabs: [] }, cursor: '', epoch: '', full: true,
+      routines: [], groups: [], pauses: [], timer: null, settings: { overview: null, priorities: null, reviewedOn: null, projectHealth: null, availability: null, calendar: null }, fields: [], templates: [], reviews: [],
+      calendars: await loadCalendars(t.db, userId), events: await loadEvents(t.db, userId), links: await loadLinks(t.db, userId), blocks: await loadBlocks(t.db, userId), google: null,
+    };
+    const server = fromLists(ws);
+    const keyOf = (d: Data, ref: Ref) => find(d, d.tasks, ref)?.key;
+    const shape = (d: Data) => ({
+      tasks: [...d.tasks.values()].filter((x) => ([docs, leave, book] as string[]).includes(x.key!)).map((x) => [x.title, x.status, x.scheduledDate, x.scheduledTime, x.deadlineDate, x.deadlineTime]).sort(),
+      links: [...d.links.values()].map((l) => [keyOf(d, l.taskId), l.appliedStart, !!l.pinnedAt, !!l.decidedAt, !!l.deletedAt]).sort(),
+      events: [...d.events.values()].map((e) => [e.key, e.title, e.startAt, e.endAt, e.isAppointment]),
+      blocks: [...d.blocks.values()].map((b) => [b.key, keyOf(d, b.taskId), b.startAt, b.endAt]),
+    });
+    expect(shape(local)).toEqual(shape(server));
+    // and what that is: the trip there moved with it; the documents moved when you said; the check-up you set stayed
+    expect(shape(local).tasks).toEqual([
+      ['Book the next check-up', 'inbox', '2027-03-20', '09:00', null, null], // you changed its day; its time stays
+      ['Leave for the dentist', 'inbox', '2027-03-17', '14:30', null, null],
+      ['Prepare the insurance documents', 'inbox', null, null, '2027-03-15', null],
+    ]);
   });
 
   it('for a day of routines, offline', async () => {

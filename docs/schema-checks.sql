@@ -125,16 +125,17 @@ SELECT expect_fail('unknown note kind', $q$INSERT INTO notes (user_id, task_id, 
 INSERT INTO notes (user_id, task_id, kind, body) VALUES (usr('me@example.com'), tsk('Sign lease'), 'call', 'Landlord says Thursday');
 SELECT 'PASS  a dated note on a task';
 
--- calendar: one write target per user, appointment-relative behaviour
-INSERT INTO calendars (user_id, source, name, is_write_target) VALUES (usr('me@example.com'), 'local', 'Ash Tasks', true);
+-- calendar: one write target per user, a Google calendar names its account, events have their times, links their shape
+INSERT INTO calendars (user_id, source, name, selected, is_write_target) VALUES (usr('me@example.com'), 'local', 'Appointments', true, true);
 SELECT expect_fail('one write-target calendar per user', $q$INSERT INTO calendars (user_id, source, name, is_write_target) VALUES (usr('me@example.com'),'local','Other', true)$q$);
 SELECT expect_fail('google calendar needs an account', $q$INSERT INTO calendars (user_id, source, name) VALUES (usr('me@example.com'),'google','G')$q$);
-INSERT INTO events (calendar_id, external_id, title, start_at, end_at) VALUES ((SELECT id FROM calendars WHERE name='Ash Tasks'), 'e1', 'Dentist', '2026-12-03 19:00Z', '2026-12-03 20:00Z');
-SELECT expect_fail('timed event needs times', $q$INSERT INTO events (calendar_id, title) VALUES ((SELECT id FROM calendars WHERE name='Ash Tasks'),'x')$q$);
-INSERT INTO task_event_links (task_id, event_id, relation, offset_min, moves, on_move, on_cancel)
-  VALUES (tsk('Sign lease'), (SELECT id FROM events WHERE external_id='e1'), 'prep', -720, '{scheduled,available}', 'auto', 'ask');
-SELECT 'PASS  appointment-relative link moves scheduled + available, asks on cancel';
+INSERT INTO events (user_id, calendar_id, external_id, title, start_at, end_at) VALUES (usr('me@example.com'), (SELECT id FROM calendars WHERE name='Appointments'), 'e1', 'Dentist', '2026-12-03 19:00Z', '2026-12-03 20:00Z');
+SELECT expect_fail('timed event needs times', $q$INSERT INTO events (user_id, calendar_id, title) VALUES (usr('me@example.com'), (SELECT id FROM calendars WHERE name='Appointments'),'x')$q$);
+INSERT INTO task_event_links (task_id, event_id, relation, anchor, offset_kind, offset_days, offset_time, moves, on_move, on_cancel)
+  VALUES (tsk('Sign lease'), (SELECT id FROM events WHERE external_id='e1'), 'prep', 'start', 'local', -2, '09:00', '{scheduled,available}', 'auto', 'ask');
+SELECT 'PASS  appointment-relative link (2 days before at 9 AM) moves scheduled + available, asks on cancel';
 SELECT expect_fail('unknown link target', $q$INSERT INTO task_event_links (task_id, event_id, relation, moves) VALUES (tsk('Move'), (SELECT id FROM events WHERE external_id='e1'), 'followup', '{everything}')$q$);
+SELECT expect_fail('a block ends after it starts', $q$INSERT INTO time_blocks (user_id, task_id, start_at, end_at) VALUES (usr('me@example.com'), tsk('Move'), '2026-12-03 15:00Z', '2026-12-03 14:00Z')$q$);
 
 -- search
 INSERT INTO tasks (user_id, title, description) VALUES (usr('me@example.com'), 'Renew passport', 'Photos and form DS-82');

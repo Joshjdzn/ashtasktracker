@@ -27,7 +27,7 @@ import { InstanceInputSchema, type Template, TemplatePayloadSchema } from '../..
 import { planProject } from '../../../shared/templates/plan';
 import type { GoogleStatus, Review } from '../../../shared/tasks/model';
 import type { CalEvent, Calendar, TaskLink, TimeBlock } from '../../../shared/calendar/model';
-import { eventTimes } from '../../../shared/calendar/links';
+import { decide, eventTimes, linkDates } from '../../../shared/calendar/links';
 import { LOCAL_CALENDAR_KEY } from '../../../shared/calendar/keys';
 import { addDays } from '../../../shared/time/civil';
 
@@ -299,6 +299,41 @@ function descendants(d: Data, ids: string[]): string[] {
 
 const setTask = (d: Data, t: Task) => { d.tasks.set(String(t.id), t); };
 
+// ── tasks tied to appointments, as the server does it (server/calendar/propagate.ts) ──
+
+const linkSettled = (d: Data, l: TaskLink, ev: CalEvent | undefined, at: string, decided = false) => {
+  const t = ev ? eventTimes(ev) : { start: null, end: null };
+  d.links.set(String(l.id), { ...l, appliedStart: t.start, appliedEnd: t.end, appliedStatus: !ev || ev.deletedAt ? 'cancelled' : ev.status, ...(decided ? { decidedAt: at } : {}), updatedAt: at });
+};
+
+/** An appointment changed: each task tied to it follows its link (moved when set to; cancelled or untied as it says); the rest wait as questions. */
+function followLinks(d: Data, eventRef: Ref, at: string, ctx?: WindowCtx) {
+  const ev = find(d, d.events, eventRef);
+  if (!ev || !ctx) return;
+  for (const l of [...d.links.values()]) {
+    if (l.deletedAt || !sameRef(d, l.eventId, ev.id)) continue;
+    const t = find(d, d.tasks, l.taskId);
+    if (!t) continue;
+    const dec = decide(l, t, ev, ctx.zone);
+    if (dec.kind === 'none' || (dec.kind === 'move' && !dec.auto) || (dec.kind === 'cancelled' && dec.action === 'ask')) continue;
+    if (dec.kind === 'move') setTask(d, changed(d, t, dec.changes as TaskChanges, at));
+    if (dec.kind === 'cancelled' && dec.action === 'cancel') setTask(d, changed(d, t, { status: 'canceled' }, at));
+    if (dec.kind === 'cancelled' && dec.action === 'unlink') { d.links.set(String(l.id), { ...l, deletedAt: at, updatedAt: at }); continue; }
+    linkSettled(d, l, ev, at);
+  }
+}
+
+/** You set a task's date yourself: links that move that date never move it again (server: pinLinks). */
+function pinLinks(d: Data, t: Task, changes: TaskChanges, at: string) {
+  const keys = Object.keys(changes);
+  const dates = [keys.some((k) => k === 'scheduledDate' || k === 'scheduledTime') ? 'scheduled' : '', keys.some((k) => k === 'deadlineDate' || k === 'deadlineTime') ? 'deadline' : '',
+    keys.some((k) => k === 'availableDate' || k === 'availableTime') ? 'available' : ''].filter(Boolean);
+  if (!dates.length) return;
+  for (const l of d.links.values()) {
+    if (!l.deletedAt && !l.pinnedAt && sameRef(d, l.taskId, t.id) && l.moves.some((m) => dates.includes(m))) d.links.set(String(l.id), { ...l, pinnedAt: at, updatedAt: at });
+  }
+}
+
 function withChecklist(t: Task, list: ChecklistItem[]): Task {
   return { ...t, checklist: [...list].sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0)) };
 }
@@ -333,6 +368,7 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
         const t = task(ref);
         if (!t || t.deletedAt) continue;
         setTask(d, changed(d, t, op.changes, at));
+        pinLinks(d, t, op.changes, at);
         addTags(d, op.changes.tags);
         if (op.type === 'task.update' && op.completeSubtasks && op.changes.status && TERMINAL.has(op.changes.status)) {
           for (const s of d.tasks.values()) {
@@ -588,11 +624,12 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
         next.startDate = null; next.endDate = null;
       }
       d.events.set(String(e.id), next);
+      followLinks(d, e.id, at, ctx);
       return;
     }
     case 'event.delete': {
       const e = find(d, d.events, op.ref);
-      if (e) d.events.set(String(e.id), { ...e, deletedAt: at, updatedAt: at });
+      if (e) { d.events.set(String(e.id), { ...e, deletedAt: at, updatedAt: at }); followLinks(d, e.id, at, ctx); }
       return;
     }
     case 'event.mark': {
@@ -613,6 +650,10 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       d.links.set(String(l.id), l);
       d.keys.set(op.key, String(l.id));
       if (ev && !ev.isAppointment) d.events.set(String(ev.id), { ...ev, isAppointment: true, updatedAt: at });
+      // dated from it now, as asked
+      const task = find(d, d.tasks, op.taskRef);
+      const want = op.apply && ev && ctx ? linkDates(l, ev, ctx.zone) : null;
+      if (task && want) setTask(d, changed(d, task, want as TaskChanges, at));
       return;
     }
     case 'link.update': {
@@ -630,9 +671,13 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       if (!l) return;
       if (op.action === 'unlink') { d.links.set(String(l.id), { ...l, deletedAt: at, updatedAt: at }); return; }
       const ev = find(d, d.events, l.eventId);
-      const t = ev ? eventTimes(ev) : { start: null, end: null };
-      d.links.set(String(l.id), { ...l, appliedStart: t.start, appliedEnd: t.end, appliedStatus: !ev || ev.deletedAt ? 'cancelled' : ev.status, decidedAt: at, updatedAt: at });
-      if (op.action === 'cancel') { const task = find(d, d.tasks, l.taskId); if (task && !TERMINAL.has(task.status)) setTask(d, { ...task, status: 'canceled', completedAt: at, updatedAt: at }); }
+      const task = find(d, d.tasks, l.taskId);
+      if (op.action === 'move' && task && ctx) {
+        const dec = decide({ ...l, onMove: 'auto' }, task, ev ?? null, ctx.zone);
+        if (dec.kind === 'move') setTask(d, changed(d, task, dec.changes as TaskChanges, at));
+      }
+      if (op.action === 'cancel' && task && !TERMINAL.has(task.status)) setTask(d, changed(d, task, { status: 'canceled' }, at));
+      linkSettled(d, l, ev, at, true);
       return;
     }
     case 'block.create': {

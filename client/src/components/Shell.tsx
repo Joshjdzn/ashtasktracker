@@ -280,7 +280,9 @@ function Frame() {
           <dt><kbd>x</kbd></dt><dd>Select (then change many at once)</dd>
           <dt><kbd>⌫</kbd></dt><dd>Move to the trash</dd>
           <dt><kbd>⌘Z</kbd></dt><dd>Undo</dd>
-          <dt><kbd>g</kbd> then <kbd>v</kbd> <kbd>t</kbd> <kbd>i</kbd> <kbd>u</kbd> <kbd>l</kbd> <kbd>a</kbd> <kbd>w</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>c</kbd> <kbd>r</kbd></dt><dd>Overview, Today, Inbox, Upcoming, Routines, All tasks, Waiting On, Projects, People, Communications, Archive</dd>
+          <dt><kbd>g</kbd> then <kbd>v</kbd> <kbd>t</kbd> <kbd>i</kbd> <kbd>u</kbd> <kbd>e</kbd> <kbd>l</kbd> <kbd>a</kbd> <kbd>w</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>c</kbd> <kbd>r</kbd></dt><dd>Overview, Today, Inbox, Upcoming, Calendar, Routines, All tasks, Waiting On, Projects, People, Communications, Archive</dd>
+          <dt>Calendar: <kbd>d</kbd> <kbd>w</kbd> <kbd>m</kbd> <kbd>a</kbd> <kbd>t</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Day, week, month, agenda, back to today, earlier and later</dd>
+          <dt><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move a time block by a quarter hour (with <kbd>Shift</kbd>, its end)</dd>
           <dt><kbd>[</kbd></dt><dd>Hide or show the sidebar</dd>
         </dl>
         <p className="dim small"><Keyboard aria-hidden className="ic-sm" /> Shortcuts don’t fire while you’re typing.</p>

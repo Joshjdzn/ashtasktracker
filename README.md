@@ -36,8 +36,11 @@ application with its own database.
     projects, your own fields, files, the weekly review, contact details and
     drafted follow-ups, project health thresholds, the whole commitment
     history.
-- **Phase 6 is in progress:** Google Calendar, calendar views,
-  appointment-linked tasks, time blocks and capacity.
+- **Phase 6 is built and awaiting your review:** the calendar (Day, Week,
+  Month, Agenda), appointments and the tasks tied to them, time blocks,
+  capacity with your own hours, calendar reminders, ICS subscriptions and a
+  private feed, and Google Calendar (*Beta* until its real-account check,
+  plan.md R34).
 - **Results:** per acceptance criterion in
   [docs/plan.md](docs/plan.md#phase-6-calendar-and-google),
   which also tracks everything deferred or still open (§4).

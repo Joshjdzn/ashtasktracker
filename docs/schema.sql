@@ -629,11 +629,13 @@ CREATE TABLE time_entries (
   task_id     bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   started_at  timestamptz NOT NULL DEFAULT now(),
   ended_at    timestamptz,
-  source      text NOT NULL DEFAULT 'timer' CHECK (source IN ('timer','manual')),
+  source      text NOT NULL DEFAULT 'timer' CHECK (source IN ('timer','manual','block')),
+  block_id    bigint,                          -- a done time block's entry (its foreign key is set with the calendar's tables, below)
   note        text NOT NULL DEFAULT '',
   CHECK (ended_at IS NULL OR ended_at >= started_at)
 );
 CREATE UNIQUE INDEX time_entries_one_running ON time_entries (user_id) WHERE ended_at IS NULL;   -- one timer at a time (Specular)
+CREATE UNIQUE INDEX time_entries_one_per_block ON time_entries (block_id) WHERE block_id IS NOT NULL;
 CREATE INDEX time_entries_task ON time_entries (task_id);
 CREATE INDEX time_entries_started ON time_entries (started_at);
 
@@ -650,119 +652,224 @@ CREATE TABLE progress_entries (
 CREATE INDEX progress_entries_task ON progress_entries (task_id, at);
 
 -- ── Calendar ───────────────────────────────────────────────────────────────
+-- As built in Phase 6 (migrations 012 and 013; ARCHITECTURE.md §11).
+-- Phase 6: calendars, events, appointment-linked tasks and time blocks
+-- (ARCHITECTURE.md §11, docs/plan.md Phase 6).
+--
+-- - calendar_accounts: a connected Google account. Its tokens are sealed
+--   (server/crypto/seal.ts) and never in a backup, so this table isn't either;
+--   reconnecting after a restore finds its calendars again by the account's
+--   email (calendars hold the email, not a reference).
+-- - oauth_states: a sign-in to Google in progress (its state and PKCE
+--   verifier), used once and kept ten minutes at most.
+-- - calendars: Google calendars you can choose to sync (selected), whether
+--   each is shown and counts as busy, the one Ash Tasks writes time blocks to
+--   (is_write_target), sync and push-channel bookkeeping; and local calendars
+--   (your appointments made here).
+-- - events: the mirror of the events in the calendars you sync (each instance
+--   of a recurring event its own row, with its series and original start),
+--   and appointments made here. An all-day event's end_date is the day after
+--   its last, as Google has it.
+-- - event_series: how far ahead each recurring series has been expanded.
+-- - task_event_links: a task tied to an appointment, timed relative to it
+--   (elapsed minutes, or local days and a time), which of its dates follow it,
+--   what happens when it moves or is cancelled, and the appointment's times as
+--   the task's dates were last set from (applied_*): a difference is a change
+--   to apply or ask about, exactly once.
+-- - time_blocks: time reserved for a task (several per task, never a copy of
+--   it), and its state in the Ash Tasks calendar. A block marked done can add
+--   its length to the task's recorded time: that entry names the block
+--   (time_entries.block_id, source 'block'), so it's made once and goes if
+--   the block is no longer done.
 
 CREATE TABLE calendar_accounts (
-  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id               bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id                    bigserial PRIMARY KEY,
-  provider              text NOT NULL CHECK (provider IN ('google')),
+  provider              text NOT NULL DEFAULT 'google' CHECK (provider IN ('google')),
   account_email         text NOT NULL,
   refresh_token_sealed  text,
   access_token_sealed   text,
   access_expires_at     timestamptz,
   scopes                text[] NOT NULL DEFAULT '{}',
-  status                text NOT NULL DEFAULT 'connected'
-                        CHECK (status IN ('connected','needs_reauth','error','disconnected')),
+  status                text NOT NULL DEFAULT 'connected' CHECK (status IN ('connected','needs_reauth','error','disconnected')),
   last_error            text,
   last_error_at         timestamptz,
+  failures              integer NOT NULL DEFAULT 0,
+  next_attempt_at       timestamptz,
+  listed_at             timestamptz,
   created_at            timestamptz NOT NULL DEFAULT now(),
   updated_at            timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, provider, account_email)
 );
+CREATE TRIGGER calendar_accounts_touch BEFORE UPDATE ON calendar_accounts FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
+CREATE TABLE oauth_states (
+  state_hash       text PRIMARY KEY,
+  user_id          bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  verifier_sealed  text NOT NULL,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  used_at          timestamptz
+);
 
 CREATE TABLE calendars (
-  id                  bigserial PRIMARY KEY,
-  user_id             bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  account_id          bigint REFERENCES calendar_accounts(id) ON DELETE CASCADE,   -- null for local / ICS
-  source              text NOT NULL CHECK (source IN ('google','local','ics')),
-  external_id         text,                       -- Google calendar id
-  ics_url_sealed      text,                       -- ICS subscriptions (URLs often carry secrets)
-  name                text NOT NULL,
-  color               text,
-  tz                  text,
-  access_role         text,                       -- Google: owner / writer / reader / freeBusyReader
-  shown               boolean NOT NULL DEFAULT true,
-  counts_as_busy      boolean NOT NULL DEFAULT true,
-  is_write_target     boolean NOT NULL DEFAULT false,   -- where time blocks are written
-  sync_token          text,
-  last_synced_at      timestamptz,
-  last_full_sync_at   timestamptz,
-  watch_channel_id    uuid,
-  watch_resource_id   text,
-  watch_expires_at    timestamptz,
-  created_at          timestamptz NOT NULL DEFAULT now(),
-  updated_at          timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (account_id, external_id),
-  CHECK (source <> 'google' OR (account_id IS NOT NULL AND external_id IS NOT NULL)),
-  CHECK (source <> 'ics' OR ics_url_sealed IS NOT NULL)
+  id                 bigserial PRIMARY KEY,
+  user_id            bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_key         uuid,
+  source             text NOT NULL CHECK (source IN ('google','local','ics')),
+  account_email      text,
+  external_id        text,
+  name               text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+  color              text,
+  tz                 text,
+  access_role        text,
+  selected           boolean NOT NULL DEFAULT false,
+  shown              boolean NOT NULL DEFAULT true,
+  counts_as_busy     boolean NOT NULL DEFAULT true,
+  is_write_target    boolean NOT NULL DEFAULT false,
+  sync_token         text,
+  synced_at          timestamptz,
+  full_synced_at     timestamptz,
+  sync_error         text,
+  dirty_at           timestamptz,
+  watch_channel_id   uuid,
+  watch_token_hash   text,
+  watch_resource_id  text,
+  watch_expires_at   timestamptz,
+  ics_url_sealed     text,
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  updated_at         timestamptz NOT NULL DEFAULT now(),
+  deleted_at         timestamptz,
+  UNIQUE (user_id, client_key),
+  CHECK (source <> 'google' OR (account_email IS NOT NULL AND external_id IS NOT NULL))
 );
-CREATE UNIQUE INDEX calendars_one_write_target ON calendars (user_id) WHERE is_write_target;
+CREATE UNIQUE INDEX calendars_google ON calendars (user_id, account_email, external_id) WHERE source = 'google';
+CREATE UNIQUE INDEX calendars_one_write_target ON calendars (user_id) WHERE is_write_target AND deleted_at IS NULL;
+CREATE INDEX calendars_sync ON calendars (user_id, updated_at);
+CREATE INDEX calendars_watch ON calendars (watch_channel_id) WHERE watch_channel_id IS NOT NULL;
+CREATE TRIGGER calendars_touch BEFORE UPDATE ON calendars FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 CREATE TABLE events (
   id                  bigserial PRIMARY KEY,
+  user_id             bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   calendar_id         bigint NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
-  external_id         text,                       -- Google event id (an instance id for recurring instances)
+  client_key          uuid,
+  external_id         text,
   ical_uid            text,
-  recurring_event_id  text,                       -- the series this instance belongs to
-  original_start      timestamptz,                -- the instance's slot in its series
+  recurring_event_id  text,
+  original_start      text,
   etag                text,
-  title               text NOT NULL DEFAULT '',
-  description         text NOT NULL DEFAULT '',
-  location            text NOT NULL DEFAULT '',
+  title               text NOT NULL DEFAULT '' CHECK (length(title) <= 1000),
+  description         text NOT NULL DEFAULT '' CHECK (length(description) <= 20000),
+  location            text NOT NULL DEFAULT '' CHECK (length(location) <= 1000),
   all_day             boolean NOT NULL DEFAULT false,
   start_at            timestamptz,
   end_at              timestamptz,
-  start_date          date,                       -- all-day: first day
-  end_date            date,                       -- all-day: day after the last (Google's exclusive end)
+  start_date          date,
+  end_date            date,
   tz                  text,
   status              text NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed','tentative','cancelled')),
   transparency        text NOT NULL DEFAULT 'opaque' CHECK (transparency IN ('opaque','transparent')),
-  attendees           jsonb NOT NULL DEFAULT '[]',
+  is_appointment      boolean NOT NULL DEFAULT false,
+  block_key           uuid,
   html_link           text,
-  source_task_id      bigint REFERENCES tasks(id) ON DELETE SET NULL,   -- a time block this app wrote
   remote_updated_at   timestamptz,
   created_at          timestamptz NOT NULL DEFAULT now(),
   updated_at          timestamptz NOT NULL DEFAULT now(),
   deleted_at          timestamptz,
   UNIQUE (calendar_id, external_id),
-  CHECK ((all_day AND start_date IS NOT NULL AND end_date IS NOT NULL)
+  UNIQUE (user_id, client_key),
+  CHECK ((all_day AND start_date IS NOT NULL AND end_date IS NOT NULL AND end_date > start_date)
       OR (NOT all_day AND start_at IS NOT NULL AND end_at IS NOT NULL AND end_at >= start_at))
 );
-CREATE INDEX events_timed ON events (start_at) WHERE deleted_at IS NULL AND NOT all_day;
-CREATE INDEX events_all_day ON events (start_date) WHERE deleted_at IS NULL AND all_day;
+CREATE INDEX events_timed ON events (user_id, start_at) WHERE deleted_at IS NULL AND NOT all_day;
+CREATE INDEX events_all_day ON events (user_id, start_date) WHERE deleted_at IS NULL AND all_day;
 CREATE INDEX events_series ON events (calendar_id, recurring_event_id) WHERE recurring_event_id IS NOT NULL;
+CREATE INDEX events_uid ON events (user_id, ical_uid) WHERE ical_uid IS NOT NULL;
+CREATE INDEX events_sync ON events (user_id, updated_at);
 CREATE TRIGGER events_touch BEFORE UPDATE ON events FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
--- Every time or status change sync sees, so relative tasks move exactly once per change.
-CREATE TABLE event_changes (
-  id            bigserial PRIMARY KEY,
-  event_id      bigint NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  seen_at       timestamptz NOT NULL DEFAULT now(),
-  old_start     timestamptz,
-  new_start     timestamptz,
-  old_end       timestamptz,
-  new_end       timestamptz,
-  old_status    text,
-  new_status    text,
-  processed_at  timestamptz
+CREATE TABLE event_series (
+  calendar_id     bigint NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+  series_id       text NOT NULL,
+  expanded_until  timestamptz NOT NULL,
+  PRIMARY KEY (calendar_id, series_id)
 );
-CREATE INDEX event_changes_pending ON event_changes (seen_at) WHERE processed_at IS NULL;
 
 CREATE TABLE task_event_links (
-  id           bigserial PRIMARY KEY,
-  task_id      bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-  event_id     bigint NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  relation     text NOT NULL CHECK (relation IN ('prep','followup','during','block','related')),
-  anchor       text NOT NULL DEFAULT 'start' CHECK (anchor IN ('start','end')),
-  offset_min   integer,                          -- e.g. -720 = 12 h before the start; null = no relative timing
-  moves        text[] NOT NULL DEFAULT '{scheduled}'
-               CHECK (moves <@ ARRAY['scheduled','deadline','available']::text[]),
-  on_move      text NOT NULL DEFAULT 'ask' CHECK (on_move IN ('auto','ask','never')),
-  on_cancel    text NOT NULL DEFAULT 'ask' CHECK (on_cancel IN ('ask','cancel','keep','unlink')),
-  pinned_at    timestamptz,                     -- set by a manual reschedule: sync never moves it again
-  created_at   timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (task_id, event_id, relation)
+  id             bigserial PRIMARY KEY,
+  client_key     uuid,
+  task_id        bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  event_id       bigint NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  relation       text NOT NULL DEFAULT 'prep' CHECK (relation IN ('prep','followup','during','related')),
+  anchor         text NOT NULL DEFAULT 'start' CHECK (anchor IN ('start','end')),
+  offset_kind    text NOT NULL DEFAULT 'none' CHECK (offset_kind IN ('none','elapsed','local')),
+  offset_min     integer CHECK (offset_min BETWEEN -525600 AND 525600),
+  offset_days    integer CHECK (offset_days BETWEEN -366 AND 366),
+  offset_time    time,
+  moves          text[] NOT NULL DEFAULT '{scheduled}' CHECK (moves <@ ARRAY['scheduled','deadline','available']::text[]),
+  on_move        text NOT NULL DEFAULT 'ask' CHECK (on_move IN ('auto','ask','never')),
+  on_cancel      text NOT NULL DEFAULT 'ask' CHECK (on_cancel IN ('ask','cancel','keep','unlink')),
+  applied_start  timestamptz,
+  applied_end    timestamptz,
+  applied_status text,
+  pinned_at      timestamptz,
+  decided_at     timestamptz,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now(),
+  deleted_at     timestamptz,
+  CHECK (offset_kind <> 'elapsed' OR offset_min IS NOT NULL),
+  CHECK (offset_kind <> 'local' OR offset_days IS NOT NULL)
 );
+CREATE UNIQUE INDEX task_event_links_one ON task_event_links (task_id, event_id, relation) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX task_event_links_key ON task_event_links (task_id, client_key) WHERE client_key IS NOT NULL;
 CREATE INDEX task_event_links_event ON task_event_links (event_id);
+CREATE INDEX task_event_links_sync ON task_event_links (updated_at);
+CREATE TRIGGER task_event_links_touch BEFORE UPDATE ON task_event_links FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
+CREATE TABLE time_blocks (
+  id               bigserial PRIMARY KEY,
+  user_id          bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_key       uuid,
+  task_id          bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  start_at         timestamptz NOT NULL,
+  end_at           timestamptz NOT NULL,
+  done_at          timestamptz,
+  remote_state     text NOT NULL DEFAULT 'none' CHECK (remote_state IN ('none','pending','synced','failed','conflict')),
+  remote_id        text,
+  remote_etag      text,
+  remote_start     timestamptz,
+  remote_end       timestamptz,
+  remote_error     text,
+  attempts         integer NOT NULL DEFAULT 0,
+  next_attempt_at  timestamptz,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  deleted_at       timestamptz,
+  UNIQUE (user_id, client_key),
+  CHECK (end_at > start_at)
+);
+CREATE INDEX time_blocks_task ON time_blocks (task_id);
+CREATE INDEX time_blocks_when ON time_blocks (user_id, start_at) WHERE deleted_at IS NULL;
+CREATE INDEX time_blocks_push ON time_blocks (next_attempt_at) WHERE remote_state = 'pending';
+CREATE INDEX time_blocks_sync ON time_blocks (user_id, updated_at);
+CREATE TRIGGER time_blocks_touch BEFORE UPDATE ON time_blocks FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
+-- a done block's time, recorded once on its task (removing the block keeps it; "not done" takes it back)
+ALTER TABLE time_entries ADD CONSTRAINT time_entries_block_fk FOREIGN KEY (block_id) REFERENCES time_blocks(id) ON DELETE CASCADE;
+
+-- Phase 6: your private calendar feed (an ICS address other calendar apps
+-- subscribe to). Only a hash of its secret is kept: the address is shown when
+-- it's made, and making a new one turns the old one off. Not in backups (a
+-- restore never brings back an address you turned off).
+--
+-- Subscriptions to other calendars' ICS addresses use calendars (source 'ics',
+-- the address sealed in ics_url_sealed, migration 012) and events.
+CREATE TABLE calendar_feeds (
+  user_id       bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token_hash    text NOT NULL UNIQUE,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  last_used_at  timestamptz
+);
 
 -- ── Notifications ──────────────────────────────────────────────────────────
 -- As built in Phase 3 (migration 008; ARCHITECTURE.md §12). A notification is

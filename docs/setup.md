@@ -1,7 +1,8 @@
 # Setting up Ash Tasks: what only you can do
 
 What to configure outside the code, in the order you'll need it, and the
-real-world checks that close Phase 3's open criteria (plan.md R15, R17, R18).
+real-world checks that close the open criteria (plan.md R1, R15, R17, R18,
+R29 and, for Google Calendar, R34).
 Record each check in the table at the end. An integration is called working
 only once its check has passed.
 
@@ -20,6 +21,10 @@ only once its check has passed.
    | `PUBLIC_URL` | the address you'll use, e.g. `https://tasks.example.com` |
    | `JOBS` | leave unset (on). Reminders, routines and backups need it. |
    | `BACKUP_S3_*` | your bucket (plan.md §2 #2), for R1 |
+   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | your Google OAuth client, for Google Calendar (§6) |
+
+   Never set `GOOGLE_BASE_URL` here: it points Google's addresses at the
+   tests' stand-in, and the app refuses to start with it in production.
 
    Ash Tasks keeps off-site snapshots for `BACKUP_OFFSITE_RETENTION_DAYS`
    (90 by default) and removes older ones and the attachment files nothing
@@ -96,9 +101,121 @@ Once Ash Tasks is installed (§2), it appears in the **Share** menu of other
 apps. The first line opens in quick add; the rest and the link go in the
 task's notes. Check the title, then press Enter.
 
-## 6. Record the checks
+## 6. Google Calendar (Google Cloud)
 
-Copy this into the Phase 3 PR (or a comment), filled in:
+What you'll make: a Google Cloud project with the Calendar API turned on, a
+consent screen, and an OAuth client for a web application whose redirect
+address is your Ash Tasks address. It takes about fifteen minutes. Nothing
+here costs money: the Calendar API has no charge, and no billing account is
+needed. Google renames these screens now and then; the names below were
+current in late 2026, and older consoles call the consent screen "OAuth
+consent screen" under *APIs & Services*.
+
+**Before you start:** Ash Tasks deployed at its address over HTTPS, with
+`PUBLIC_URL` set to it (§1), e.g. `https://tasks.example.com`. Google sends
+you back to `PUBLIC_URL` + `/api/google/callback`, and pushes changes to
+`PUBLIC_URL` + `/hooks/google/calendar`.
+
+1. **A project.** Go to [console.cloud.google.com](https://console.cloud.google.com),
+   open the project picker at the top, *New project*, name it `Ash Tasks`,
+   *Create*, and make sure it's the selected project.
+2. **The Calendar API.** *APIs & Services → Library*, search for *Google
+   Calendar API*, open it, *Enable*.
+3. **The consent screen** (*Google Auth Platform*, or *APIs & Services → OAuth
+   consent screen*):
+   - *Branding:* app name `Ash Tasks`, your email as the support and developer
+     contact. Under *Authorized domains*, add your domain (for
+     `https://tasks.example.com`, add `example.com`). Logo and links can stay
+     empty.
+   - *Audience:* **External** (an ordinary Google account can only choose
+     External; a Google Workspace account may choose Internal, which keeps it
+     to your organisation).
+   - *Data access* (scopes): *Add or remove scopes*, then paste these three
+     under *Manually add scopes*, and save:
+     ```
+     https://www.googleapis.com/auth/calendar.calendarlist.readonly
+     https://www.googleapis.com/auth/calendar.events.readonly
+     https://www.googleapis.com/auth/calendar.app.created
+     ```
+     They let Ash Tasks see your list of calendars, read their events, and
+     manage only calendars it makes itself (its *Ash Tasks* calendar). It
+     never asks for permission to change your other calendars or events. If
+     the console offers to add others, don't.
+   - *Publishing status:* while it says **Testing**, add your Google address
+     under *Test users*, or Google won't let you sign in. Testing is fine for a
+     first try, but **Google expires the connection after 7 days in Testing**,
+     so for daily use choose *Publish app* (**In production**). Ash Tasks isn't
+     verified by Google, so when you connect, Google shows *Google hasn't
+     verified this app*: choose *Advanced*, then *Go to Ash Tasks*. That's
+     expected for an app only you use; verification is needed only if others
+     will sign in.
+4. **The OAuth client.** *Clients* (or *APIs & Services → Credentials*),
+   *Create client* / *Create credentials → OAuth client ID*:
+   - Application type: **Web application**; name: `Ash Tasks`.
+   - *Authorized redirect URIs:* `https://tasks.example.com/api/google/callback`,
+     with your own address: exactly `PUBLIC_URL` followed by
+     `/api/google/callback`, no trailing slash. *Authorized JavaScript origins*
+     can stay empty.
+   - *Create*, then copy the **Client ID** (it ends in
+     `.apps.googleusercontent.com`) and the **Client secret**. Keep the secret
+     in your password manager.
+5. **Ash Tasks.** In Railway set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+   to those two values and redeploy. If either is missing or the ID doesn't look
+   like a Google client ID, the service won't start and its log says which.
+6. **Connect.** In Ash Tasks: *Settings → Calendar → Connect Google Calendar*.
+   Enter a code from your authenticator app, sign in at Google, and leave all
+   three permissions ticked. You come back to *Google Calendar is connected*;
+   your main calendar is synced, and Ash Tasks has made a calendar called
+   *Ash Tasks* in your Google Calendar for time blocks. Choose any other
+   calendars to sync (and which count as busy), then *Update now*.
+7. **Push updates.** With an HTTPS address, Ash Tasks asks Google to tell it
+   when a calendar changes, so your edits arrive within a minute or two. If
+   Google refuses (the address isn't reachable from the internet, or its
+   certificate isn't valid), the calendar's row in Settings says *Push updates
+   aren't on*, and Ash Tasks checks every 10 minutes instead.
+
+**Taking access back:** *Settings → Calendar → Disconnect* revokes it at
+Google and deletes the keys here. You can also remove it from your Google
+account ([myaccount.google.com/permissions](https://myaccount.google.com/permissions));
+Ash Tasks then shows *Reconnect* within a sync. The *Ash Tasks* calendar stays
+in Google Calendar until you delete it there.
+
+**If something goes wrong**
+
+| You see | Why, and what to do |
+|---|---|
+| Google says `redirect_uri_mismatch` | The redirect URI in the OAuth client isn't exactly `PUBLIC_URL` + `/api/google/callback` (check https, the domain, no trailing slash). |
+| Google says access is blocked, or `access_denied` | In Testing, your address isn't a test user. Add it, or publish the app. |
+| *Google didn't give the access Ash Tasks needs* | A permission was unticked at Google. Connect again and leave all three ticked. |
+| *Reconnect Google Calendar* about a week after connecting | The consent screen is still in Testing (7-day expiry). Publish it, then connect again: nothing is duplicated. |
+| *Google refused: …accessNotConfigured…* | The Calendar API isn't enabled in this project (step 2). |
+| *Google Calendar isn't set up on this server yet* | `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` isn't set on the running service. |
+
+**The real-account checklist (R34).** Until each line below has passed and
+been recorded (§7), Google Calendar stays labelled *Beta*:
+
+1. Connect and choose calendars; for 30 days, the events here match Google's
+   for those calendars (spot-check a week each time you look).
+2. An edit in Google arrives within 2 minutes with push, and within 10 with
+   polling (try with `PUBLIC_URL` unset on a copy, or note the time without push).
+3. Moving one repeat of a weekly event in Google moves only the tasks tied to
+   that repeat.
+4. A task set to *ask* asks once per move (one question, one notice).
+5. Time blocks round-trip: made here (appears in the *Ash Tasks* calendar),
+   moved here (moves there), moved in Google (moves here), deleted in Google
+   (gone here, the task stays).
+6. Removing Ash Tasks' access in your Google account shows *Reconnect* within
+   one sync, and connecting again carries on without duplicates.
+7. With the service stopped for two hours while you change things in Google,
+   starting it again catches up without duplicates.
+8. A forced full resync keeps every task's link. In Railway's database
+   console run `UPDATE calendars SET sync_token = NULL, dirty_at = now() WHERE source = 'google';`
+   (the next sync lists everything again, the same path Google's *410* takes),
+   then check the tasks tied to appointments still show them.
+
+## 7. Record the checks
+
+Copy this into a PR comment (or keep it with your notes), filled in:
 
 | Check (plan.md) | Device / browser | Date | Result |
 |---|---|---|---|
@@ -110,3 +227,4 @@ Copy this into the Phase 3 PR (or a comment), filled in:
 | R17: the Shortcut adds a task from the share sheet; after revoking the token it's refused | iPhone | | |
 | R18: a test reaches the Discord channel; deleting the webhook shows *Discord stopped accepting messages* in the app | Discord | | |
 | R1: an off-site backup is uploaded, downloaded, decrypted and restored | Settings → Backups | | |
+| R34 #1–#8: Google Calendar's real-account checklist (§6), one row each | Your Google account | | |

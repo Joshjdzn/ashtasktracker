@@ -209,8 +209,10 @@ Today. It's a set of widgets, each a short summary with a way in:
 
 Arrange them (move up or down), hide the ones you don't use and bring them
 back. The layout follows you to your other devices. A widget with nothing to
-say says so in one quiet line. Appointments join it with the calendar
-(Phase 6), and the week's load against capacity with capacity planning.
+say says so in one quiet line. *Coming up* lists your appointments, and
+*This week's time* shows each day's load against your free time (Phase 6).
+Today has *On your calendar*: what's booked, the day's time, flags, and
+preparation due in the next three days.
 
 ### 5.5 Focus
 
@@ -481,15 +483,29 @@ when you need it.
 
 ## 11. Calendar and appointment-relative tasks
 
-- Day, week and month views of events, time blocks, timed tasks, deadlines and
-  routine occurrences, each layer switchable. Drag an unscheduled task onto the
-  grid to block time, and drag or resize to change it.
-- **Google Calendar:** reads the calendars you select. Writes only to its own
-  **Ash Tasks** calendar (time blocks), by default. Editing real appointments
-  is a separate opt-in.
-- **Appointment-relative tasks:** link a task to an event as *prep*,
-  *follow-up*, *during* or *related*, with an offset ("12 h before", "the evening
-  before at 8 PM", "1 day after"). Each link has its own behaviour:
+- **Day, Week, Month and Agenda** (Phase 6). Seven kinds of thing, each with
+  its own colour and shape, each can be hidden: events from your calendars,
+  appointments (made here, or an event a task is tied to or you marked),
+  scheduled tasks, deadlines, time blocks, routines, and prep and follow-ups.
+  Each calendar can be shown or hidden. On a computer, Day and Week are time
+  grids: drag across empty time to block it for a task or make an appointment,
+  drag a block to move it, drag its edge to resize it, or Alt+↑/↓. On a phone,
+  Day has the week above it, Week is a list of days with each day's free time,
+  and Month is a compact month with dots (tap a day to see it). Every change
+  can also be made in its sheet. A device keeps events from a month back to
+  six months ahead offline; further out is fetched while you're online.
+- **Google Calendar** (Beta until checked with a real account): reads the
+  calendars you choose, and writes only to its own **Ash Tasks** calendar (time
+  blocks). It can't change your other calendars or events (it never asks for
+  that permission). Changes in Google arrive within minutes; it says when it
+  last updated and when it'll try again, and asks you to reconnect if Google
+  stops accepting it.
+- **Appointment-relative tasks:** link a task to an event as *before it*,
+  *after it*, *during it* or *related*, timed either by elapsed time ("30 min
+  before", "1 h after it ends") or by your calendar's days ("2 days before",
+  "the next day at 9 AM"). Four quick choices cover the usual cases (2 days
+  before, 30 min before, 1 h after it ends, the next day). Each link has its
+  own behaviour:
 
 | Setting | Choices | Default |
 |---|---|---|
@@ -498,11 +514,23 @@ when you need it.
 | When it's cancelled | **ask me** · **cancel the task** · **keep the task** · **unlink** | ask me |
 | Completed, in progress, or rescheduled by hand | never moved (a manual reschedule pins it) | fixed |
 
-  Defaults are set in Settings, can come from a template ("Doctor visit"),
-  and can be changed per link.
-- **Conflicts and workload:** blocks overlapping busy events, blocks outside
-  working hours, and days over capacity are flagged, never blocked.
-- **ICS:** an export feed for Apple or Google Calendar, and read-only ICS subscriptions.
+  Each link's choices can be changed in the appointment's sheet. When an
+  appointment moves or is cancelled and a link asks, the question waits on
+  the Calendar and Today; a change from Google also sends one notice.
+- **Time blocks:** time set aside for a task (the task isn't copied); several
+  per task. Marking one done can add its length to the task's time spent (the
+  task stays open); removing one leaves the task, and keeps time already
+  recorded. Changed here and in Google at once, it's a conflict you settle.
+- **Capacity:** your hours, a buffer around busy events, and protected time
+  (Settings → Calendar). Each day shows its free time, blocked time (known)
+  and estimated time apart; a task with no estimate is counted and named,
+  never given a length. Today counts from now. Overlaps, blocks outside your
+  hours and days over capacity are flagged, never blocked; moves and open
+  slots are offered, and happen only when you press them.
+- **ICS:** a private address for Apple Calendar, Outlook or Google to subscribe
+  to (your tasks with a day, deadlines, blocks and appointments made here; a
+  new address turns the old off), and read-only subscriptions to other
+  calendars' ICS addresses, refreshed hourly.
 
 ## 12. Reviews
 
@@ -541,8 +569,10 @@ undone):
 10. **Next week's priorities:** up to five, shown at the top of Today all week
 11. *"Anything else on your mind?"* (one line each, into the Inbox)
 
-Next week's appointments and load against capacity join step 4 with the
-calendar (Phase 6), and suggestions waiting with Phase 7 (plan.md R31).
+*Next week on your calendar* (after step 4, when next week has something):
+each day's appointments and load, flags, and the week's preparation (Phase 6).
+The end of the day shows tomorrow's calendar and what's still to prepare.
+Suggestions waiting join with Phase 7 (plan.md R31).
 
 ## 13. Navigation, views and search
 
@@ -618,8 +648,10 @@ Built in Phase 3 (how it works: ARCHITECTURE.md §12).
   on a device (same tag), but Discord can't de-duplicate, so it's never
   promised exactly once.
 - **Not built:** a daily cap with overflow to a digest (bundling and quiet
-  hours cover it so far; see plan.md R16), and calendar-change and suggestion
-  notifications (Phases 6 and 7).
+  hours cover it so far; see plan.md R16), and suggestion notifications
+  (Phase 7). Calendar reminders (before each appointment, and when a block
+  starts if you ask) and appointment-change notices arrive as reminders
+  (Phase 6).
 
 ## 15. Insights (never a grade)
 

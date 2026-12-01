@@ -67,7 +67,7 @@ function GoogleSection() {
   const google = liveCalendars(data).filter((c) => c.source === 'google').sort((a, b) => Number(b.isWriteTarget) - Number(a.isWriteTarget) || Number(b.selected) - Number(a.selected) || a.name.localeCompare(b.name));
 
   return (
-    <Panel title={<>Google Calendar <span className="chip yellow cal-chip">Beta</span></>} sub={g ? g.accountEmail : 'Not connected'}>
+    <Panel label="Google Calendar" title={<>Google Calendar <span className="chip yellow cal-chip">Beta</span></>} sub={g ? g.accountEmail : 'Not connected'}>
       <div className="stack s3">
         <p className="cal-help">Beta: checked against a stand-in that behaves as Google documents, not yet against a real Google account.</p>
         {notice && <div className={`cal-notice ${notice.ok ? 'ok' : 'warn'}`} role="status">{notice.ok ? <CheckCircle2 aria-hidden /> : <AlertTriangle aria-hidden />}<div><p>{notice.text}</p></div></div>}

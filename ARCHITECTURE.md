@@ -110,6 +110,10 @@ shared/                 domain rules for both sides (no imports from server/ or 
   review/weekly.ts      the weekly review's content and steps (derived; it changes nothing)
   people/               dates.ts (important dates as routines: the yearly rule, the prep's flex window, 'day' reminders),
                         contact.ts (a drafted follow-up, and links that open it in your own app)
+  calendar/             model.ts (calendars, events, links, blocks; your hours; what the calendar shows; op fields),
+                        links.ts (a link's dates from its appointment, elapsed or local; moved or cancelled; decide();
+                        the questions), capacity.ts (a day's free, known and estimated time, flags, suggested moves, open
+                        slots), view.ts (what each view draws and where: items, a day's columns, ranges), keys.ts
   notify.ts             notification settings (zod, defaults), a task's or routine's own reminders, quiet hours
   outbox-seal.ts        sealing changes left on a device after the server signs it out (WebCrypto; §8)
   search/fuzzy.ts       trigram similarity, like pg_trgm, for search on the device
@@ -132,6 +136,11 @@ server/
   people/               handlers.ts (notes, Nudge, area reviews), notes.ts (making a note; "Replied" on a finished reply)
   projects/             handlers.ts (custom field, template, review and attachment ops), instantiate.ts (a planned project
                         made exactly once, from a template or a recurring routine)
+  calendar/             load.ts (calendars, events, links, blocks as the API sends them; the device's window; undo specs),
+                        handlers.ts (event, link, block and calendar ops), propagate.ts (tasks follow a changed appointment),
+                        google.ts (the API client: tokens kept fresh and sealed, failures as kinds), sync.ts (incremental sync,
+                        repeats, blocks coming back, push channels, the follow-up and its one notice), push.ts (blocks out,
+                        If-Match, found by marker before made), ics.ts (reading ICS, safe fetching, subscriptions, your feed)
   notify/               engine.ts (planUser, dispatchUser, notifyUser: §12), webpush.ts (RFC 8291 encryption,
                         RFC 8292 VAPID, the push-service allowlist), discord.ts, settings.ts (load and save, sealed webhook)
   activity/             record.ts (history in batches, diff), undo.ts (writeWithHistory, conflict-safe undoBatch; EntitySpec)
@@ -150,7 +159,9 @@ server/
                         outbox/unseal), tokens.ts, backups.ts, data.ts (ops, sync, search, history, a routine's history,
                         archive, capture, a project's history, everything finished with a person, the commitment
                         history a page at a time), notify.ts (history, read, act, settings, Discord, push subscriptions,
-                        test), attachments.ts (upload, and serving a file only to you: §13)
+                        test), attachments.ts (upload, and serving a file only to you: §13), google.ts (connect,
+                        callback, sync now, disconnect, the push address), calendar.ts (events further out, your feed,
+                        subscriptions)
 client/
   index.html, public/   manifest, icons
   sw.js                 the service worker template (precache, offline pages, push, notification buttons, a replaced
@@ -162,6 +173,8 @@ client/
   src/notify.ts         push on this device (can it, turn it on and off), useNotifications
   src/install.ts        the browser's install prompt (kept from page load), standalone and iPhone checks
   src/share.ts          what another app shared → a quick add line and notes
+  src/calendar/         use.ts (items for a range, events further out while online, capacity, questions), text.ts (how a
+                        link's timing reads, the quick timings, an item's time)
   src/store/            local.ts (the device's copy and what an op does to it, routine ops included; pure),
                         store.ts (outbox, sync, tabs), react.tsx (StoreProvider, useData, useDay, useFilterCtx),
                         actions.ts (every user action), select.ts (cached lists and indexes), routines.ts (useAgenda,
@@ -173,19 +186,25 @@ client/
                         Nudge (the follow-up dialog, with a drafted message), Commitments (ledger rows), ProjectViews
                         (List, Board or Timeline, filters, saved views), Board, Timeline, ProjectSettings (health
                         thresholds, save as a template), FieldValues (fields and a span on a task), Attachments,
-                        Questions (an *ask* routine's questions)
+                        Questions (an *ask* routine's questions), CalendarSheets (an appointment and its tasks, a block,
+                        something new at a time, the link editor, questions about changed appointments, a day's capacity),
+                        TaskCalendar (a task's appointments and blocks), DayCalendar (the calendar in Today, the reviews
+                        and the Overview)
   src/pages/            SignIn, Today, Inbox, Upcoming, Tasks (and saved views), Projects, Areas, People, Archive,
                         Settings (profile, navigation, security, devices, this device, tokens, backups, notifications),
                         WhatsNew, Routines (list, a routine, Away Mode), RoutineEditor, Communications, Overview,
                         Review (end of day), Waiting (Waiting On), Focus, Notifications (history), NotifySettings,
                         Share, Commitments (the ledger), Templates (list, a template, make a project), FieldSettings
-                        (your fields, project health), WeeklyReview; People (the person hub), Projects and Areas were
+                        (your fields, project health), WeeklyReview, Calendar (Day, Week, Month, Agenda), CalendarSettings
+                        (Google, subscriptions, your hours, reminders, your feed); People (the person hub), Projects and Areas were
                         rebuilt in Phase 4; every page after Phase 1's (and People, Areas, the Board and the Timeline)
                         loads as its own chunk (React.lazy), precached (D26)
-  src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens)
+  src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens), calendar.css (loaded
+                        with the calendar's chunks)
 test/                   vitest: unit and API suites (PGlite, or real PostgreSQL with TEST_DATABASE_URL); fixtures/
 e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks, security, routines, phase3,
-                        settle-in, studio, workday) and phone (phone, workday) specs, on the production build; helpers.ts
+                        settle-in, studio, workday, calendar, google) and phone (phone, workday) specs, on the production
+                        build; helpers.ts; fake-google-server.ts (the stand-in for Google the specs use)
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
@@ -235,8 +254,8 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 
 ## 7. Data
 
-The full target model is [docs/schema.sql](docs/schema.sql): 53 tables,
-validated by [docs/schema-checks.sql](docs/schema-checks.sql) (60 checks, all
+The full target model is [docs/schema.sql](docs/schema.sql): 56 tables,
+validated by [docs/schema-checks.sql](docs/schema-checks.sql) (61 checks, all
 passing on Postgres 16) plus a two-session race showing dependency cycles are
 refused even under concurrency. Each phase moves its tables into
 `server/db/migrations/`. The migrations are the truth for what exists.
@@ -258,7 +277,8 @@ refused even under concurrency. Each phase moves its tables into
 | **Custom fields**: definitions in `custom_fields`, values in `task_field_values (task_id, field_id, value jsonb)` | A value belongs to its task: it syncs, records history and is backed up with it. Each type is checked by `shared/fields.ts` on both sides, so filters and sorts behave the same on the device and the server (D45) |
 | **Spans of work** (`tasks.start_date`, `end_date`, `CHECK end ≥ start`) | Only you set them; the Timeline draws a bar only from these (D44) |
 | **Review progress** (`reviews`, one row per kind and week) | The weekly review resumes on another device; its content is derived each time (D50) |
-| **Appointment links** with `moves[]`, `on_move`, `on_cancel`, `pinned_at` | Configurable relative behaviour (product.md §11) |
+| **Appointment links** with an offset (`none`, `elapsed` minutes, or `local` days and a time), `moves[]`, `on_move`, `on_cancel`, `pinned_at`, and `applied_start/end/status` (the appointment as the task was last set from it) | Configurable relative behaviour (product.md §11); a change is the difference between the event and `applied_*`, so there's no change queue to process, and a question is derived, never stored (D57) |
+| **Time blocks** (`time_blocks`): a task, a start and an end, `done_at`, and the copy in Google (`remote_*`) | Time set aside without copying the task; several per task; a done block can record its time once (`time_entries.block_id`) (D60) |
 | **Integrity in the database**: cycle triggers (serialised by advisory locks), shape CHECKs, partial unique indexes | Holds whichever code path writes |
 | **Fractional-index `rank` keys** | Reorder by writing one row |
 | **Full-text search + `pg_trgm`** | Typo-tolerant search and duplicate detection without another service |
@@ -268,7 +288,8 @@ refused even under concurrency. Each phase moves its tables into
 `request_keys` (any replayed POST answers with its first response) ·
 occurrence keys · notification and suggestion dedupe keys ·
 `automation_runs (automation, subject)` · `job_runs (job, run_key)` ·
-`event_changes.processed_at` · one running timer.
+the appointment a link was last applied from (`applied_*`) · a block's private
+marker in Google · one running timer.
 
 ## 8. Offline and sync
 
@@ -404,33 +425,87 @@ same period, finds the row and skips it.
 | Expired sessions, old login attempts and request keys pruned; notifications older than 90 days | daily | 0 (3) |
 | Materialise routines (6 h ahead, catching up at most 31 days after downtime) and apply missed policies; a quick check skips routines with nothing due; recurring projects join in Phase 5 | every minute | 2 |
 | Notifications: plan the next 48 h, then send what's due (bell, Web Push, Discord) | every minute | 3 |
-| Google Calendar sync, link propagation, channel renewal | push-triggered + every 10 min + daily | 6 |
+| Google Calendar: each account's due calendars (pushed to, or 10 minutes since), the calendar list every 6 h, repeats further ahead, push channels renewed, blocks written; backoff after failures | every minute | 6 |
+| Calendar subscriptions (ICS addresses): each refreshed hourly | every minute | 6 |
 | Trash purge (30 days) | daily | 1 |
 
 ## 11. Calendar (Phase 6)
 
-- **Google:** OAuth web flow (offline access), scopes requested
-  incrementally: **read** (`calendar.calendarlist.readonly`,
-  `calendar.events.readonly`) for the calendars you select; **write only to
-  its own "Ash Tasks" calendar** (`calendar.app.created`). Editing real
-  appointments is a separate opt-in (`calendar.events`). Scope names are
-  confirmed against Google's current list in the Phase 6 spike. The consent
-  screen must be **In production**: Google's *Testing* status expires refresh
-  tokens after 7 days.
-- **Sync:** incremental with sync tokens (`singleEvents=true`; a `410` causes a
-  full resync), push channels to `/hooks/google/calendar` (verified by channel
-  token), polling every 10 minutes as the fallback, and an event mirror kept
-  from 90 days back to 400 days ahead. The spike confirms sync-token behaviour
-  with endless series before committing to this, with windowed polling as Plan B.
-- **Changes:** an event's start, end or status change is written to
-  `event_changes` in the same transaction. The link propagator applies each
-  link's `on_move` / `on_cancel` once (`processed_at`). It never moves
-  completed, in-progress or pinned tasks. *Ask* creates a suggestion.
-- **Time blocks:** written to the Ash Tasks calendar with
-  `extendedProperties.private.ashTaskId`. Updates use `If-Match` etags, a
-  move in Google moves the task, and our own writes are ignored on the way back.
-- **Done means tested:** Google integration is labelled *Beta* until the
-  8-item real-account checklist in plan.md passes.
+**What's where.** Calendars (`google`, `local` for appointments made here,
+`ics` for subscriptions), events (one row per event, or per repeat of a
+series), links (a task tied to an appointment), time blocks (time set aside
+for a task) and your hours (a synced setting) are ordinary synced records: ops
+change them, each change has history and one Undo, and a device keeps events
+from a month back to six months ahead (further out is fetched while online).
+
+**Google** (`server/calendar/google.ts`, `sync.ts`, `push.ts`, `routes/google.ts`):
+- *Connecting* asks for the fewest scopes that work:
+  `calendar.calendarlist.readonly` and `calendar.events.readonly` to read, and
+  `calendar.app.created` to manage only the calendar it makes. It needs a
+  recent second factor, uses PKCE and a one-time state bound to your session
+  (ten minutes), refuses a grant without the read scopes (and revokes it), and
+  seals both tokens. Your main calendar is synced; others you choose. An "Ash
+  Tasks" calendar is made (or found again by its marker) for time blocks.
+- *Sync* lists each chosen calendar by series (`singleEvents=false`) with a
+  sync token, so a run fetches only what changed; repeats come from
+  `events.instances` within 90 days back to 400 ahead (a series is fetched
+  again as its window's end nears), so nothing expands an endless series. An
+  unchanged event (same etag) is never written. A `410` means a full listing,
+  which also cancels what Google no longer has; rows are matched by Google's id,
+  so links survive and nothing is duplicated. An event moved to another
+  calendar takes its links with it (matched by iCalUID).
+- *Push and polling:* with an https `PUBLIC_URL`, Google pushes "this calendar
+  changed" to `POST /hooks/google/calendar` (the channel's own token, checked
+  by hash in constant time, only marks that calendar for the next run);
+  otherwise each calendar is checked every 10 minutes. Channels are renewed a
+  day before they expire.
+- *Failures:* a rate limit or an outage backs off (doubling from a minute to
+  an hour, at least Google's Retry-After); a revoked or expired grant sets the
+  account to *Reconnect*, notifies you once, and nothing more is tried until you
+  connect again, which resumes without duplicates. Disconnecting revokes the
+  grant, deletes the tokens and hides its calendars; events your tasks are tied
+  to are kept for them.
+- *Time blocks out:* written only to the Ash Tasks calendar, with a private
+  `ashBlock` marker; a new one is looked for by its marker first (a write whose
+  answer was lost, or a restore, never makes a second); changes use If-Match,
+  so one changed in Google meanwhile becomes a conflict for you to settle
+  (keep Google's, or yours). Coming back, our own write (same etag) is
+  skipped; a block moved or deleted in Google is moved or deleted here (history
+  says so; the task is never touched). Failed writes retry with backoff and,
+  after eight, show as failed with *Try again*.
+- *Done means tested:* labelled **Beta** until the real-account checklist in
+  plan.md (Phase 6 #11) passes and is recorded. CI uses a stand-in that follows
+  Google's documented behaviour (test/fake-google.ts, also served over HTTP to
+  the browser tests).
+
+**Tasks tied to appointments** (`shared/calendar/links.ts`, `server/calendar/propagate.ts`):
+a link's offset is *elapsed* (minutes from the start or end: "30 min before")
+or *local* (days, and optionally a time, in your zone: "2 days before", "the
+next day at 9 AM"), and it sets the task's planned day, deadline or available
+date. Each link remembers the appointment as the task was last set from it
+(`applied_*`); when the appointment differs, `decide()` says what happens:
+*move* (by itself if the link says so, otherwise it's a question), *settle*
+(done, in progress, or a date you set yourself: never moved), or, cancelled,
+its *on cancel*. Questions are derived, not stored, and answered by
+`link.decide`. A change from Google sends one notice per change ("moved
+with it", "yours to decide").
+
+**Capacity** (`shared/calendar/capacity.ts`): a day's free time is your hours
+less protected time and busy events (with your buffer); blocks are known time;
+estimates of the day's tasks, less what's blocked or recorded, are estimated
+time; tasks without an estimate are counted and named, never sized. Today
+counts from now. Overlaps and blocks outside your hours are flagged, never
+prevented; suggested moves and open slots happen only when you press them.
+
+**ICS** (`server/calendar/ics.ts`, `routes/calendar.ts`): your private feed
+(`GET /ics/<secret>.ics`: open tasks with a day, deadlines, blocks and
+appointments made here; only the secret's hash is kept; a new one turns the old
+off) and read-only subscriptions (fetched hourly from public https addresses
+only, every resolved address and redirect checked, 5 MB at most; repeats read
+with the routine engine's `fromRRule` and `scheduleDates`). Known limit: the
+address check and the connection are separate lookups, so a hostile DNS server
+could answer differently the second time (DNS rebinding); the address is one
+you entered.
 
 ## 12. Notifications (Phase 3)
 
@@ -511,6 +586,13 @@ reminders, or have none (`tasks.notify`, `routines.notify`).
 | **Off-site object storage** (your decision) | The same encrypted file, uploaded to an S3-compatible bucket (Cloudflare R2 recommended) with AWS SigV4 signing | Nightly. Settings shows the last copy, and warns after 48 h without one. |
 | Railway's own Postgres backups | If your plan includes them | A third layer, not relied on |
 
+- **The calendar in backups:** calendars, events, links and time blocks are
+  in snapshots; Google's tokens (`calendar_accounts`), sign-in states, repeat
+  windows and your feed's secret are not. A restore clears every calendar's
+  sync token and push channel, so the next sync checks everything against
+  Google by id: nothing is duplicated here, and a block already in Google is
+  found by its marker (or taken back from Google if the restore went back past
+  it) rather than written twice.
 - **Retention:** everything from the last 2 days, then the newest per day for 30
   days, then the newest per week for 6 months, plus up to 30 pinned. Off-site,
   snapshots are under `<prefix>/snapshots/` and attachment files under
@@ -571,11 +653,13 @@ fails if the code reads one that isn't listed.
 | `BACKUP_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_PREFIX` | for off-site | S3-compatible storage |
 | `BACKUP_OFFSITE_RETENTION_DAYS`, `BACKUP_OFFSITE_CLEANUP` | no | How long off-site snapshots are kept (90 days); cleanup `on`, `dry-run` or `off` (§13) |
 | `OWNER_PASSWORD_RESET` | recovery only | See §6 |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Google Calendar | The OAuth client from Google Cloud (docs/setup.md); without them, Connect explains what's missing |
+| `GOOGLE_BASE_URL` | tests only | Points Google's addresses at a stand-in; refused in production |
 | `DEFAULT_TZ` | no | `America/New_York` |
 | `PORT`, `HOST`, `DATA_DIR`, `NODE_ENV` | no | Runtime |
 
-Later phases add the Google client, the Anthropic key and Discord, each
-settable in Settings, where they're stored sealed.
+Google's tokens, subscription addresses and the Discord webhook are stored
+sealed. Phase 7 adds the Anthropic key.
 
 ## 15. Testing, CI and deploy
 
@@ -658,3 +742,13 @@ settable in Settings, where they're stored sealed.
 | D52 | Project health thresholds: your defaults are a synced setting; a project can override them or turn a rule off (`projects.health`) | Decided (R25, yours) |
 | D53 | Contact details live on the person (`people.contacts`); a follow-up is drafted on the device and opened in your app by a link (`sms:`, WhatsApp, `mailto:`, `tel:`); nothing is ever sent by Ash Tasks | Decided (R23, R26, yours) |
 | D54 | Kept and cancelled commitments come from the server a page at a time (search, person, side, state, a cursor); the device keeps two weeks for offline | Decided (yours) |
+| D55 | Google: the three narrow scopes (read the calendar list, read events, manage only calendars the app makes); editing your real appointments isn't offered | Decided (your brief: minimum permissions) |
+| D56 | Sync by series with sync tokens, and repeats from `events.instances` inside a 90-back / 400-ahead window, rather than `singleEvents=true` over endless series | Decided |
+| D57 | A link remembers the appointment it was last applied from (`applied_*`); a change is the difference, decided by `decide()`; questions are derived, not queued (replaces the planned `event_changes` table) | Decided |
+| D58 | Moves default to *ask*: a task tied to an appointment follows it by itself only when you set that link to *move it too*; done, in-progress and hand-set dates never move | Decided (your brief) |
+| D59 | Time blocks are their own records, pointing at the task; written only to the Ash Tasks calendar with a private marker, If-Match on every change, conflicts kept for you to settle | Decided |
+| D60 | A done block can record its time once (`time_entries.block_id`); removing it keeps that time, marking it not done takes it back | Decided |
+| D61 | Capacity keeps known time (blocks) apart from estimated time, never sizes a task without an estimate, counts today from now, and only suggests | Decided (your brief) |
+| D62 | Calendar reminders and change notices go through the existing planner as reminders (once each, by dedupe key); no second engine | Decided (your brief) |
+| D63 | ICS subscriptions reuse the routine engine for repeats; addresses are sealed and fetched from public https hosts only; your feed's secret is kept as a hash and isn't backed up | Decided |
+| D64 | The Projects page now loads on demand, like the other pages, keeping the first download under its 800 kB budget | Decided |

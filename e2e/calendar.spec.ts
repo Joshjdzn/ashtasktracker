@@ -197,3 +197,29 @@ test('from a task’s own detail: block time for it, and see it there', async ({
   await expect(detail.locator('.detail-cal-row')).toContainText('9 AM – 10 AM');
   await expect(detail).toContainText('1 h blocked of about 1 h needed');
 });
+
+test('readable offline from this device’s copy; the calendar in Today, the Overview and the end of the day', async ({ page, context }) => {
+  // all-day appointments today and tomorrow (all day, so whatever time the test runs they're "today" and "tomorrow")
+  await ops(page,
+    { type: 'event.create', key: randomUUID(), fields: { title: 'Sofa delivery', allDay: true, startDate: today(), endDate: addDays(today(), 1), tz: ZONE } },
+    { type: 'event.create', key: randomUUID(), fields: { title: 'Physio', allDay: true, startDate: addDays(today(), 1), endDate: addDays(today(), 2), tz: ZONE } });
+  await page.goto('/');
+  const lane = page.locator('#lane-calendar');
+  await expect(lane).toContainText('On your calendar');
+  await expect(lane.locator('.cal-digest')).toContainText('Sofa delivery');
+  await page.goto('/overview');
+  await expect(page.getByRole('heading', { name: 'This week’s time' })).toBeVisible();
+  await expect(page.locator('.mini-list').filter({ hasText: 'Physio' })).toContainText('Appointment');
+  await page.goto('/review');
+  await expect(page.getByRole('region', { name: 'Tomorrow on your calendar' })).toContainText('Physio');
+
+  // offline: the calendar reads from this device's copy
+  await page.goto(`/calendar?view=week&date=${wednesday()}`);
+  await expect(page.getByRole('button', { name: /^Appointment: Dentist/ })).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Agenda' }).click();
+  await expect(page.locator('.cal-row.k-appointments', { hasText: 'Dentist' })).toBeVisible();
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Month' }).click();
+  await expect(page.getByRole('grid', { name: 'Month' }).getByRole('button', { name: /^Appointment: Dentist/ })).toBeVisible();
+  await context.setOffline(false);
+});
