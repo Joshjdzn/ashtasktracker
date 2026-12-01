@@ -12,7 +12,9 @@
 import { z } from 'zod';
 import { isRealDate, isWallTime } from '../time/civil';
 import { isValidZone } from '../time/zone';
-import type { Ref } from '../tasks/model';
+import { type Ref, TaskFields } from '../tasks/model';
+
+const ref = TaskFields.shape.parentId.unwrap().unwrap();
 
 export const CALENDAR_SOURCES = ['google', 'local', 'ics'] as const;
 export type CalendarSource = (typeof CALENDAR_SOURCES)[number];
@@ -146,7 +148,7 @@ export const ProtectedSchema = z.object({
 }).refine((p) => p.from < p.to, 'The end has to be after the start.');
 export const AvailabilitySchema = z.object({
   /** by weekday (0 = Sunday): the hours you'll take on work, one or two ranges; none is a day off */
-  days: z.record(z.enum(['0', '1', '2', '3', '4', '5', '6']), z.array(RangeSchema).max(3)),
+  days: z.partialRecord(z.enum(['0', '1', '2', '3', '4', '5', '6']), z.array(RangeSchema).max(3)),
   /** kept free before and after each busy event */
   bufferMin: z.number().int().min(0).max(120).default(0),
   /** time that isn't for tasks (lunch, school run, a focus morning kept clear) */
@@ -194,7 +196,7 @@ export const EventFields = z.object({
   endDate: date.nullable().optional(),
   tz: zone.nullable().optional(),
   status: z.enum(EVENT_STATUSES).optional(),
-  calendarId: z.union([z.number().int().positive(), z.string().regex(/^k:[0-9a-f-]{36}$/)]).optional(),
+  calendarId: ref.optional(),
 });
 export type EventFieldsInput = z.infer<typeof EventFields>;
 

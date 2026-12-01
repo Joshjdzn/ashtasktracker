@@ -13,6 +13,7 @@ import { POLICIES, RuleSpecSchema } from './recurrence/rule';
 import { ItemNotifySchema } from './notify';
 import { type CustomField, FIELD_TYPES, FieldNameSchema, FieldOptionsSchema } from './fields';
 import { InstanceInputSchema, type Template, TemplatePayloadSchema } from './templates/model';
+import { AvailabilitySchema, BlockFields, type CalEvent, type Calendar, CalendarPrefsSchema, EventFields, LinkFields, type TaskLink, type TimeBlock } from './calendar/model';
 
 const uuid = z.uuid();
 /** when the change was made on the device (offline changes arrive later); the server keeps it within reason */
@@ -133,6 +134,8 @@ export const OpSchema = z.discriminatedUnion('type', [
     z.object({ key: z.literal('priorities'), value: z.object({ date: civil, refs: z.array(ref).max(3) }).nullable() }),
     z.object({ key: z.literal('reviewedOn'), value: civil.nullable() }),
     z.object({ key: z.literal('projectHealth'), value: HealthSchema.nullable() }),
+    z.object({ key: z.literal('availability'), value: AvailabilitySchema.nullable() }),
+    z.object({ key: z.literal('calendar'), value: CalendarPrefsSchema.nullable() }),
   ]) }),
   // routines (docs/recurrence.md)
   z.object({ ...base, type: z.literal('routine.create'), key: uuid, fields: RoutineFields, rule: RuleSpecSchema, ruleKey: uuid }),
@@ -182,6 +185,29 @@ export const OpSchema = z.discriminatedUnion('type', [
   // attachments (uploaded with POST /api/attachments; deleting and restoring are ops, so Undo works)
   z.object({ ...base, type: z.literal('attachment.delete'), ref }),
   z.object({ ...base, type: z.literal('attachment.restore'), ref }),
+  // the calendar (Phase 6): appointments made here, tasks tied to them, time blocks, which calendars show
+  z.object({ ...base, type: z.literal('event.create'), key: uuid, fields: EventFields }),
+  z.object({ ...base, type: z.literal('event.update'), ref, changes: EventFields.partial(), base: z.record(z.string(), z.unknown()) }),
+  z.object({ ...base, type: z.literal('event.delete'), ref }),
+  /** a Google event you treat as an appointment (or stop treating as one) */
+  z.object({ ...base, type: z.literal('event.mark'), ref, appointment: z.boolean() }),
+  /** tie a task to an appointment; with apply, its dates are set from the appointment now */
+  z.object({ ...base, type: z.literal('link.create'), key: uuid, taskRef: ref, eventRef: ref, fields: LinkFields, apply: z.boolean().optional() }),
+  z.object({ ...base, type: z.literal('link.update'), ref, changes: LinkFields, apply: z.boolean().optional() }),
+  z.object({ ...base, type: z.literal('link.delete'), ref }),
+  /** the appointment changed and you were asked: move the task (or leave it); cancelled: cancel, keep or unlink */
+  z.object({ ...base, type: z.literal('link.decide'), ref, action: z.enum(['move', 'leave', 'cancel', 'keep', 'unlink']) }),
+  z.object({ ...base, type: z.literal('block.create'), key: uuid, taskRef: ref, fields: BlockFields }),
+  z.object({ ...base, type: z.literal('block.update'), ref, changes: BlockFields, base: z.record(z.string(), z.unknown()) }),
+  z.object({ ...base, type: z.literal('block.delete'), ref }),
+  /** this block's time is over (or not); with record, its length is added to the task's recorded time */
+  z.object({ ...base, type: z.literal('block.done'), ref, done: z.boolean(), record: z.boolean().optional() }),
+  /** a block changed here and in Google at once: keep Google's times or yours */
+  z.object({ ...base, type: z.literal('block.resolve'), ref, keep: z.enum(['google', 'mine']) }),
+  z.object({ ...base, type: z.literal('calendar.update'), ref, changes: z.object({
+    shown: z.boolean().optional(), selected: z.boolean().optional(), countsAsBusy: z.boolean().optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(), name: z.string().trim().min(1).max(200).optional(),
+  }) }),
   z.object({ ...base, type: z.literal('undo'), batchId: uuid }),
 ]);
 export type Op = z.infer<typeof OpSchema>;
@@ -205,6 +231,10 @@ export interface OpResult {
   fields?: CustomField[];
   templates?: Template[];
   reviews?: Review[];
+  calendars?: Calendar[];
+  events?: CalEvent[];
+  links?: TaskLink[];
+  blocks?: TimeBlock[];
   nav?: NavPrefs;
   /** settings this change set (only the keys it touched) */
   settings?: Partial<SyncedSettings>;

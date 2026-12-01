@@ -25,7 +25,11 @@ import { resolve } from '../../../shared/time/zone';
 import type { CustomField, FieldValue } from '../../../shared/fields';
 import { InstanceInputSchema, type Template, TemplatePayloadSchema } from '../../../shared/templates/model';
 import { planProject } from '../../../shared/templates/plan';
-import type { Review } from '../../../shared/tasks/model';
+import type { GoogleStatus, Review } from '../../../shared/tasks/model';
+import type { CalEvent, Calendar, TaskLink, TimeBlock } from '../../../shared/calendar/model';
+import { eventTimes } from '../../../shared/calendar/links';
+import { LOCAL_CALENDAR_KEY } from '../../../shared/calendar/keys';
+import { addDays } from '../../../shared/time/civil';
 
 export interface Data {
   tasks: Map<string, Task>;
@@ -40,6 +44,13 @@ export interface Data {
   templates: Map<string, Template>;
   /** weekly reviews, by "weekly:<period start>" */
   reviews: Map<string, Review>;
+  /** the calendar: calendars, events (Google's and your appointments), tasks tied to them, time blocks */
+  calendars: Map<string, Calendar>;
+  events: Map<string, CalEvent>;
+  links: Map<string, TaskLink>;
+  blocks: Map<string, TimeBlock>;
+  /** Google's connection (nothing secret) */
+  google: GoogleStatus | null;
   routines: Map<string, Routine>;
   groups: Map<string, RoutineGroup>;
   pauses: Map<string, RoutinePause>;
@@ -58,6 +69,7 @@ export interface Entry { op: Op; at: string; preview?: Op[] }
 
 export const emptyData = (): Data => ({
   tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), notes: new Map(), views: new Map(), fields: new Map(), templates: new Map(), reviews: new Map(),
+  calendars: new Map(), events: new Map(), links: new Map(), blocks: new Map(), google: null,
   routines: new Map(), groups: new Map(), pauses: new Map(), timer: null, settings: NO_SETTINGS, tags: [], nav: DEFAULT_NAV, keys: new Map(),
 });
 const reviewKey = (r: Pick<Review, 'kind' | 'periodStart'>) => `${r.kind}:${r.periodStart}`;
@@ -69,6 +81,7 @@ type Lists = {
   tasks: Task[]; projects: Project[]; areas: Area[]; people: Person[]; views: SavedView[]; tags: string[]; nav: NavPrefs;
   routines?: Routine[]; groups?: RoutineGroup[]; pauses?: RoutinePause[]; timer?: RunningTimer | null; settings?: SyncedSettings; notes?: Note[];
   fields?: CustomField[]; templates?: Template[]; reviews?: Review[];
+  calendars?: Calendar[]; events?: CalEvent[]; links?: TaskLink[]; blocks?: TimeBlock[]; google?: GoogleStatus | null;
 };
 
 /** From what sync sends (or this device saved; a copy saved before routines existed has none). */
@@ -76,6 +89,7 @@ export function fromLists(w: Lists): Data {
   const d: Data = {
     tasks: index(w.tasks), projects: index(w.projects), areas: index(w.areas), people: index(w.people), notes: index(w.notes ?? []), views: index(w.views),
     fields: index(w.fields ?? []), templates: index(w.templates ?? []), reviews: new Map((w.reviews ?? []).map((r) => [reviewKey(r), r])),
+    calendars: index(w.calendars ?? []), events: index(w.events ?? []), links: index(w.links ?? []), blocks: index(w.blocks ?? []), google: w.google ?? null,
     routines: index(w.routines ?? []), groups: index(w.groups ?? []), pauses: index(w.pauses ?? []), timer: w.timer ?? null,
     settings: { ...NO_SETTINGS, ...(w.settings ?? {}) }, tags: [...w.tags], nav: w.nav, keys: new Map(),
   };
@@ -87,13 +101,14 @@ export function toLists(d: Data): Required<Lists> {
   return {
     tasks: [...d.tasks.values()], projects: [...d.projects.values()], areas: [...d.areas.values()], people: [...d.people.values()], notes: [...d.notes.values()], views: [...d.views.values()],
     fields: [...d.fields.values()], templates: [...d.templates.values()], reviews: [...d.reviews.values()],
+    calendars: [...d.calendars.values()], events: [...d.events.values()], links: [...d.links.values()], blocks: [...d.blocks.values()], google: d.google,
     routines: [...d.routines.values()], groups: [...d.groups.values()], pauses: [...d.pauses.values()], timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav,
   };
 }
 
 function reindexKeys(d: Data) {
   d.keys = new Map();
-  for (const m of [d.tasks, d.projects, d.areas, d.people, d.notes, d.views, d.fields, d.templates, d.routines, d.groups, d.pauses] as Map<string, Keyed>[]) for (const [id, r] of m) if (r.key) d.keys.set(r.key, id);
+  for (const m of [d.tasks, d.projects, d.areas, d.people, d.notes, d.views, d.fields, d.templates, d.routines, d.groups, d.pauses, d.calendars, d.events, d.links, d.blocks] as Map<string, Keyed>[]) for (const [id, r] of m) if (r.key) d.keys.set(r.key, id);
   for (const t of d.tasks.values()) for (const a of t.attachments) if (a.key) d.keys.set(a.key, String(a.id));
   for (const p of d.projects.values()) for (const s of p.sections) if (s.key) d.keys.set(s.key, String(s.id));
   for (const r of d.routines.values()) for (const v of r.rules) if (v.key) d.keys.set(v.key, String(v.id));
@@ -104,6 +119,7 @@ export function copy(d: Data): Data {
   return {
     tasks: new Map(d.tasks), projects: new Map(d.projects), areas: new Map(d.areas), people: new Map(d.people), notes: new Map(d.notes), views: new Map(d.views),
     fields: new Map(d.fields), templates: new Map(d.templates), reviews: new Map(d.reviews),
+    calendars: new Map(d.calendars), events: new Map(d.events), links: new Map(d.links), blocks: new Map(d.blocks), google: d.google,
     routines: new Map(d.routines), groups: new Map(d.groups), pauses: new Map(d.pauses), timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav, keys: new Map(d.keys),
   };
 }
@@ -132,7 +148,8 @@ export const sameRef = (d: Data, a: Ref | null, b: Ref | null) => a != null && b
 
 // ── merging what the server sends ─────────────────────────────────────────
 
-type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'notes' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer' | 'fields' | 'templates' | 'reviews'> & { tags?: string[]; settings?: Partial<SyncedSettings> };
+type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'notes' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer' | 'fields' | 'templates' | 'reviews'
+  | 'calendars' | 'events' | 'links' | 'blocks'> & { tags?: string[]; settings?: Partial<SyncedSettings>; google?: GoogleStatus | null };
 
 /** Take the server's versions. A task only moves forward (a late, older copy never replaces a newer one). */
 export function merge(base: Data, r: Records): Data {
@@ -162,6 +179,11 @@ export function merge(base: Data, r: Records): Data {
     const cur = d.reviews.get(reviewKey(x));
     if (!cur || x.updatedAt >= cur.updatedAt) d.reviews.set(reviewKey(x), x);
   }
+  take(d.calendars, r.calendars);
+  take(d.events, r.events);
+  take(d.links, r.links);
+  take(d.blocks, r.blocks);
+  if (r.google !== undefined) d.google = r.google;
   take(d.routines, r.routines);
   for (const x of r.routines ?? []) for (const v of x.rules) if (v.key) d.keys.set(v.key, String(v.id));
   take(d.groups, r.groups);
@@ -521,6 +543,138 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     case 'view.update': {
       const v = find(d, d.views, op.ref);
       if (v) d.views.set(String(v.id), { ...v, ...op.changes, ...(op.changes.projectId !== undefined ? { projectId: canon(d, op.changes.projectId) } : {}), updatedAt: at });
+      return;
+    }
+    // ── the calendar ──
+    case 'event.create': {
+      if (d.keys.has(op.key)) return;
+      const f = op.fields;
+      const local = [...d.calendars.values()].find((c) => c.source === 'local' && !c.deletedAt);
+      const calendarId = canon(d, f.calendarId ?? local?.id ?? `k:${LOCAL_CALENDAR_KEY}`);
+      if (!local && !f.calendarId) {
+        const cal: Calendar = { id: `k:${LOCAL_CALENDAR_KEY}`, key: LOCAL_CALENDAR_KEY, source: 'local', accountEmail: null, externalId: null, name: 'Appointments', color: null, tz: null,
+          accessRole: null, selected: true, shown: true, countsAsBusy: true, isWriteTarget: false, syncedAt: null, syncError: null, deletedAt: null, updatedAt: at };
+        d.calendars.set(String(cal.id), cal);
+        d.keys.set(LOCAL_CALENDAR_KEY, String(cal.id));
+      }
+      const allDay = f.allDay ?? false;
+      const start = f.startAt ?? null;
+      const e: CalEvent = {
+        id: `k:${op.key}`, key: op.key, calendarId, externalId: null, recurringEventId: null, originalStart: null, title: f.title, description: f.description ?? '', location: f.location ?? '',
+        allDay, startAt: allDay ? null : start, endAt: allDay ? null : f.endAt ?? (start ? new Date(Date.parse(start) + 3_600_000).toISOString() : null),
+        startDate: allDay ? f.startDate ?? null : null, endDate: allDay ? f.endDate ?? (f.startDate ? addDays(f.startDate, 1) : null) : null, tz: f.tz ?? null,
+        status: f.status ?? 'confirmed', transparency: 'opaque', isAppointment: true, blockKey: null, htmlLink: null, deletedAt: null, updatedAt: at,
+      };
+      d.events.set(String(e.id), e);
+      d.keys.set(op.key, String(e.id));
+      return;
+    }
+    case 'event.update': {
+      const e = find(d, d.events, op.ref);
+      if (!e) return;
+      const ch = op.changes;
+      const next: CalEvent = { ...e, updatedAt: at };
+      for (const k of ['title', 'description', 'location', 'status', 'tz'] as const) if (ch[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = ch[k];
+      if (ch.allDay !== undefined) next.allDay = ch.allDay;
+      if (next.allDay) {
+        if (ch.startDate !== undefined) next.startDate = ch.startDate;
+        if (ch.endDate !== undefined) next.endDate = ch.endDate;
+        if (next.startDate && (!next.endDate || next.endDate <= next.startDate)) next.endDate = addDays(next.startDate, 1);
+        next.startAt = null; next.endAt = null;
+      } else {
+        const len = e.startAt && e.endAt ? Date.parse(e.endAt) - Date.parse(e.startAt) : 3_600_000;
+        if (ch.startAt !== undefined) next.startAt = ch.startAt;
+        next.endAt = ch.endAt ?? (ch.startAt && next.startAt ? new Date(Date.parse(next.startAt) + len).toISOString() : next.endAt);
+        next.startDate = null; next.endDate = null;
+      }
+      d.events.set(String(e.id), next);
+      return;
+    }
+    case 'event.delete': {
+      const e = find(d, d.events, op.ref);
+      if (e) d.events.set(String(e.id), { ...e, deletedAt: at, updatedAt: at });
+      return;
+    }
+    case 'event.mark': {
+      const e = find(d, d.events, op.ref);
+      if (e) d.events.set(String(e.id), { ...e, isAppointment: op.appointment, updatedAt: at });
+      return;
+    }
+    case 'link.create': {
+      if (d.keys.has(op.key)) return;
+      const ev = find(d, d.events, op.eventRef);
+      const t = ev ? eventTimes(ev) : { start: null, end: null };
+      const f = op.fields;
+      const l: TaskLink = {
+        id: `k:${op.key}`, key: op.key, taskId: canon(d, op.taskRef), eventId: canon(d, op.eventRef), relation: f.relation ?? 'prep', anchor: f.anchor ?? (f.relation === 'followup' ? 'end' : 'start'),
+        offset: f.offset ?? { kind: 'none' }, moves: f.moves ?? ['scheduled'], onMove: f.onMove ?? 'ask', onCancel: f.onCancel ?? 'ask', appliedStart: t.start, appliedEnd: t.end,
+        appliedStatus: ev?.status ?? null, pinnedAt: null, decidedAt: null, deletedAt: null, updatedAt: at,
+      };
+      d.links.set(String(l.id), l);
+      d.keys.set(op.key, String(l.id));
+      if (ev && !ev.isAppointment) d.events.set(String(ev.id), { ...ev, isAppointment: true, updatedAt: at });
+      return;
+    }
+    case 'link.update': {
+      const l = find(d, d.links, op.ref);
+      if (l) d.links.set(String(l.id), { ...l, ...op.changes, ...(op.apply ? { pinnedAt: null } : {}), updatedAt: at });
+      return;
+    }
+    case 'link.delete': {
+      const l = find(d, d.links, op.ref);
+      if (l) d.links.set(String(l.id), { ...l, deletedAt: at, updatedAt: at });
+      return;
+    }
+    case 'link.decide': {
+      const l = find(d, d.links, op.ref);
+      if (!l) return;
+      if (op.action === 'unlink') { d.links.set(String(l.id), { ...l, deletedAt: at, updatedAt: at }); return; }
+      const ev = find(d, d.events, l.eventId);
+      const t = ev ? eventTimes(ev) : { start: null, end: null };
+      d.links.set(String(l.id), { ...l, appliedStart: t.start, appliedEnd: t.end, appliedStatus: !ev || ev.deletedAt ? 'cancelled' : ev.status, decidedAt: at, updatedAt: at });
+      if (op.action === 'cancel') { const task = find(d, d.tasks, l.taskId); if (task && !TERMINAL.has(task.status)) setTask(d, { ...task, status: 'canceled', completedAt: at, updatedAt: at }); }
+      return;
+    }
+    case 'block.create': {
+      if (d.keys.has(op.key)) return;
+      const b: TimeBlock = {
+        id: `k:${op.key}`, key: op.key, taskId: canon(d, op.taskRef), startAt: op.fields.startAt, endAt: op.fields.endAt, doneAt: null,
+        remoteState: d.google?.status === 'connected' && d.google.canWrite ? 'pending' : 'none', remoteError: null, remoteStart: null, remoteEnd: null, deletedAt: null, updatedAt: at,
+      };
+      d.blocks.set(String(b.id), b);
+      d.keys.set(op.key, String(b.id));
+      return;
+    }
+    case 'block.update': {
+      const b = find(d, d.blocks, op.ref);
+      if (b) d.blocks.set(String(b.id), { ...b, startAt: op.changes.startAt, endAt: op.changes.endAt, remoteState: b.remoteState === 'none' ? 'none' : 'pending', updatedAt: at });
+      return;
+    }
+    case 'block.delete': {
+      const b = find(d, d.blocks, op.ref);
+      if (b) d.blocks.set(String(b.id), { ...b, deletedAt: at, updatedAt: at });
+      return;
+    }
+    case 'block.done': {
+      const b = find(d, d.blocks, op.ref);
+      if (!b) return;
+      d.blocks.set(String(b.id), { ...b, doneAt: op.done ? at : null, updatedAt: at });
+      const t = find(d, d.tasks, b.taskId);
+      const mins = Math.round((Date.parse(b.endAt) - Date.parse(b.startAt)) / 60_000);
+      if (t && op.record && op.done && !b.doneAt) setTask(d, { ...t, trackedMin: t.trackedMin + mins });
+      return;
+    }
+    case 'block.resolve': {
+      const b = find(d, d.blocks, op.ref);
+      if (!b) return;
+      d.blocks.set(String(b.id), op.keep === 'google' && b.remoteStart && b.remoteEnd
+        ? { ...b, startAt: b.remoteStart, endAt: b.remoteEnd, remoteState: 'synced', remoteStart: null, remoteEnd: null, updatedAt: at }
+        : { ...b, remoteState: 'pending', remoteStart: null, remoteEnd: null, updatedAt: at });
+      return;
+    }
+    case 'calendar.update': {
+      const c = find(d, d.calendars, op.ref);
+      if (c) d.calendars.set(String(c.id), { ...c, ...op.changes, color: op.changes.color !== undefined ? op.changes.color : c.color, updatedAt: at });
       return;
     }
     case 'field.create': {

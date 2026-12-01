@@ -15,6 +15,8 @@ import { loadAreas, loadFields, loadNav, loadNotes, loadPeople, loadProjects, lo
 import { SPECS, resolveInstants } from '../tasks/specs';
 import { loadGroups, loadPauses, loadRoutines } from '../routines/load';
 import { logReply } from '../people/notes';
+import { pinLinks } from '../calendar/propagate';
+import { loadBlocks, loadCalendars, loadEvents, loadLinks } from '../calendar/load';
 
 export interface OpCtx { db: Db; userId: number; batchId: string; actor: Actor; now: Date }
 export type Result = Omit<OpResult, 'id' | 'ok'>;
@@ -144,7 +146,7 @@ export async function createTask(c: OpCtx, key: string, fields: TaskChanges, sou
   return id;
 }
 
-export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, base: Record<string, unknown>, opts: { completeSubtasks?: boolean } = {}): Promise<{ conflicts: Conflict[]; touched: number[] }> {
+export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, base: Record<string, unknown>, opts: { completeSubtasks?: boolean; fromLink?: boolean } = {}): Promise<{ conflicts: Conflict[]; touched: number[] }> {
   const current = await loadTask(c.db, c.userId, id);
   if (current.deletedAt) throw badRequest('That task is in the trash. Restore it first.');
   if (changes.kind !== undefined && current.kind === 'occurrence') throw badRequest('A routine’s occurrence can’t become a milestone. Keep it as a task first.');
@@ -190,6 +192,8 @@ export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, bas
     }
     // a reply finished: "Replied" in the person's log, in the same batch (one Undo takes both back)
     if (action === 'completed' && apply.status === 'done') await logReply(c, current);
+    // a date you set yourself: the appointments it's tied to never move it again (Phase 6)
+    if (!opts.fromLink) await pinLinks(c, id, Object.keys(apply) as (keyof TaskChanges)[]);
     if (opts.completeSubtasks && apply.status && TERMINAL.has(apply.status)) {
       const subs = await c.db.query<{ id: number }>(`SELECT id FROM tasks WHERE parent_id = $1 AND user_id = $2 AND deleted_at IS NULL AND completed_at IS NULL`, [id, c.userId]);
       for (const s of subs) {
@@ -242,6 +246,8 @@ export type RoutineOpType = Extract<Op['type'], `routine.${string}` | `group.${s
 export type PeopleOpType = Extract<Op['type'], `note.${string}` | 'task.followedUp' | 'area.reviewed'>;
 /** The ops server/projects/handlers.ts answers: custom fields, templates, the weekly review, attachments. */
 export type ToolOpType = Extract<Op['type'], `field.${string}` | `template.${string}` | 'review.save' | `attachment.${string}`>;
+/** The ops server/calendar/handlers.ts answers: appointments, links, time blocks, calendars. */
+export type CalendarOpType = Extract<Op['type'], `event.${string}` | `link.${string}` | `block.${string}` | 'calendar.update'>;
 
 export const taskResult = async (c: OpCtx, ids: number[]): Promise<Result> => ({ tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) });
 
@@ -266,7 +272,7 @@ async function fieldIds(c: OpCtx, refs: Ref[]): Promise<number[]> {
   return out;
 }
 
-export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType | ToolOpType> = {
+export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType | ToolOpType | CalendarOpType> = {
   async 'task.create'(c, op) {
     const id = await createTask(c, op.key, op.fields, 'quick_add');
     return taskResult(c, [id]);
@@ -581,6 +587,10 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType | ToolOp
       views: ids('view').length ? await loadViews(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('view')]) : undefined,
       fields: ids('custom_field').length ? await loadFields(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('custom_field')]) : undefined,
       templates: ids('template').length ? await loadTemplates(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('template')]) : undefined,
+      events: ids('event').length ? await loadEvents(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('event')]) : undefined,
+      links: ids('link').length ? await loadLinks(c.db, c.userId, 'l.id = ANY($2::bigint[])', [ids('link')]) : undefined,
+      blocks: ids('block').length ? await loadBlocks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('block')]) : undefined,
+      calendars: ids('calendar').length ? await loadCalendars(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('calendar')]) : undefined,
     };
   },
 };

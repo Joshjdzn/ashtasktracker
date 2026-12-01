@@ -9,6 +9,7 @@ import type { Measure, Policy, RuleSpec } from '../recurrence/rule';
 import { type ItemNotify, ItemNotifySchema } from '../notify';
 import type { CustomField, FieldValue, FieldValues } from '../fields';
 import type { Template } from '../templates/model';
+import type { Availability, CalEvent, Calendar, CalendarPrefs, TaskLink, TimeBlock } from '../calendar/model';
 
 export const STATUSES = ['inbox', 'open', 'in_progress', 'waiting', 'someday', 'done', 'skipped', 'canceled', 'missed'] as const;
 export type Status = (typeof STATUSES)[number];
@@ -279,8 +280,26 @@ export const DEFAULT_OVERVIEW: OverviewPrefs = { order: [...OVERVIEW_WIDGETS], h
 /** Up to three tasks you picked for a day (in the end-of-day review, for tomorrow). */
 export interface Priorities { date: string; refs: Ref[] }
 /** The small settings that travel with your data. `reviewedOn`: the last day you finished the end-of-day review. */
-export interface SyncedSettings { overview: OverviewPrefs | null; priorities: Priorities | null; reviewedOn: string | null; projectHealth: ProjectHealth | null }
-export const NO_SETTINGS: SyncedSettings = { overview: null, priorities: null, reviewedOn: null, projectHealth: null };
+export interface SyncedSettings {
+  overview: OverviewPrefs | null; priorities: Priorities | null; reviewedOn: string | null; projectHealth: ProjectHealth | null;
+  /** your working hours, buffers and protected time (null: the defaults) */
+  availability: Availability | null;
+  /** what the calendar shows, and its reminders (null: the defaults) */
+  calendar: CalendarPrefs | null;
+}
+/** Google's connection, as the device shows it (no tokens, ever). */
+export interface GoogleStatus {
+  accountEmail: string;
+  status: 'connected' | 'needs_reauth' | 'error' | 'disconnected';
+  /** what's been granted: read the calendar list, read events, write to the calendars it made */
+  canRead: boolean;
+  canWrite: boolean;
+  lastError: string | null;
+  /** when it'll try again after a failure */
+  nextAttemptAt: string | null;
+  lastSyncAt: string | null;
+}
+export const NO_SETTINGS: SyncedSettings = { overview: null, priorities: null, reviewedOn: null, projectHealth: null, availability: null, calendar: null };
 
 /** The weekly review in progress (or done): where you are, and what you picked. */
 export interface ReviewProgress {
@@ -313,6 +332,13 @@ export interface WorkingSet {
   fields: CustomField[];
   templates: Template[];
   reviews: Review[];
+  /** the calendar: your calendars, events from a month back to six months ahead (and any with a task tied to them), links and blocks */
+  calendars: Calendar[];
+  events: CalEvent[];
+  links: TaskLink[];
+  blocks: TimeBlock[];
+  /** a Google account's connection, as Settings shows it */
+  google: GoogleStatus | null;
   nav: NavPrefs;
   /** pass back as `since` for the next delta; `epoch` changes when a restore makes deltas meaningless */
   cursor: string;

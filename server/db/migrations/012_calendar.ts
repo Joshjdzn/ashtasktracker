@@ -22,7 +22,10 @@
 //   the task's dates were last set from (applied_*): a difference is a change
 //   to apply or ask about, exactly once.
 // - time_blocks: time reserved for a task (several per task, never a copy of
-//   it), and its state in the Ash Tasks calendar.
+//   it), and its state in the Ash Tasks calendar. A block marked done can add
+//   its length to the task's recorded time: that entry names the block
+//   (time_entries.block_id, source 'block'), so it's made once and goes if
+//   the block is no longer done.
 export default /* sql */ `
 CREATE TABLE IF NOT EXISTS calendar_accounts (
   user_id               bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -200,4 +203,9 @@ CREATE INDEX IF NOT EXISTS time_blocks_push ON time_blocks (next_attempt_at) WHE
 CREATE INDEX IF NOT EXISTS time_blocks_sync ON time_blocks (user_id, updated_at);
 DROP TRIGGER IF EXISTS time_blocks_touch ON time_blocks;
 CREATE TRIGGER time_blocks_touch BEFORE UPDATE ON time_blocks FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
+ALTER TABLE time_entries DROP CONSTRAINT IF EXISTS time_entries_source_check;
+ALTER TABLE time_entries ADD CONSTRAINT time_entries_source_check CHECK (source IN ('timer','manual','block'));
+ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS block_id bigint REFERENCES time_blocks(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS time_entries_one_per_block ON time_entries (block_id) WHERE block_id IS NOT NULL;
 `;

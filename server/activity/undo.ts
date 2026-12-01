@@ -165,16 +165,19 @@ export async function undoBatch(db: Db, userId: number, batchId: string, actor: 
           continue;
         }
         await t.query(`UPDATE ${spec.table} SET deleted_at = now() WHERE id = $1 AND ${spec.owner}`, [row.entity_id, userId]);
+        await spec.afterWrite?.(t, row.entity_id, userId);
         await record(t, { userId, actor, batchId: undoBatchId, entity: row.entity, entityId: row.entity_id, action: 'deleted', undoOf: batchId });
         result.undone += 1;
         touched.push({ entity: row.entity, id: row.entity_id });
       } else if (row.action === 'deleted' && spec.softDelete) {
         await t.query(`UPDATE ${spec.table} SET deleted_at = NULL WHERE id = $1 AND ${spec.owner}`, [row.entity_id, userId]);
+        await spec.afterWrite?.(t, row.entity_id, userId);
         await record(t, { userId, actor, batchId: undoBatchId, entity: row.entity, entityId: row.entity_id, action: 'restored', undoOf: batchId });
         result.undone += 1;
         touched.push({ entity: row.entity, id: row.entity_id });
       } else if (row.action === 'restored' && spec.softDelete) {
         await t.query(`UPDATE ${spec.table} SET deleted_at = now() WHERE id = $1 AND ${spec.owner}`, [row.entity_id, userId]);
+        await spec.afterWrite?.(t, row.entity_id, userId);
         await record(t, { userId, actor, batchId: undoBatchId, entity: row.entity, entityId: row.entity_id, action: 'deleted', undoOf: batchId });
         result.undone += 1;
         touched.push({ entity: row.entity, id: row.entity_id });

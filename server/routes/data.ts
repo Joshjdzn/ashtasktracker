@@ -16,6 +16,7 @@ import { fieldsFromCapture } from '../../shared/capture/fields';
 import { logicalDate } from '../../shared/time/logicalday';
 import { civilOf } from '../../shared/time/zone';
 import { loadAreas, loadFields, loadNav, loadNotes, loadPeople, loadProjects, loadReviews, loadSettings, loadTasks, loadTemplates, loadViews, resolveRef } from '../tasks/load';
+import { BLOCK_WINDOW, EVENT_WINDOW, loadBlocks, loadCalendars, loadEvents, loadGoogleStatus, loadLinks } from '../calendar/load';
 import { runOps } from '../ops/run';
 import { loadGroups, loadPauses, loadRoutines, loadTimer, resolveRoutineRef } from '../routines/load';
 import '../tasks/specs';
@@ -61,8 +62,18 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
       full ? loadTemplates(ctx.db, userId, 'deleted_at IS NULL') : loadTemplates(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadReviews(ctx.db, userId, `period_start > (now() - make_interval(days => ${KEEP_REVIEW_DAYS}))::date`) : loadReviews(ctx.db, userId, 'updated_at > $2', [since]),
     ]);
+    // the calendar: your calendars, the events a device keeps (a month back to six months ahead, and any appointment or
+    // event a task is tied to), links and blocks; Google's connection without anything secret
+    const [calendars, events, links, blocks, google] = await Promise.all([
+      full ? loadCalendars(ctx.db, userId, 'deleted_at IS NULL') : loadCalendars(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadEvents(ctx.db, userId, EVENT_WINDOW) : loadEvents(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadLinks(ctx.db, userId, 'l.deleted_at IS NULL') : loadLinks(ctx.db, userId, 'l.updated_at > $2', [since]),
+      full ? loadBlocks(ctx.db, userId, BLOCK_WINDOW) : loadBlocks(ctx.db, userId, 'updated_at > $2', [since]),
+      loadGoogleStatus(ctx.db, userId),
+    ]);
     return {
-      tasks, projects, areas, people, notes, views, fields, templates, reviews, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, settings, cursor: u!.now, epoch: u!.epoch, full,
+      tasks, projects, areas, people, notes, views, fields, templates, reviews, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, settings,
+      calendars, events, links, blocks, google, cursor: u!.now, epoch: u!.epoch, full,
     } satisfies WorkingSet;
   });
 

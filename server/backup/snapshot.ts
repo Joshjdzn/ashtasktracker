@@ -65,18 +65,19 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'task_people', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, person_id, role' },
   { name: 'task_tags', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, tag_id' },
   { name: 'progress_entries', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
+  // time blocks before time entries: a block's recorded time names its block
+  { name: 'time_blocks', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'time_entries', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'notes', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'task_field_values', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, field_id' },
   { name: 'reviews', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   // the attachment rows; their content stays in blobs, which outlive any backup that names them (§13)
   { name: 'attachments', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
-  // calendars and the events in them (Google's mirrored, with your appointments), the tasks tied to them, and time
-  // blocks; a restore clears each calendar's sync token, so the next sync checks everything against Google (§11)
+  // calendars and the events in them (Google's mirrored, with your appointments) and the tasks tied to them (time blocks
+  // are above); a restore clears each calendar's sync token, so the next sync checks everything against Google (§11)
   { name: 'calendars', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'events', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'task_event_links', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
-  { name: 'time_blocks', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
 ];
 
 // notifications and deliveries are a log the planner remakes; push subscriptions belong to a device's browser (it subscribes again)

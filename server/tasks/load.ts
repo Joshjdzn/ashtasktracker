@@ -85,11 +85,12 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
 
 /** The small settings that travel with your data (overview layout, tomorrow's priorities, the last review, project health thresholds). */
 export async function loadSettings(db: Db, userId: number): Promise<SyncedSettings> {
-  const rows = await db.query<{ key: string; value: unknown }>(`SELECT key, value FROM user_settings WHERE user_id = $1 AND key IN ('overview', 'priorities', 'reviewedOn', 'projectHealth')`, [userId]);
+  const rows = await db.query<{ key: string; value: unknown }>(`SELECT key, value FROM user_settings WHERE user_id = $1 AND key IN ('overview', 'priorities', 'reviewedOn', 'projectHealth', 'availability', 'calendar')`, [userId]);
   const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null; // jsonb arrives parsed (pg and PGlite alike)
   return {
     ...NO_SETTINGS, overview: get('overview') as SyncedSettings['overview'], priorities: get('priorities') as SyncedSettings['priorities'], reviewedOn: get('reviewedOn') as string | null,
     projectHealth: get('projectHealth') as SyncedSettings['projectHealth'],
+    availability: get('availability') as SyncedSettings['availability'], calendar: get('calendar') as SyncedSettings['calendar'],
   };
 }
 
@@ -194,14 +195,14 @@ export async function loadNav(db: Db, userId: number): Promise<NavPrefs> {
 
 // ── references: a server id, or "k:<uuid>" for a row a device created ─────
 
-type RefTable = 'tasks' | 'projects' | 'areas' | 'people' | 'saved_views' | 'notes' | 'custom_fields' | 'templates' | 'attachments';
+type RefTable = 'tasks' | 'projects' | 'areas' | 'people' | 'saved_views' | 'notes' | 'custom_fields' | 'templates' | 'attachments' | 'calendars' | 'events' | 'time_blocks';
 const KEY_COLUMN: Record<RefTable, string> = {
   tasks: 'idempotency_key', projects: 'client_key', areas: 'client_key', people: 'client_key', saved_views: 'client_key', notes: 'client_key',
-  custom_fields: 'client_key', templates: 'client_key', attachments: 'client_key',
+  custom_fields: 'client_key', templates: 'client_key', attachments: 'client_key', calendars: 'client_key', events: 'client_key', time_blocks: 'client_key',
 };
 const WHAT: Record<RefTable, string> = {
   tasks: 'That task', projects: 'That project', areas: 'That area', people: 'That person', saved_views: 'That view', notes: 'That note',
-  custom_fields: 'That field', templates: 'That template', attachments: 'That attachment',
+  custom_fields: 'That field', templates: 'That template', attachments: 'That attachment', calendars: 'That calendar', events: 'That appointment', time_blocks: 'That time block',
 };
 
 /** The id a reference points to, checked to belong to this user. Deleted rows still resolve (so they can be restored). */
