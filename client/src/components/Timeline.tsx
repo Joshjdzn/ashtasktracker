@@ -173,7 +173,7 @@ export function Timeline({ p, tasks, zoom, showDone = false }: { p: Project; tas
     <div className="timeline">
       {rows.length > 0 ? (
         <div ref={scroller} className="tl-scroll" role="region" aria-label={`Timeline, ${dayInline(range.from, day.today)} to ${dayInline(range.to, day.today)}`} tabIndex={0}>
-          <div className="tl-grid" style={{ width: width + 200 }}>
+          <div className="tl-grid" style={{ width: `calc(var(--tl-label) + ${width}px)` }}>
             <div className="tl-head">
               <div className="tl-label-head">{plural(rows.length, 'task')}</div>
               <div className="tl-scale" style={{ width }}>
@@ -181,9 +181,10 @@ export function Timeline({ p, tasks, zoom, showDone = false }: { p: Project; tas
               </div>
             </div>
             <div className="tl-body" style={{ height: rows.length * ROW }}>
-              <div className="tl-today" style={{ left: 200 + x(day.today) + px / 2 }} aria-hidden />
-              {p.deadlineDate && <div className="tl-deadline" style={{ left: 200 + x(p.deadlineDate) + px }} aria-hidden title="The project’s deadline" />}
-              <svg className="tl-arrows" width={width} height={rows.length * ROW} style={{ left: 200 }} aria-hidden>
+              {/* placed after the label column, whose width the stylesheet sets (narrower on a phone) */}
+              <div className="tl-today" style={{ left: `calc(var(--tl-label) + ${x(day.today) + px / 2}px)` }} aria-hidden />
+              {p.deadlineDate && <div className="tl-deadline" style={{ left: `calc(var(--tl-label) + ${x(p.deadlineDate) + px}px)` }} aria-hidden title="The project’s deadline" />}
+              <svg className="tl-arrows" width={width} height={rows.length * ROW} style={{ left: 'var(--tl-label)' }} aria-hidden>
                 <defs><marker id="tl-head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" /></marker></defs>
                 {arrows.map((a) => <path key={a.key} d={a.d} className={a.late ? 'late' : ''} markerEnd="url(#tl-head)" />)}
               </svg>

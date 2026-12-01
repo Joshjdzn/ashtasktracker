@@ -215,6 +215,12 @@ test('a project as a Board, a Timeline, a template preview and the weekly review
   // the Timeline: the two planned for tomorrow are on it; tasks without dates are listed apart, never given made-up ones
   await page.getByRole('radio', { name: 'Timeline' }).tap();
   for (const title of ['Set up internet', 'Buy curtains']) await expect(page.locator(`main [aria-label^="${title}:"]`)).toBeAttached();
+  // tomorrow's dot sits just after the today line (the label column is narrower on a phone; the line must follow it)
+  const line = (await page.locator('main .tl-today').boundingBox())!;
+  const dot = (await page.locator('main [aria-label^="Buy curtains:"]').boundingBox())!;
+  const gap = dot.x + dot.width / 2 - (line.x + line.width / 2);
+  expect(gap).toBeGreaterThan(0);
+  expect(gap).toBeLessThan(40); // a day is 18 px at the default zoom
   const undated = page.locator('main').getByRole('region', { name: 'No dates yet' });
   await expect(undated).toContainText('Book the movers');
   await expect(undated).not.toContainText('Buy curtains');
