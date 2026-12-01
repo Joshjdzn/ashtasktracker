@@ -1,6 +1,6 @@
 // Phone (390 px): the tab bar, no sideways scroll, and 44 px touch targets.
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { noSidewaysScroll, saved } from './helpers';
+import { morningZone, noSidewaysScroll, saved, setZone } from './helpers';
 
 test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) => {
   for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',
@@ -102,6 +102,8 @@ test('a long press selects; the bulk bar moves several tasks at once', async ({ 
 });
 
 test('routines on a phone: the editor, the session card and its ticks fit and are easy to hit', async ({ page }) => {
+  // mid-morning where you are, so the morning session is on Today whichever specs ran before
+  await setZone(page, morningZone());
   await page.goto('/routines/new?preset=communication');
   await expect(page.locator('h1')).toHaveText('New routine');
   await noSidewaysScroll(page);
@@ -113,6 +115,7 @@ test('routines on a phone: the editor, the session card and its ticks fit and ar
   const save = page.getByRole('button', { name: /Make (3 routines|the routine)/ });
   await expect(save).toBeInViewport();
   await page.goto('/routines');
+  await expect(page.locator('h1')).toHaveText('Routines'); // it loads on its own, so wait before asking whether it's empty
   if (await page.getByText('No routines yet').isVisible()) {
     await page.goto('/routines/new?preset=communication');
     await page.getByRole('button', { name: 'Make 3 routines' }).tap();
