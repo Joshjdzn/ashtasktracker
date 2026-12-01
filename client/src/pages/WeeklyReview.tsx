@@ -6,7 +6,7 @@
 // place is saved as you go, so another device picks up where you are.
 // Nothing changes unless you change it (and each change can be undone).
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarCheck, Check, Star } from 'lucide-react';
 import { type Step, STEPS, STEP_TITLE, hasContent, weeklyReview } from '../../../shared/review/weekly';
@@ -21,7 +21,7 @@ import { QuestionsPanel, useQuestions } from '../components/Questions';
 import { CaptureBox } from '../components/QuickAdd';
 import { Button, PageHead } from '../components/ui';
 import { FLAG_SHORT, ProgressLine, flagText } from './Projects';
-import { dayInline } from '../format';
+import { dayInline, dayOfInstant, shortDay } from '../format';
 
 const MAX_PRIORITIES = 5;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -41,6 +41,12 @@ export function WeeklyReviewPage() {
   // where you were (on this device or another), else the first step with something in it
   const current: Step = step ?? (saved && !saved.completedAt && steps.includes(saved.step as Step) ? saved.step as Step : steps[0]!);
   const i = steps.indexOf(current);
+  // on a narrow screen the steps scroll sideways: keep the one you're on in view
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = strip.current, on = nav?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (nav && on && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' });
+  }, [current]);
   const go = (to: Step) => {
     setStep(to);
     const seen = [...new Set([...(saved?.progress.seen ?? []), current])];
@@ -52,12 +58,13 @@ export function WeeklyReviewPage() {
     nav('/');
   };
   const done = !!saved?.completedAt;
+  const finishedOn = saved?.completedAt ? dayInline(dayOfInstant(saved.completedAt, { tz: day.tz, rollover: day.rollover }), day.today) : '';
 
   return (
     <>
       <PageHead crumbs={<Link to="/review">End of day</Link>} title="Weekly review"
-        sub={done ? `You reviewed this week ${dayInline(saved!.completedAt!.slice(0, 10), day.today)}. You can go through it again.` : `The week of ${dayInline(w.period, day.today)}. About fifteen minutes; steps with nothing in them are skipped.`} />
-      <nav className="review-steps" aria-label="Steps">
+        sub={done ? `You finished this week’s review ${/^(today|yesterday)$/.test(finishedOn) ? finishedOn : `on ${finishedOn}`}. You can go through it again.` : `The week of ${shortDay(w.period)}. About fifteen minutes; steps with nothing in them are skipped.`} />
+      <nav ref={strip} className="review-steps" aria-label="Steps">
         {steps.map((s, n) => (
           <button key={s} className={`rstep ${s === current ? 'on' : ''} ${(saved?.progress.seen ?? []).includes(s) ? 'seen' : ''}`} aria-current={s === current ? 'step' : undefined} onClick={() => go(s)}>
             <span className="tnum">{n + 1}</span><span className="rstep-label">{STEP_TITLE[s]}</span>

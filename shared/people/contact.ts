@@ -12,11 +12,21 @@ const digits = (s: string) => s.replace(/[^\d+]/g, '');
 
 /** A first draft: friendly, short, about this one thing (yours to change). */
 export function draftMessage(t: Pick<Task, 'title' | 'expectedBy' | 'people'>, name: string | undefined, when?: string): string {
-  const hi = name ? `Hi ${name.split(/\s+/)[0]}` : 'Hi';
-  const owed = t.people.some((p) => p.role === 'waiting_on');
-  const what = t.title.replace(/^(ask|remind|chase|follow up( with)?)\s+\S+\s+(to|about)\s+/i, '');
-  if (owed) return `${hi}, just checking in about ${what}${when ? ` (we said ${when})` : ''}. Any news?`;
-  return `${hi}, how’s ${what} going? Let me know if you need anything from me.`;
+  const first = name?.trim().split(/\s+/)[0];
+  const hi = first ? `Hi ${first}` : 'Hi';
+  const said = when ? ` (we said ${when})` : '';
+  const title = t.title.trim().replace(/[.!?]+$/, '');
+  // "Ask Sam to book the van", "Remind Sam about the deposit", and, with their name, "Sam to send the mic stand", "Kenji owes me $40"
+  const who = [name?.trim(), first].filter((x): x is string => !!x).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const m = /^(?:ask|remind|chase|follow up(?: with)?)\s+\S+\s+(to|about)\s+(.+)$/i.exec(title)
+    ?? (who ? new RegExp(`^(?:${who})\\s+(to|will|should|owes me)\\s+(.+)$`, 'i').exec(title) : null);
+  if (m) {
+    const how = m[1] ?? '', rest = m[2] ?? '';
+    if (/^(about|owes me)$/i.test(how)) return `${hi}, just checking in about ${rest}${said}. Any news?`;
+    return `${hi}, just checking in: are you still able to ${rest}${said}? Let me know if you need anything from me.`;
+  }
+  if (t.people.some((p) => p.role === 'waiting_on')) return `${hi}, just checking in on “${title}”${said}. Any news?`;
+  return `${hi}, how’s “${title}” going? Let me know if you need anything from me.`;
 }
 
 /** Ways to send a draft (or call), from what you keep on them, their preferred way first. */

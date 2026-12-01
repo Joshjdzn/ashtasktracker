@@ -12,7 +12,7 @@ import { addDays } from '../../../shared/time/civil';
 import { useActions } from '../store/actions';
 import { find } from '../store/local';
 import { useData, useDay } from '../store/react';
-import { dayLabel } from '../format';
+import { dayInline, dayLabel } from '../format';
 import { Button, Dialog, useToast } from './ui';
 
 /** Who a follow-up on this task is with: the person it waits on, else the first one named. */
@@ -41,7 +41,7 @@ export function NudgeDialog({ t, onClose }: { t: Task; onClose: () => void }) {
   const [next, setNext] = useState<string | null>(addDays(day.today, cadence));
   const toast = useToast();
   const person = who != null ? find(data, data.people, who) : undefined;
-  const [draft, setDraft] = useState(() => draftMessage(t, name, t.expectedBy ? dayLabel(t.expectedBy, day.today) : undefined));
+  const [draft, setDraft] = useState(() => draftMessage(t, name, t.expectedBy ? dayInline(t.expectedBy, day.today) : undefined));
   const [drafting, setDrafting] = useState(false);
   const links = person ? appLinks(person, draft, t.title) : [];
   // what you sent becomes the note (yours to change), so the log says what was said
@@ -59,7 +59,7 @@ export function NudgeDialog({ t, onClose }: { t: Task; onClose: () => void }) {
         {person && (drafting ? (
           <div className="field draft">
             <span className="lbl">A message to {name} <span className="opt">(sent by you, from your app)</span></span>
-            <textarea className="input" rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Draft message" />
+            <textarea className="input" rows={4} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Draft message" />
             <div className="inline-form wrap">
               <Button variant="sm" icon={<Copy aria-hidden />} onClick={() => { void copy(); }}>Copy</Button>
               {links.map((l) => (

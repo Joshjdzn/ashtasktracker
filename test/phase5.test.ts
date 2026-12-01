@@ -686,7 +686,13 @@ describe('contact details, thresholds and board views', () => {
   it('a drafted follow-up opens in their app, their preferred way first; nothing is sent (pure)', () => {
     const t = mk({ title: 'Book the van', people: [{ personId: 3, role: 'waiting_on' }] });
     const draft = draftMessage(t, 'Sam Ortiz', 'Fri');
-    expect(draft).toBe('Hi Sam, just checking in about Book the van (we said Fri). Any news?');
+    expect(draft).toBe('Hi Sam, just checking in on “Book the van” (we said Fri). Any news?');
+    // a title that names them, or asks them, reads as a question to them
+    const owes = (title: string) => mk({ title, people: [{ personId: 3, role: 'waiting_on' }] });
+    expect(draftMessage(owes('Sam to send the mic stand'), 'Sam Ortiz', 'yesterday')).toBe('Hi Sam, just checking in: are you still able to send the mic stand (we said yesterday)? Let me know if you need anything from me.');
+    expect(draftMessage(owes('Ask Sam to book the van'), 'Sam Ortiz')).toBe('Hi Sam, just checking in: are you still able to book the van? Let me know if you need anything from me.');
+    expect(draftMessage(owes('Kenji owes me $40 for the movers'), 'Kenji', 'Fri')).toBe('Hi Kenji, just checking in about $40 for the movers (we said Fri). Any news?');
+    expect(draftMessage(mk({ title: 'Paint the fence', people: [{ personId: 3, role: 'responsible' }] }), 'Rafa')).toBe('Hi Rafa, how’s “Paint the fence” going? Let me know if you need anything from me.');
     const sam = { contacts: [{ kind: 'phone' as const, value: '+1 (555) 010-0100', label: 'Mobile' }, { kind: 'email' as const, value: 'sam@example.com', label: '' }], preferredChannel: 'whatsapp' as const };
     const links = appLinks(sam, 'See you & thanks?');
     expect(links.map((l) => l.kind)).toEqual(['whatsapp', 'text', 'email', 'call']);

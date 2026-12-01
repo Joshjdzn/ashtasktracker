@@ -1312,7 +1312,7 @@ body.focusing main.page-main { padding: 0; }
 .pl-title .ms { width: 14px; height: 14px; color: var(--lavender); }
 .plan-list .link { margin-top: 12px; }
 .inline-form.wrap { flex-wrap: wrap; align-items: flex-end; }
-.review-steps { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; }
+.review-steps { position: relative; display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; }
 .rstep { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--panel); color: var(--text-2); font: 600 13px/1 var(--font-ui); white-space: nowrap; cursor: pointer; }
 .rstep .tnum { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(255,255,255,.06); font-size: 12px; }
 .rstep.seen .tnum { background: color-mix(in srgb, var(--mint) 30%, transparent); color: var(--text); }

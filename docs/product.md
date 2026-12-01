@@ -364,8 +364,8 @@ when you need it.
   note of what was said, and when to follow up next. The note goes in their
   log and the task's. It **sends nothing** and makes no task.
   - With their contact details kept, Nudge also **drafts a short message**
-    about the task ("Hi Sam, just checking in about the van. Any news?"),
-    yours to change. *Copy* it, or open it in **Messages, WhatsApp or email**
+    about the task ("Hi Sam, just checking in: are you still able to book the
+    van (we said Fri)?"), yours to change. *Copy* it, or open it in **Messages, WhatsApp or email**
     (their preferred way first), or call. A link only opens your app with the
     text ready: **you** send it, or don't (Phase 5, R23).
 - **Replied:** finishing a reply (a task with a channel, for or from
