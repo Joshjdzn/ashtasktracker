@@ -99,3 +99,9 @@ export function minutesLabel(min: number): string {
   const h = Math.floor(min / 60), m = min % 60;
   return m ? `${h} h ${m} min` : `${h} h`;
 }
+
+/** "Sun, Dec 6" — for ranges and tight spaces. */
+export function shortDay(date: string): string {
+  const { y, m, d } = parts(date);
+  return `${DAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}, ${MONTHS[m - 1]} ${d}`;
+}

@@ -768,3 +768,5 @@ dialog.capture-dialog, dialog.palette { margin: 11vh auto auto; width: min(660px
   .check-list .icon-btn.ghosty[title="Make it a subtask"] { display: none; }
   .quick-row .btn.ghost { padding: 0 10px; }
 }
+.project-head > .link, .project-head > .outcome { align-self: flex-start; }
+.empty-run .day-head .dim { white-space: nowrap; }

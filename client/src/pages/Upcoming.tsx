@@ -12,7 +12,7 @@ import { liveTasks } from '../store/select';
 import { Rows } from '../components/Lists';
 import { useCaptureScope, useQuickAdd } from '../components/QuickAdd';
 import { Empty, PageHead } from '../components/ui';
-import { dayHeading, dayLabel } from '../format';
+import { dayHeading, dayLabel, shortDay } from '../format';
 
 const DAYS = 14;
 
@@ -50,7 +50,7 @@ export function UpcomingPage() {
         {total === 0 && <div className="panel"><Empty icon={<CalendarRange aria-hidden />} title="Nothing planned yet">Give a task a day (or a deadline) and it shows here on that day.</Empty></div>}
         {foldEmpty(days).map((run) => run.length >= 3 ? (
           <div key={run[0]!.date} className="day-block empty-day empty-run">
-            <div className="day-head"><h2>{dayHeading(run[0]!.date, day.today)} – {dayHeading(run[run.length - 1]!.date, day.today)}</h2><span className="dim small">Nothing planned</span></div>
+            <div className="day-head"><h2>{shortDay(run[0]!.date)} – {shortDay(run[run.length - 1]!.date)}</h2><span className="dim small">Nothing planned</span></div>
           </div>
         ) : run.map(({ date, tasks }) => (
           <section key={date} className={`day-block ${tasks.length ? '' : 'empty-day'}`} aria-label={dayHeading(date, day.today)}>
