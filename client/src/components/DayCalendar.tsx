@@ -17,7 +17,7 @@ import { useData, useDay } from '../store/react';
 import { itemsOn } from '../../../shared/calendar/view';
 import { useCalendarItems, useCapacity } from '../calendar/use';
 import { itemWhen } from '../calendar/text';
-import { dayHeading, dayInline, minutesLabel } from '../format';
+import { dayHeading, dayInline, dayLabel, minutesLabel } from '../format';
 import { BlockSheet, CapacityCard, EventSheet, LinkQuestions, eventWhen } from './CalendarSheets';
 import { Lane, Rows } from './Lists';
 
@@ -30,15 +30,16 @@ function dayItems(items: CalItem[], date: CivilDate, zone: string): CalItem[] {
   return [...on.allDay, ...on.timed].filter((i) => SHOWN.has(i.kind) && !i.cancelled);
 }
 
-function ItemRows({ items, onOpen, past }: { items: CalItem[]; onOpen: (s: Sheet) => void; past?: (it: CalItem) => boolean }) {
+function ItemRows({ items, onOpen, past, withDay }: { items: CalItem[]; onOpen: (s: Sheet) => void; past?: (it: CalItem) => boolean; withDay?: boolean }) {
   const day = useDay();
+  const dayOf = (it: CalItem) => (it.allDay ? it.startDate! : civilOf(new Date(it.start!), day.tz).date);
   return (
     <ul className="cal-digest">
       {items.map((it) => (
         <li key={it.id}>
           <button className={`cal-row k-${it.kind} ${past?.(it) ? 'done' : ''}`} style={it.color ? { ['--cal' as string]: it.color } : undefined}
             onClick={() => onOpen(it.blockId != null ? { kind: 'block', ref: it.blockId } : { kind: 'event', ref: it.eventId })}>
-            <span className="when">{itemWhen(it, day.tz, day.today)}</span>
+            <span className="when">{withDay ? `${dayLabel(dayOf(it), day.today)}, ` : ''}{itemWhen(it, day.tz, day.today)}</span>
             <span className="what"><span className="n">{it.title}</span>{it.detail && <span className="cal-meta">{it.kind === 'blocks' ? 'Time block' : it.detail}</span>}</span>
           </button>
         </li>
@@ -72,6 +73,14 @@ function usePrep(from: CivilDate, days: number): { t: Task; why: string }[] {
   }, [data, from, days, day.tz, day.today]);
 }
 
+/** "An overlap", "A block outside your hours", "2 overlaps and a block outside your hours". */
+export function flagWords(c: DayCapacity): string {
+  const over = c.conflicts.filter((x) => x.kind !== 'block_outside_hours').length, out = c.conflicts.length - over;
+  const parts = [over ? (over === 1 ? 'an overlap' : `${over} overlaps`) : '', out ? (out === 1 ? 'a block outside your hours' : `${out} blocks outside your hours`) : ''].filter(Boolean);
+  const s = parts.join(' and ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 const relevant = (c: DayCapacity | undefined) => !!c && (c.blockedMin > 0 || c.estimatedMin > 0 || c.busyMin > 0 || c.conflicts.length > 0);
 
 // ── Today ──
@@ -97,7 +106,7 @@ export function TodayCalendar() {
         <div className="stack s3">
           {today.length > 0 && <ItemRows items={today} onOpen={setSheet} past={(it) => !it.allDay && Date.parse(it.end ?? it.start!) < now} />}
           {cap && relevant(cap) && <CapacityCard date={day.today} cap={cap} compact />}
-          {cap && cap.conflicts.length > 0 && <p className="cal-help"><AlertTriangle aria-hidden className="cal-inline-ic" />{cap.conflicts.length === 1 ? 'One clash' : `${cap.conflicts.length} clashes`} today. <Link to={`/calendar?view=day&date=${day.today}`}>See the day</Link></p>}
+          {cap && cap.conflicts.length > 0 && <p className="cal-help"><AlertTriangle aria-hidden className="cal-inline-ic" />{flagWords(cap)} today. <Link to={`/calendar?view=day&date=${day.today}`}>See the day</Link></p>}
           {prep.length > 0 && (
             <div className="stack s2">
               <b className="cal-sub">Preparation for the next three days</b>
@@ -168,7 +177,7 @@ export function WeekCalendar({ from }: { from: CivilDate }) {
           <div key={d} className="cal-week-day">
             <div className="cal-week-head"><b>{dayHeading(d, day.today)}</b>{c && <LoadLine c={c} />}</div>
             {list.length > 0 && <ItemRows items={list} onOpen={setSheet} />}
-            {c && c.conflicts.length > 0 && <p className="cal-help"><AlertTriangle aria-hidden className="cal-inline-ic" />{c.conflicts.length === 1 ? 'One clash' : `${c.conflicts.length} clashes`}. <Link to={`/calendar?view=day&date=${d}`}>See the day</Link></p>}
+            {c && c.conflicts.length > 0 && <p className="cal-help"><AlertTriangle aria-hidden className="cal-inline-ic" />{flagWords(c)}. <Link to={`/calendar?view=day&date=${d}`}>See the day</Link></p>}
           </div>
         );
       })}
@@ -213,12 +222,12 @@ export function WeekLoadWidget() {
     <div className="stack s3">
       <p className="muted small">{minutesLabel(known)} blocked and about {minutesLabel(est)} estimated, of {minutesLabel(free)} free in the next seven days{unsized ? `; ${unsized} task${unsized === 1 ? '' : 's'} with no estimate not counted` : ''}.{over ? ` ${over === 1 ? 'One day is' : `${over} days are`} fuller than your time.` : ''}</p>
       <ul className="cal-week-load">
-        {days.map((d) => { const c = caps.get(d)!; return <li key={d}><Link to={`/calendar?view=day&date=${d}`}>{dayInline(d, day.today)}</Link><LoadLine c={c} /></li>; })}
+        {days.map((d) => { const c = caps.get(d)!; return <li key={d}><Link to={`/calendar?view=day&date=${d}`}>{dayLabel(d, day.today)}</Link><LoadLine c={c} /></li>; })}
       </ul>
       {next.length > 0 && (
         <>
           <b className="cal-sub">Next appointments</b>
-          <ItemRows items={next} onOpen={setSheet} />
+          <ItemRows items={next} onOpen={setSheet} withDay />
         </>
       )}
       <Sheets sheet={sheet} close={() => setSheet(null)} />

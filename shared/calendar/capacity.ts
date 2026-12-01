@@ -63,6 +63,8 @@ export interface DayInput {
   blocks: TimeBlock[];
   /** open tasks planned for the day, or due that day with no planned day */
   tasks: Task[];
+  /** today: count only from this minute of the day on (what's left), so the afternoon doesn't claim the morning's free time */
+  fromMinute?: number;
 }
 
 export type Conflict =
@@ -95,7 +97,9 @@ const live = (e: CalEvent) => !e.deletedAt && e.status !== 'cancelled' && !e.blo
 const busyEvent = (e: CalEvent) => live(e) && e.transparency === 'opaque';
 
 export function dayCapacity(d: DayInput): DayCapacity {
-  const hours: Span[] = merge((d.availability.days[String(weekdayOf(d.date)) as keyof Availability['days']] ?? []).map(([a, b]) => [minutesOf(a), minutesOf(b)] as Span));
+  const lo = Math.max(0, Math.min(1440, d.fromMinute ?? 0));
+  const fromNow = (s: Span | null): Span | null => (s ? clip([Math.max(s[0], lo), s[1]]) : null);
+  const hours: Span[] = merge((d.availability.days[String(weekdayOf(d.date)) as keyof Availability['days']] ?? []).map(([a, b]) => fromNow([minutesOf(a), minutesOf(b)])).filter((s): s is Span => !!s));
   const prot: Span[] = d.availability.protected.filter((p) => p.weekdays.includes(weekdayOf(d.date))).map((p) => [minutesOf(p.from), minutesOf(p.to)] as Span);
   const timed = d.events.filter((e) => busyEvent(e) && !e.allDay && e.startAt && e.endAt);
   const busyAllDay = d.events.some((e) => busyEvent(e) && e.allDay && e.startDate! <= d.date && e.endDate! > d.date);
@@ -107,7 +111,7 @@ export function dayCapacity(d: DayInput): DayCapacity {
   const busyIn = intersect(busy, afterProtected);
   const available = subtract(afterProtected, busy);
 
-  const blocks = d.blocks.filter((b) => !b.deletedAt).map((b) => ({ b, s: spanOn(d.date, b.startAt, b.endAt, d.zone) })).filter((x): x is { b: TimeBlock; s: Span } => !!x.s);
+  const blocks = d.blocks.filter((b) => !b.deletedAt).map((b) => ({ b, s: fromNow(spanOn(d.date, b.startAt, b.endAt, d.zone)) })).filter((x): x is { b: TimeBlock; s: Span } => !!x.s);
   const blockedMin = total(merge(blocks.map((x) => x.s)));
   const blockedFor = new Map<string, number>();
   for (const { b, s } of blocks) blockedFor.set(String(b.taskId), (blockedFor.get(String(b.taskId)) ?? 0) + (s[1] - s[0]));

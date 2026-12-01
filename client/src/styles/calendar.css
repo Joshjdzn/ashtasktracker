@@ -266,6 +266,15 @@
 .cal-protect .input[type="time"] { width: 112px; }
 .cal-protect .seg button { min-height: 36px; padding: 0 8px; }
 
+.cal-sub-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px; border-radius: 12px; background: var(--row); }
+.cal-sub-row .name { flex: 1 1 180px; min-width: 0; }
+.cal-sub-row .name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-sub-row .check { min-height: 36px; }
+.cal-sub-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; align-items: start; }
+.cal-sub-add .cal-actions { grid-column: 1 / -1; }
+.cal-feed { display: flex; gap: 8px; align-items: center; }
+.cal-feed .input { flex: 1; min-width: 0; font-size: 12.5px; }
+
 @media (max-width: 1180px) {
   .cal-day-layout { grid-template-columns: minmax(0, 1fr) 280px; }
 }
@@ -290,4 +299,5 @@
   .cal-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cal-protect .seg { flex-wrap: wrap; }
   .cal-chip-item, .cal-more { min-height: 32px; }
+  .cal-sub-add { grid-template-columns: minmax(0, 1fr); }
 }

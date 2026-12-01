@@ -159,6 +159,17 @@ describe('capacity', () => {
     expect(cap.conflicts.map((c) => c.kind).sort()).toEqual(['block_outside_hours', 'block_over_event', 'block_over_event', 'double_booked']);
   });
 
+  it('today counts from now: the afternoon doesn’t claim the morning’s free time, and a block that’s over isn’t time set aside any more', () => {
+    const t = mkTask({ title: 'Write the report', scheduledDate: day, estimateMin: 120 });
+    const input = { date: day, zone: NY, availability: DEFAULT_AVAILABILITY, events: [call], tasks: [t], blocks: [block(Number(t.id), at('09:00'), at('10:00')), block(Number(t.id), at('15:00'), at('16:00'))] };
+    const whole = dayCapacity(input);
+    const afterLunch = dayCapacity({ ...input, fromMinute: 14 * 60 });
+    expect(whole).toMatchObject({ availableMin: 355, blockedMin: 120 });
+    // 2 PM to 5 PM; the 3 PM block is still ahead; of the 2 h it needs, 1 h isn't placed (the morning's block counts once it's marked done, as recorded time)
+    expect(afterLunch).toMatchObject({ workingMin: 180, availableMin: 180, blockedMin: 60, estimatedMin: 60 });
+    expect(afterLunch.openSpans).toEqual([[14 * 60, 15 * 60], [16 * 60, 17 * 60]]);
+  });
+
   it('a day off has no time; an all-day busy event takes the whole day', () => {
     const sunday = dayCapacity({ date: '2026-12-06', zone: NY, availability: DEFAULT_AVAILABILITY, events: [], blocks: [], tasks: [mkTask({ title: 'Read', scheduledDate: '2026-12-06', estimateMin: 30 })] });
     expect(sunday).toMatchObject({ availableMin: 0, estimatedMin: 30, overloaded: true });

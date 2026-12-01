@@ -62,12 +62,12 @@ export function useCalendarItems(from: CivilDate, to: CivilDate): CalItem[] {
 }
 
 /** Capacity for one day (the Day view, Today) or several (the Week view). */
-export function capacityFor(data: Data, date: CivilDate, zone: string): DayCapacity {
+export function capacityFor(data: Data, date: CivilDate, zone: string, fromMinute?: number): DayCapacity {
   const busyCals = new Set(liveCalendars(data).filter((c) => c.countsAsBusy).map((c) => String(canon(data, c.id))));
   return dayCapacity({
     date, zone, availability: availabilityOf(data),
     events: [...data.events.values()].filter((e) => busyCals.has(String(canon(data, e.calendarId)))),
-    blocks: [...data.blocks.values()], tasks: tasksForDay(liveTasks(data), date),
+    blocks: [...data.blocks.values()], tasks: tasksForDay(liveTasks(data), date), fromMinute,
   });
 }
 
@@ -75,7 +75,9 @@ export function useCapacity(dates: CivilDate[]): Map<CivilDate, DayCapacity> {
   const data = useData();
   const day = useDay();
   const key = dates.join(',');
-  return useMemo(() => new Map(key ? key.split(',').map((d) => [d, capacityFor(data, d, day.tz)] as const) : []), [data, day.tz, key]);
+  // today: what's left of it (to the quarter hour, so it doesn't recompute every minute)
+  const nowMin = Math.floor((Number(day.time.slice(0, 2)) * 60 + Number(day.time.slice(3, 5))) / 15) * 15;
+  return useMemo(() => new Map(key ? key.split(',').map((d) => [d, capacityFor(data, d, day.tz, d === day.today ? nowMin : undefined)] as const) : []), [data, day.tz, day.today, nowMin, key]);
 }
 
 /** Tasks tied to appointments that moved or were cancelled, set to ask you. */

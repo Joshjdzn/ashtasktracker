@@ -22,6 +22,7 @@ import { setSessionCookie } from './routes/auth';
 import { lookupSession } from './auth/sessions';
 import { verifyToken } from './auth/tokens';
 import { sealer, type Sealer } from './crypto/seal';
+import type { Lookup } from './calendar/ics';
 import { registerAuth } from './routes/auth';
 import { registerMe } from './routes/me';
 import { registerTokens } from './routes/tokens';
@@ -39,8 +40,10 @@ export interface AppCtx {
   seal: Sealer;
   /** Whether cookies set on this request should be Secure. */
   secureCookies: (req: FastifyRequest) => boolean;
-  /** outbound HTTP (Google): the real fetch, or a stand-in in tests */
+  /** outbound HTTP (Google, calendar subscriptions): the real fetch, or a stand-in in tests */
   fetch: typeof fetch;
+  /** a host's addresses (checking a subscription's address is public): the system's DNS, or a stand-in in tests */
+  lookup?: Lookup;
 }
 
 /** Routes anyone may call, each with its reason. Everything else must call a guard. */
@@ -49,6 +52,7 @@ export const PUBLIC_ROUTES: Record<string, string> = {
   'GET /api/auth/status': 'the sign-in page asks which step to show',
   'POST /api/auth/login': 'signing in',
   'POST /api/auth/logout': 'signing out works even with an expired session',
+  'GET /ics/:file': 'your private calendar feed, for other calendar apps; it answers only to the secret in its address (only its hash is kept), and shows nothing without it',
   'POST /hooks/google/calendar': 'Google pushes "a calendar changed" here; each push is checked against its channel’s secret token (server/calendar/sync.ts onPush), and only marks that calendar for the next sync',
 };
 
@@ -68,13 +72,14 @@ const SECURITY_HEADERS: Record<string, string> = {
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
 };
 
-export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean; fetch?: typeof fetch }): Promise<FastifyInstance & { routeList: string[] }> {
+export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean; fetch?: typeof fetch; lookup?: Lookup }): Promise<FastifyInstance & { routeList: string[] }> {
   const { db, config } = opts;
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 1024 * 1024 }) as unknown as FastifyInstance & { routeList: string[] };
   const ctx: AppCtx = {
     db, config, now: opts.now ?? (() => new Date()), seal: sealer(config.sessionSecret, 'stored-secrets'),
     secureCookies: (req) => config.production || req.protocol === 'https',
     fetch: opts.fetch ?? ((...a) => fetch(...a)),
+    lookup: opts.lookup,
   };
 
   const routeList: string[] = [];

@@ -1,5 +1,6 @@
 // The background jobs, each idempotent under its advisory lock (server/jobs/runner.ts).
 
+import { syncIcsAll } from '../calendar/ics';
 import { createSnapshot } from '../backup/snapshot';
 import { copyNewestOffsite } from '../backup/offsite';
 import { collectBlobs, copyBlobsOffsite, fetchMissingBlobs } from '../backup/blobs';
@@ -133,4 +134,17 @@ export const googleJob: Job = {
   },
 };
 
-export const JOBS: Job[] = [routinesJob, notifyJob, backupJob, offsiteJob, cleanupJob, purgeTrashJob, googleJob];
+/**
+ * Calendar subscriptions (ICS addresses): each refreshed hourly (or when you ask), from public https addresses only;
+ * unchanged events aren't written, and tasks tied to changed ones follow their links.
+ */
+export const icsJob: Job = {
+  name: 'ics',
+  period: everyMinute(),
+  async run({ db, config, now, fetch: f, lookup }) {
+    const r = await syncIcsAll({ db, now, fetch: f ?? ((...a) => fetch(...a)), lookup, seal: sealer(config.sessionSecret, 'stored-secrets') });
+    return { status: r.calendars ? 'ok' : 'skipped', detail: r };
+  },
+};
+
+export const JOBS: Job[] = [routinesJob, notifyJob, backupJob, offsiteJob, cleanupJob, purgeTrashJob, googleJob, icsJob];

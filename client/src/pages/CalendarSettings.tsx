@@ -8,13 +8,14 @@ import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { AvailabilitySchema, DEFAULT_AVAILABILITY, type Availability, type Calendar } from '../../../shared/calendar/model';
 import type { GoogleStatus } from '../../../shared/tasks/model';
+import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, useSave } from '../api';
 import { useReauth } from '../reauth';
 import { useActions } from '../store/actions';
 import { useData, useDay, useStore } from '../store/react';
 import { ago, clock, minutesLabel, timeLabel } from '../format';
 import { availabilityOf, liveCalendars, prefsOf } from '../calendar/use';
-import { Button, Dialog, FormError, Panel, useToast } from '../components/ui';
+import { Button, Dialog, Field, FormError, Panel, fieldProps, useToast } from '../components/ui';
 
 const RESULT: Record<string, { ok: boolean; text: string }> = {
   connected: { ok: true, text: 'Google Calendar is connected. Your main calendar is syncing; choose any others below.' },
@@ -29,8 +30,10 @@ export function CalendarSettings() {
   return (
     <>
       <GoogleSection />
+      <SubscriptionsSection />
       <HoursSection />
       <RemindersSection />
+      <FeedSection />
     </>
   );
 }
@@ -64,8 +67,9 @@ function GoogleSection() {
   const google = liveCalendars(data).filter((c) => c.source === 'google').sort((a, b) => Number(b.isWriteTarget) - Number(a.isWriteTarget) || Number(b.selected) - Number(a.selected) || a.name.localeCompare(b.name));
 
   return (
-    <Panel title="Google Calendar" sub={g ? g.accountEmail : 'Not connected'}>
+    <Panel title={<>Google Calendar <span className="chip yellow cal-chip">Beta</span></>} sub={g ? g.accountEmail : 'Not connected'}>
       <div className="stack s3">
+        <p className="cal-help">Beta: checked against a stand-in that behaves as Google documents, not yet against a real Google account.</p>
         {notice && <div className={`cal-notice ${notice.ok ? 'ok' : 'warn'}`} role="status">{notice.ok ? <CheckCircle2 aria-hidden /> : <AlertTriangle aria-hidden />}<div><p>{notice.text}</p></div></div>}
         {!g || g.status === 'disconnected' ? (
           <>
@@ -229,6 +233,95 @@ function RemindersSection() {
         </label>
         <label className="check"><input type="checkbox" checked={prefs.blockReminders} onChange={(e) => act.cal.setPrefs({ ...prefs, blockReminders: e.target.checked }, e.target.checked ? 'Reminders when a time block starts' : 'No reminders for time blocks')} />Remind me when a time block starts</label>
         <p className="cal-help">Appointments are yours (made here) and Google events you’ve tied a task to or marked as an appointment. Other Google events don’t remind you here; Google does that.</p>
+      </div>
+    </Panel>
+  );
+}
+
+// ── other calendars (ICS addresses) ──
+
+function SubscriptionsSection() {
+  const data = useData();
+  const store = useStore();
+  const act = useActions();
+  const toast = useToast();
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const subs = liveCalendars(data).filter((c) => c.source === 'ics').sort((a, b) => a.name.localeCompare(b.name));
+  const done = (r: { calendars: Calendar[]; result?: { error: string | null } }, message: string) => {
+    store.absorb({ calendars: r.calendars });
+    void store.sync();
+    toast(r.result?.error ? { kind: 'error', message: r.result.error } : { kind: 'ok', message });
+  };
+  const add = useSave((b: { name: string; url: string }) => api<{ calendars: Calendar[]; result: { error: string | null } }>('/api/calendar/subscriptions', { body: b }), {
+    onSuccess: (r, b) => { setName(''); setUrl(''); done(r, `Subscribed to ${b.name}`); },
+  });
+  const refresh = useSave((c: Calendar) => api<{ calendars: Calendar[]; result: { error: string | null } }>(`/api/calendar/subscriptions/${String(c.id)}/refresh`, { body: {} }), {
+    onSuccess: (r, c) => done(r, `${c.name} is up to date`),
+  });
+  const remove = useSave((c: Calendar) => api<{ calendars: Calendar[] }>(`/api/calendar/subscriptions/${String(c.id)}`, { method: 'DELETE' }), {
+    onSuccess: (r, c) => done(r, `Unsubscribed from ${c.name}`),
+  });
+  const err = add.error?.fields ?? {};
+  return (
+    <Panel title="Other calendars" sub="Subscribe to a calendar’s ICS (iCal) address: a school or club calendar, a shared family one, a work calendar. Read-only, updated every hour.">
+      <div className="stack s3">
+        {subs.map((c) => (
+          <div key={String(c.id)} className="cal-sub-row">
+            <span className="cal-dot" style={{ background: c.color ?? 'var(--neutral)' }} />
+            <span className="name"><b>{c.name}</b><span className="cal-meta">{c.syncError ?? (c.syncedAt ? `Updated ${ago(c.syncedAt)}` : 'Not updated yet')}</span></span>
+            <label className="check"><input type="checkbox" checked={c.shown} onChange={(e) => act.cal.updateCalendar(c, { shown: e.target.checked }, e.target.checked ? `Showing ${c.name}` : `Hid ${c.name}`)} />Show</label>
+            <label className="check"><input type="checkbox" checked={c.countsAsBusy} onChange={(e) => act.cal.updateCalendar(c, { countsAsBusy: e.target.checked }, e.target.checked ? `${c.name} counts as busy` : `${c.name} doesn’t count as busy`)} />Busy</label>
+            <Button variant="sm ghost" icon={<RefreshCw aria-hidden />} busy={refresh.isPending && refresh.variables === c} onClick={() => refresh.mutate(c)} aria-label={`Update ${c.name} now`}>Update</Button>
+            <Button variant="sm ghost danger" icon={<Trash2 aria-hidden />} onClick={() => remove.mutate(c)} aria-label={`Unsubscribe from ${c.name}`}>Remove</Button>
+          </div>
+        ))}
+        <form className="cal-sub-add" onSubmit={(e) => { e.preventDefault(); add.mutate({ name: name.trim() || 'Calendar', url }); }} noValidate>
+          <Field label="Name" htmlFor="ics-name" error={err.name}>
+            <input id="ics-name" className="input" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} placeholder="School" />
+          </Field>
+          <Field label="Address" htmlFor="ics-url" error={err.url} help="Starts with https:// or webcal://. Ash Tasks only fetches public addresses.">
+            <input {...fieldProps('ics-url', err.url)} className="input" value={url} maxLength={2000} inputMode="url" onChange={(e) => setUrl(e.target.value)} placeholder="webcal://…/calendar.ics" />
+          </Field>
+          {add.error && !Object.keys(err).length && <FormError error={add.error} />}
+          <div className="cal-actions"><Button type="submit" variant="primary" busy={add.isPending} disabled={!url.trim()}>Subscribe</Button></div>
+        </form>
+      </div>
+    </Panel>
+  );
+}
+
+// ── your private feed ──
+
+function FeedSection() {
+  const reauth = useReauth();
+  const toast = useToast();
+  const status = useQuery({ queryKey: ['calendar-feed'], queryFn: () => api<{ active: boolean; createdAt: string | null; lastUsedAt: string | null }>('/api/calendar/feed') });
+  const [url, setUrl] = useState<string | null>(null);
+  const make = useSave(() => reauth(() => api<{ url: string }>('/api/calendar/feed', { body: {} })), { onSuccess: (r) => setUrl(r.url) });
+  const stop = useSave(() => api<{ active: boolean }>('/api/calendar/feed', { method: 'DELETE' }), { onSuccess: () => { setUrl(null); toast({ kind: 'ok', message: 'Your calendar address is turned off.' }); } });
+  const copy = async () => {
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); toast({ kind: 'ok', message: 'Copied the address.' }); } catch { toast({ kind: 'error', message: 'Couldn’t copy it: select the address and copy it yourself.' }); }
+  };
+  const active = status.data?.active;
+  return (
+    <Panel title="Your calendar in other apps" sub="A private address Apple Calendar, Outlook or Google can subscribe to: your tasks with a day, deadlines, time blocks and the appointments you made here.">
+      <div className="stack s3">
+        <p className="cal-help">Anyone with the address can see those titles, so keep it to yourself. Making a new one turns the old one off. Other apps check it every half hour or so.</p>
+        {url && (
+          <div className="cal-feed">
+            <input className="input" readOnly value={url} aria-label="Your calendar address" onFocus={(e) => e.target.select()} />
+            <Button variant="sm" onClick={() => { void copy(); }}>Copy</Button>
+          </div>
+        )}
+        {url && <p className="cal-help">Shown once: copy it now. If you lose it, make a new one.</p>}
+        {!url && active && <p className="cal-help">On since {status.data!.createdAt ? ago(status.data!.createdAt) : 'earlier'}{status.data!.lastUsedAt ? `; last read ${ago(status.data!.lastUsedAt)}` : '; not read yet'}.</p>}
+        {make.error && <FormError error={make.error} />}
+        <div className="cal-actions">
+          <Button variant={active ? 'sm' : 'primary'} busy={make.isPending} onClick={() => make.mutate(undefined)}>{active ? 'Make a new address' : 'Make an address'}</Button>
+          {active && <Button variant="sm ghost danger" busy={stop.isPending} onClick={() => stop.mutate(undefined)}>Turn it off</Button>}
+        </div>
       </div>
     </Panel>
   );

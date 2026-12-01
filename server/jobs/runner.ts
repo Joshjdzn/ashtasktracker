@@ -4,6 +4,7 @@
 // job's advisory lock. A second process, a restart or an overlapping tick finds
 // the row and skips. A failed run may be retried after 15 minutes.
 
+import type { Lookup } from '../calendar/ics';
 import type { Config } from '../config';
 import type { Db } from '../db/db';
 import { addDays } from '../../shared/time/civil';
@@ -13,8 +14,10 @@ export interface JobCtx {
   db: Db;
   config: Config;
   now: () => Date;
-  /** outbound HTTP (Google): the real fetch, or a stand-in in tests */
+  /** outbound HTTP (Google, calendar subscriptions): the real fetch, or a stand-in in tests */
   fetch?: typeof fetch;
+  /** a host's addresses (calendar subscriptions): the system's DNS, or a stand-in in tests */
+  lookup?: Lookup;
 }
 
 export type JobOutcome = { status: 'ok' | 'skipped'; detail?: Record<string, unknown> } | void;

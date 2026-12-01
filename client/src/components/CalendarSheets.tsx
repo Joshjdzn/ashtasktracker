@@ -563,7 +563,8 @@ export function CapacityCard({ date, cap, compact = false }: { date: CivilDate; 
     return out;
   }, [cap, dayTasks, data, date, day.tz, day.today, day.time]);
 
-  const line = cap.overloaded ? `About ${minutesLabel(-cap.freeMin)} more than your free time` : cap.availableMin === 0 && !cap.blockedMin && !cap.estimatedMin ? 'No working hours set for this day' : `${minutesLabel(Math.max(0, cap.freeMin))} still free`;
+  const left = date === day.today ? ' left today' : '';
+  const line = cap.overloaded ? `About ${minutesLabel(-cap.freeMin)} more than your free time${left}` : cap.availableMin === 0 && !cap.blockedMin && !cap.estimatedMin ? 'No working hours set for this day' : `${minutesLabel(Math.max(0, cap.freeMin))} still free${left}`;
   return (
     <div className={`cal-cap ${cap.overloaded ? 'over' : ''} ${compact ? 'compact' : ''}`}>
       <div className="cal-cap-head"><b>{line}</b></div>

@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../server/app';
+import type { Lookup } from '../server/calendar/ics';
 import { type Config, loadConfig } from '../server/config';
 import { type Db, openPglite, openPostgres } from '../server/db/db';
 import { migrate } from '../server/db/migrate';
@@ -56,12 +57,12 @@ export class Clock {
   advance(ms: number) { this.t += ms; }
 }
 
-export async function testApp(opts: { db?: Db; config?: Config; clock?: Clock; fetch?: typeof fetch } = {}) {
+export async function testApp(opts: { db?: Db; config?: Config; clock?: Clock; fetch?: typeof fetch; lookup?: Lookup } = {}) {
   const db = opts.db ?? (await freshDb());
   const config = opts.config ?? testConfig();
   const clock = opts.clock ?? new Clock();
   await ensureOwner(db, config);
-  const app = await buildApp({ db, config, now: clock.now, fetch: opts.fetch });
+  const app = await buildApp({ db, config, now: clock.now, fetch: opts.fetch, lookup: opts.lookup });
   return { app, db, config, clock };
 }
 

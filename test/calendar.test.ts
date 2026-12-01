@@ -236,6 +236,7 @@ describe('reminders, through your notifications', () => {
     await prefs({ blockReminders: true });
     await plan();
     const b = (await pending('block:')).find((n) => n.title === 'Write the grant application');
-    expect(b).toMatchObject({ body: 'Time set aside: 1 PM – 2:30 PM', subject_ids: [Number(write.id)], state: 'pending' });
+    expect(b).toMatchObject({ body: 'Time set aside: 1 PM – 2:30 PM', state: 'pending' });
+    expect(b!.subject_ids.map(Number)).toEqual([Number(write.id)]);
   });
 });

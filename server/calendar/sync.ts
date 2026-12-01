@@ -316,43 +316,43 @@ export async function onPush(db: Db, h: { channelId?: string; token?: string; re
 // ── after a sync: tasks tied to what changed ──
 
 async function followChanges(c: Ctx) {
-  for (const id of c.changed) {
-    const ev = await c.d.db.one<{ id: number; status: string; ical_uid: string | null; calendar_id: number }>(`SELECT id, status, ical_uid, calendar_id FROM events WHERE id = $1`, [id]);
+  await followEvents({ db: c.d.db, now: c.d.now, userId: c.userId, ops: c.ops }, c.changed);
+}
+
+/** After any calendar's events changed (Google's, or a subscription's): tasks tied to them follow their links, and you're told once. */
+export async function followEvents(x: { db: Db; now: () => Date; userId: number; ops: OpCtx }, changed: Iterable<number>) {
+  for (const id of changed) {
+    const ev = await x.db.one<{ id: number; status: string; ical_uid: string | null; calendar_id: number }>(`SELECT id, status, ical_uid, calendar_id FROM events WHERE id = $1`, [id]);
     if (!ev) continue;
     let target = ev.id;
     // gone from one calendar but in another (an event moved between calendars): its links go with it
     if (ev.status === 'cancelled' && ev.ical_uid) {
-      const twin = await c.d.db.one<{ id: number }>(
+      const twin = await x.db.one<{ id: number }>(
         `SELECT id FROM events WHERE user_id = $1 AND ical_uid = $2 AND id <> $3 AND status <> 'cancelled' AND deleted_at IS NULL AND recurring_event_id IS NOT DISTINCT FROM (SELECT recurring_event_id FROM events WHERE id = $3)
-          ORDER BY updated_at DESC LIMIT 1`, [c.userId, ev.ical_uid, ev.id]);
+          ORDER BY updated_at DESC LIMIT 1`, [x.userId, ev.ical_uid, ev.id]);
       if (twin) {
-        const moved = await c.d.db.query<{ id: number }>(`UPDATE task_event_links SET event_id = $2 WHERE event_id = $1 AND deleted_at IS NULL RETURNING id`, [ev.id, twin.id]);
+        const moved = await x.db.query<{ id: number }>(`UPDATE task_event_links SET event_id = $2 WHERE event_id = $1 AND deleted_at IS NULL RETURNING id`, [ev.id, twin.id]);
         if (moved.length) target = twin.id;
       }
     }
-    const touched = await propagateEvent(c.ops, target);
-    await noticeChange(c, target, touched.tasks);
+    const touched = await propagateEvent(x.ops, target);
+    await noticeChange(x, target, touched.tasks);
   }
 }
 
-/**
- * An appointment changed in Google and tasks are tied to it: one notice (through your notifications, as a reminder)
- * saying what moved with it and what's waiting for you to decide. Once per change: the key is the appointment's
- * new time (or "cancelled"), so a re-run or another sync never sends it twice.
- */
-async function noticeChange(c: Ctx, eventId: number, moved: number[]) {
-  const [ev] = await loadEvents(c.d.db, c.userId, 'id = $2', [eventId]);
+async function noticeChange(c: { db: Db; now: () => Date; userId: number }, eventId: number, moved: number[]) {
+  const [ev] = await loadEvents(c.db, c.userId, 'id = $2', [eventId]);
   if (!ev || !ev.isAppointment) return;
-  const zone = (await c.d.db.one<{ tz: string }>(`SELECT current_tz AS tz FROM users WHERE id = $1`, [c.userId]))!.tz;
-  const links = await loadLinks(c.d.db, c.userId, 'l.event_id = $2 AND l.deleted_at IS NULL', [eventId]);
+  const zone = (await c.db.one<{ tz: string }>(`SELECT current_tz AS tz FROM users WHERE id = $1`, [c.userId]))!.tz;
+  const links = await loadLinks(c.db, c.userId, 'l.event_id = $2 AND l.deleted_at IS NULL', [eventId]);
   const asks: string[] = [];
   for (const l of links) {
-    const [t] = await loadTasks(c.d.db, c.userId, 'id = $2', [l.taskId]);
+    const [t] = await loadTasks(c.db, c.userId, 'id = $2', [l.taskId]);
     if (!t) continue;
     const d = decide(l, t, ev, zone);
     if ((d.kind === 'move' && !d.auto) || (d.kind === 'cancelled' && d.action === 'ask')) asks.push(t.title);
   }
-  const movedTitles = moved.length ? (await loadTasks(c.d.db, c.userId, 'id = ANY($2::bigint[])', [moved])).map((t) => t.title) : [];
+  const movedTitles = moved.length ? (await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [moved])).map((t) => t.title) : [];
   if (!asks.length && !movedTitles.length) return;
   const gone = ev.status === 'cancelled' || !!ev.deletedAt;
   const when = ev.allDay ? `${ev.startDate}` : ev.startAt!;
@@ -361,12 +361,12 @@ async function noticeChange(c: Ctx, eventId: number, moved: number[]) {
   const dayText = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
   const whenText = ev.allDay ? `to ${dayText}` : `to ${dayText}, ${new Date(ev.startAt!).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }).replace(':00', '')}`;
   const body = [movedTitles.length ? `Moved with it: ${movedTitles.join(', ')}.` : '', asks.length ? `Yours to decide: ${asks.join(', ')}.` : ''].filter(Boolean).join(' ');
-  const s = await loadNotifySettings(c.d.db, c.userId);
-  await c.d.db.query(
+  const s = await loadNotifySettings(c.db, c.userId);
+  await c.db.query(
     `INSERT INTO notifications (user_id, dedupe_key, category, planned, priority, title, body, link, subject_ids, channels, fire_at)
      VALUES ($1, $2, 'reminder', false, 'normal', $3, $4, $5, '{}', $6, $7) ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
     [c.userId, `apptchange:${eventId}:${gone ? 'cancelled' : when}`, (gone ? `${ev.title} was cancelled` : `${ev.title} moved ${whenText}`).slice(0, 300), body.slice(0, 2000),
-      `/calendar?view=day&date=${at.date}`, s.channels.reminder, c.d.now().toISOString()]);
+      `/calendar?view=day&date=${at.date}`, s.channels.reminder, c.now().toISOString()]);
 }
 
 /** Sync one account: its calendar list now and then, each chosen calendar when due (or pushed), series further ahead, your blocks out. */
