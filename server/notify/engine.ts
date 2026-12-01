@@ -299,7 +299,8 @@ async function sendDue(deps: NotifyDeps, userId: number, s: NotifySettings, disc
       const lead = mine[0]!;
       const single = mine.length === 1;
       const title = single ? lead.title : `${mine.length} reminders`;
-      const body = single ? lead.body : mine.map((m) => m.title).join(' · ');
+      // held for quiet hours: it arrives later than it says, so it says so ("Now (11 PM)" at 7 AM would mislead)
+      const body = single ? (lead.held ? `${lead.body.replace(/^Now \((.+)\)$/, 'Due at $1')} · held for quiet hours` : lead.body) : mine.map((m) => m.title).join(' · ');
       const link = single ? lead.link : '/notifications';
       let result: { ok: boolean; gone: boolean; retry: boolean; retryAfterMs: number | null; error: string | null; broken?: boolean };
       if (lead.channel === 'push') {

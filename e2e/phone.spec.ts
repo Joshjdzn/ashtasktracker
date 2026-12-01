@@ -1,10 +1,6 @@
 // Phone (390 px): the tab bar, no sideways scroll, and 44 px touch targets.
 import { expect, test, type Page } from '@playwright/test';
-
-async function noSidewaysScroll(page: Page) {
-  const { scroll, width } = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: window.innerWidth }));
-  expect(scroll).toBeLessThanOrEqual(width);
-}
+import { noSidewaysScroll } from './helpers';
 
 test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) => {
   for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',

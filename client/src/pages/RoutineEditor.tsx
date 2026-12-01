@@ -123,7 +123,11 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
   const onText = (v: string) => {
     setText(v);
     if (!v.trim()) { setUnderstood(null); return; }
-    const keep = { measure: spec.measure, target: spec.target, unit: spec.unit, stretch: spec.stretch, graceMin: spec.graceMin, tz: spec.tz, startDate: spec.startDate };
+    // a target you set with the controls carries over to new words; one that came from the words being replaced
+    // (the habit preset's "3 times a week") doesn't, or "every day" would become "3 a day"
+    const before = text.trim() ? parseRecurrence(text, pctx, { tz: spec.tz, startDate: spec.startDate }) : null;
+    const fromWords = !!before?.ok && before.spec.measure !== 'check';
+    const keep = { ...(fromWords ? {} : { measure: spec.measure, target: spec.target, unit: spec.unit, stretch: spec.stretch }), graceMin: spec.graceMin, tz: spec.tz, startDate: spec.startDate };
     const p = parseRecurrence(v, pctx, keep);
     if (p.ok) {
       const next = preset === 'communication' ? labelTimes(p.spec) : p.spec;

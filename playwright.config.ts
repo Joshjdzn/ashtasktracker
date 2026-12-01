@@ -13,9 +13,9 @@ export default defineConfig({
   use: { baseURL: `http://127.0.0.1:${PORT}`, trace: 'off' },
   projects: [
     { name: 'setup', testMatch: /setup\.ts$/, use: { viewport: { width: 1280, height: 800 } } },
-    { name: 'desktop', testMatch: /(app|tasks|security|routines|phase3)\.spec\.ts$/, dependencies: ['setup'], use: { viewport: { width: 1280, height: 800 }, storageState: 'test-results/state.json' } },
+    { name: 'desktop', testMatch: /(app|tasks|security|routines|phase3|workday)\.spec\.ts$/, dependencies: ['setup'], use: { viewport: { width: 1280, height: 800 }, storageState: 'test-results/state.json' } },
     {
-      name: 'phone', testMatch: /phone\.spec\.ts$/, dependencies: ['setup'],
+      name: 'phone', testMatch: /(phone|workday)\.spec\.ts$/, dependencies: ['setup'],
       use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3, storageState: 'test-results/state.json' },
     },
   ],

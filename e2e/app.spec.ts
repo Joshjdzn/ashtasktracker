@@ -86,6 +86,18 @@ test('pages that load separately open offline too, once the app has been opened 
   await page.reload();
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
   await expect(page.locator('.me-card .sync')).toHaveText('All saved');
+  // and this device has its copy of your tasks ("All saved" only means nothing is waiting to be sent)
+  await expect.poll(() => page.evaluate(`new Promise((resolve) => {
+    const open = indexedDB.open('ash-tasks');
+    open.onerror = () => resolve(false);
+    open.onsuccess = () => {
+      const db = open.result;
+      if (!db.objectStoreNames.contains('state')) { db.close(); resolve(false); return; }
+      const req = db.transaction('state').objectStore('state').getAllKeys();
+      req.onsuccess = () => { db.close(); resolve(req.result.some((k) => String(k).startsWith('ws:'))); };
+      req.onerror = () => { db.close(); resolve(false); };
+    };
+  })`), { timeout: 15_000 }).toBe(true);
 
   await context.setOffline(true);
   // each is its own chunk (D26): opened fresh, offline, it comes from what the service worker kept

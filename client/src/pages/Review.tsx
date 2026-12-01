@@ -73,8 +73,11 @@ export function ReviewPage() {
   const candidates = useMemo(() => {
     const list = liveTasks(data).filter((t) => isOpen(t) && t.status !== 'waiting' && (t.scheduledDate === tomorrow || (t.deadlineDate && t.deadlineDate <= addDays(day.today, 3))
       || openIds.includes(String(t.id)) || stars.includes(String(t.id)) || t.priority === 'urgent' || t.priority === 'high'));
-    return list.sort((a, b) => Number(stars.includes(String(b.id))) - Number(stars.includes(String(a.id))) || (a.deadlineDate ?? '9').localeCompare(b.deadlineDate ?? '9')).slice(0, 12);
-  }, [data, tomorrow, day.today, openIds, stars]);
+    // what you've picked, then what you just moved in this review, then the rest of today's, then by deadline
+    // (so on a busy tomorrow, the one you just moved isn't cut off the list)
+    const rank = (t: Task) => (stars.includes(String(t.id)) ? 0 : decided.has(String(t.id)) ? 1 : openIds.includes(String(t.id)) ? 2 : 3);
+    return list.sort((a, b) => rank(a) - rank(b) || (a.deadlineDate ?? '9').localeCompare(b.deadlineDate ?? '9')).slice(0, 12);
+  }, [data, tomorrow, day.today, openIds, stars, decided]);
   const star = (t: Task) => setStars((s) => (s.includes(String(t.id)) ? s.filter((x) => x !== String(t.id)) : s.length >= 3 ? s : [...s, String(t.id)]));
 
   return (
