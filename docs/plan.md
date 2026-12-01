@@ -439,8 +439,10 @@ Timeline, custom fields and the weekly review.
     notification actions, history, archive and a backup restore, on both
     databases and both screen sizes.
 
-**Status: built, awaiting your review.** All ten criteria pass, with one
-refinement (#1, Nudge as your brief defines it).
+**Status: approved (12/1/2026).** All ten criteria pass, with one
+refinement (#1, Nudge as your brief defines it). With the approval you decided
+R23 (drafted messages), R25 (health thresholds) and R26 (contact details), and
+asked for the full commitment history (R27); all four are Phase 5 work.
 
 | # | Result | Evidence |
 |---|---|---|
@@ -471,17 +473,87 @@ refinement (#1, Nudge as your brief defines it).
 
 ### Phase 5: Projects, templates and the weekly review
 
-**Scope:** **Board** and **Timeline** views, templates with variables,
-**recurring project templates**, custom fields, the **Weekly review**.
-Sections, milestones, dependencies, progress, *needs attention* and area pages
-moved to Phase 4 (your brief, 12/1).
+Phase 4 approved 12/1. Your Phase 5 brief (12/1) sets the scope below and
+replaces the earlier criteria (the original five are folded in: #1 → 4, #2 → 5,
+#3 → 2 and 3, #5 → 7).
+
+**Scope**
+- **Project views:** List, Board and Timeline of the same tasks, milestones,
+  sections and dependencies; a change in one is in the others at once.
+  - *Board:* grouping you choose (section, status, priority, person, a
+    single-select field); drag between and within groups; add a card in a
+    column; select several and edit them together; filters; saved
+    configurations (saved views with a layout); *Move to…* on a phone and from
+    the keyboard.
+  - *Timeline:* scheduled dates and deadlines, an optional start and end on a
+    task, milestones, dependencies, zoom (days, weeks, months), what's overdue
+    or likely to slip and why, and tasks without dates listed apart. Nothing
+    gets an invented date or length.
+- **Templates:** save a project as one, or start from scratch. Sections and
+  subtasks, checklists, milestones, dates relative to the start or the
+  deadline, dependencies, people and roles, estimates, priorities, reminders,
+  optional items, custom fields, variables (`{{month}}`, your own). A preview
+  before creating, where any value can be changed for this project only.
+- **Recurring projects** through the routine engine (no second scheduler):
+  on a schedule or after completion; missed policies including *ask* and
+  `carry_cap`; each project has its own history; a template's later versions
+  never rewrite projects already made.
+- **Custom fields:** text, number, currency, date, checkbox, single and multi
+  select, URL; in filters, sorting, the Board and rows; stored with the task
+  (no separate database), hidden until you use them.
+- **Weekly review:** last week's accomplishments, unfinished and overdue,
+  upcoming deadlines, projects (progress, stalled), Waiting On and follow-ups,
+  promises, routines and weekly goals, areas due, next week's priorities.
+  Complements the end-of-day review; changes nothing unless you choose.
+- **Attachments** (R3): private, authenticated, size limits, in backups.
+- **From Phase 4:** contact details (R26), drafted messages (R23), health
+  thresholds (R25), the full commitment history (R27).
 
 **Acceptance criteria**
-1. A project from a template with `{{date}}` creates sections, milestones and a dependency chain with relative dates.
-2. *Monthly finances* (recurring project) creates exactly one project per month, even when the job runs twice, and its tasks are dated within the month.
-3. Board drag (with a keyboard alternative and screen-reader announcements) is one undoable step. Timeline drag warns about dependents and never shifts them silently.
-4. ~~The five *needs attention* rules~~ moved to Phase 4 (#7).
-5. **Weekly review** takes ≤ 15 minutes on a realistic fixture, skips empty steps, and resumes on another device at the same step.
+1. **The views agree.** List, Board and Timeline show the same tasks,
+   milestones, sections and dependencies; a move, a date or a completion in
+   one shows in the others at once, offline too.
+2. **Board.** Grouped by section, status, priority, person or a single-select
+   field. A drag between or within groups is one undoable step, and two devices
+   moving cards at once both land. Keyboard moves are announced to screen
+   readers; a phone uses *Move to…*. Add a card in a column, select several and
+   change them together, filter, and save the setup as a view.
+3. **Timeline.** Bars from start to end, dots for scheduled dates, flags for
+   deadlines, diamonds for milestones, arrows for dependencies; days, weeks or
+   months. Overdue and likely-to-slip tasks are marked with why; tasks without
+   dates are listed apart and never given one. Moving a task warns about the
+   tasks that wait for it and never moves them silently.
+4. **Templates.** A template from a project and one from scratch create the
+   same structure: sections, subtasks, checklists, milestones, a dependency
+   chain, people and roles, estimates, priorities, reminders, optional items,
+   custom fields and variables, with dates relative to the start or the
+   deadline that are right across month ends and daylight-saving changes. The
+   preview shows every date before anything is made, and a change there
+   doesn't touch the template.
+5. **Recurring projects.** *Monthly finances* makes exactly one project per
+   month, even when the job runs twice or a device acts on it at the same time,
+   with its tasks dated within the month. Each records the template version it
+   came from; editing the template changes only later months. An unfinished
+   month follows the routine's policy (*ask* lets you decide; nothing is
+   cancelled silently). Dependencies stay inside their own project.
+6. **Custom fields** of every type are checked on the device and the server,
+   and work in filters (`field:Amount>100`), sorting, Board grouping, cards and
+   rows. Creating a task still needs only a title.
+7. **Weekly review** brings the nine parts together, skips empty steps,
+   resumes on another device at the same step, changes nothing unless you
+   choose (each change undoable), and fits in fifteen minutes on a realistic
+   week.
+8. **Attachments** up to 25 MB a file on tasks and projects: stored privately,
+   opened only when signed in (no public links), in backups and restores, and
+   deleted with Undo.
+9. **From Phase 4:** contact details on a person; Nudge drafts a message to
+   copy or open in their app and never sends it; health thresholds with your
+   defaults and a project's own; *Kept and cancelled* loads the whole history
+   from the server a page at a time, searchable and filterable.
+10. **Realistic scenarios** end to end: setting up an apartment, building a
+    recording studio, monthly finances, planning travel and recurring admin,
+    with concurrent edits, offline changes, archive and a backup restore, on
+    both databases, desktop and phone.
 
 ### Phase 6: Calendar and Google
 
@@ -537,10 +609,10 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 |---|---|---|---|---|
 | R1 | Off-site backup: a real encrypted backup uploaded to your bucket, downloaded, decrypted and restored (Phase 0 #10) | Phase 0 | When you deploy | **Open**: needs your bucket (§2 #2) |
 | R2 | Notes log: dated notes on a task or person | Phase 1 | Phase 4 | **Done**: notes on people, tasks and projects (`test/phase4.test.ts`, `e2e/settle-in.spec.ts`) |
-| R3 | Attachments | Phase 1 | Phase 5 | Open |
-| R4 | Drag to reorder within a list (with the Board) | Phase 1 | Phase 5 | Open |
+| R3 | Attachments | Phase 1 | Phase 5 | In progress (Phase 5 #8) |
+| R4 | Drag to reorder within a list (with the Board) | Phase 1 | Phase 5 | In progress (with the Board, Phase 5 #2) |
 | R5 | *Replied* logs a note on the person (Phase 2 #5) | Phase 2 | Phase 4 (with R2) | **Done**: finishing a reply logs it, in the same Undo (`test/phase4.test.ts`) |
-| R6 | Recurring projects (E43, E44), the *ask* missed policy and `carry_cap` | Phase 2 | Phase 5 | Open |
+| R6 | Recurring projects (E43, E44), the *ask* missed policy and `carry_cap` | Phase 2 | Phase 5 | In progress (Phase 5 #5) |
 | R7 | Overview (Phase 2 #8) | Phase 2 | Phase 3 | **Done**: `e2e/phase3.spec.ts`; first paint measured (Phase 3 table) |
 | R8 | End of day review (Phase 2 #7) | Phase 2 | Phase 3 | **Done** (Undo per decision): `e2e/phase3.spec.ts`, `e2e/workday.spec.ts` |
 | R9 | Focus mode | Phase 2 | Phase 3 | **Done**: `e2e/phase3.spec.ts`, `test/phase3.test.ts` |
@@ -557,10 +629,11 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R20 | Calendar-change and suggestion notifications | Phase 3 scope | Phases 6 and 7 | Open |
 | R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | **Done**: Nudge logs on the person and the task |
 | R22 | An independent review of the whole Web Push implementation, beyond the RFC 8291 vector (your request 12/1) | Phase 3 | Phase 8 (#6) | Open |
-| R23 | *Nudge* opening their app with a drafted message (the plan's S8). Your brief defines Nudge as recording the follow-up, sending nothing; a deep link would need their phone number or address kept here | Phase 4 scope | Proposed: later, if you want it | Open: your call when it matters |
-| R24 | Templates, recurring projects (with R6), Board and Timeline, custom fields, the weekly review | Phase 5 | Phase 5 | Open |
-| R25 | A project's stall threshold per project (`stall_after_days`) and capacity-based "deadline at risk" (fixed at 14 days and "a week, more than half open" for now) | Phase 4 | Phase 5 or later, if wanted | Open |
-| R26 | Contact details on a person (phones, emails), needed only for R23 | Phase 4 | With R23 | Open: your call |
+| R23 | *Nudge* opening their app with a drafted message (the plan's S8). Your brief defines Nudge as recording the follow-up, sending nothing; a deep link would need their phone number or address kept here | Phase 4 scope | Proposed: later, if you want it | **Approved 12/1**: in progress (Phase 5 #9) |
+| R24 | Templates, recurring projects (with R6), Board and Timeline, custom fields, the weekly review | Phase 5 | Phase 5 | In progress (Phase 5 #1–7) |
+| R25 | A project's stall threshold per project (`stall_after_days`) and capacity-based "deadline at risk" (fixed at 14 days and "a week, more than half open" for now) | Phase 4 | Phase 5 or later, if wanted | **Approved 12/1**: in progress (Phase 5 #9) |
+| R26 | Contact details on a person (phones, emails), needed only for R23 | Phase 4 | With R23 | **Approved 12/1**: in progress (Phase 5 #9) |
+| R27 | *Kept and cancelled* with the whole history: server pages, search and filters (the device keeps two weeks) | Phase 4 | Phase 5 | In progress (Phase 5 #9) |
 
 ## 5. What's verified where
 
