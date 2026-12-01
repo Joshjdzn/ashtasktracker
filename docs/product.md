@@ -437,6 +437,9 @@ when you need it.
     without dates are listed apart and never given one; nothing gets a
     made-up length. Moving a task that others wait for asks whether to move
     them too.
+  - *List:* drag a task to another place or section (its subtasks go with
+    it), or use Alt+↑/↓; on a phone each task has a *Move* button. The order is
+    the Board's order, and that of any view sorted by hand.
   - A filter, a grouping and a layout can be **saved as a view** of the
     project.
 - **Custom fields** (Phase 5): made once in Settings → Fields, chosen per

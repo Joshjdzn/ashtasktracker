@@ -16,7 +16,7 @@ import { DEFAULT_HEALTH, healthOf, projectFlags } from '../shared/tasks/projects
 import { TemplatePayloadSchema, type TemplatePayloadInput } from '../shared/templates/model';
 import { describeRel, planProject, resolveRel, templateFromProject } from '../shared/templates/plan';
 import { derivedKey } from '../shared/keys';
-import { changesForMove, fixedColumns, rankAt } from '../shared/tasks/board';
+import { changesForMove, fixedColumns, planMove, rankAt } from '../shared/tasks/board';
 import { dependentsOf, moveConflicts, place, shiftDates, slipReasons, timelineRange } from '../shared/tasks/timeline';
 import { spec } from '../shared/recurrence/rule';
 import { questions } from '../shared/recurrence/ask';
@@ -754,6 +754,27 @@ describe('the Board (pure)', () => {
     expect(mid > 'b' && mid < 'd').toBe(true);
     expect(rankAt(col, 2) > 'd').toBe(true);
     expect(fixedColumns('field:8', { fields: [room], sections: [] }).map((x) => x.label)).toEqual(['Kitchen', 'Bath', 'No Room']);
+  });
+  it('the List moves rows with the Board’s rules, so an order made in one is the order in the other (R28)', () => {
+    const a = mk({ title: 'Book movers', sectionId: 3, rank: 'b' }), b = mk({ title: 'Pack books', sectionId: 3, rank: 'd' }), c2 = mk({ title: 'Label boxes', sectionId: 3, rank: 'f' });
+    const x = mk({ title: 'Change address', sectionId: 4, rank: 'c' });
+    // the List shows no section first; the Board shows it last: the same groups either way
+    const list = [{ key: '~', label: 'No section', cards: [] }, { key: '3', label: 'Before', cards: [a, b, c2] }, { key: '4', label: 'Moving day', cards: [x] }];
+    const board = [list[1]!, list[2]!, list[0]!];
+    // Label boxes to the top of its own section: only its rank changes
+    const up = planMove(list, [c2], '3', '3', 0, 'section', c)!;
+    expect(up.items[0]!.changes).toEqual({ rank: expect.any(String) });
+    expect(up.items[0]!.changes.rank! < 'b').toBe(true);
+    expect(planMove(board, [c2], '3', '3', 0, 'section', c)).toEqual(up);
+    // Change address between Book movers and Pack books, from another section
+    const across = planMove(list, [x], '4', '3', 1, 'section', c)!;
+    expect(across).toMatchObject({ at: 1, size: 4, label: 'Before', items: [{ changes: { sectionId: 3 } }] });
+    expect(across.items[0]!.changes.rank! > 'b' && across.items[0]!.changes.rank! < 'd').toBe(true);
+    // two selected rows keep their order, together
+    const both = planMove(list, [a, b], '3', '4', 1, 'section', c)!;
+    expect(both.items.map((i) => i.changes.sectionId)).toEqual([4, 4]);
+    expect(both.items[0]!.changes.rank! > 'c' && both.items[0]!.changes.rank! < both.items[1]!.changes.rank!).toBe(true);
+    expect(planMove(list, [a], '3', 'nowhere', 0, 'section', c)).toBeNull();
   });
 });
 

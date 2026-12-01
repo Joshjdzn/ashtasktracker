@@ -67,16 +67,19 @@ export function Popover({ anchor, open, onClose, label, width = 320, children }:
 
   if (!open) return null;
   const host = anchor.current?.closest('dialog') ?? document.body;
+  // React passes a portal's events up to its owner's ancestors: a pick here must not also click (or long-press) the
+  // row or card the popover belongs to
+  const contain = { onClick: (e: React.MouseEvent) => e.stopPropagation(), onPointerDown: (e: React.PointerEvent) => e.stopPropagation() };
   return createPortal(
     phone ? (
-      <div className="sheet-wrap" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="sheet-wrap" onClick={contain.onClick} onPointerDown={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
         <div ref={ref} className="sheet" role="dialog" aria-label={label}>
           <div className="sheet-grip" aria-hidden />
           {children}
         </div>
       </div>
     ) : (
-      <div ref={ref} className="popover" role="dialog" aria-label={label}
+      <div ref={ref} className="popover" role="dialog" aria-label={label} {...contain}
         style={{ width, top: pos?.top ?? -9999, left: pos?.left ?? -9999, maxHeight: pos?.maxHeight }}>
         {children}
       </div>

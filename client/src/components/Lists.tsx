@@ -7,9 +7,15 @@ import type { Task } from '../../../shared/tasks/model';
 import type { DayContext } from '../../../shared/tasks/state';
 import { canon } from '../store/local';
 import { useData } from '../store/react';
-import { type RowOpts, TaskRow } from './TaskRow';
+import { type RowOpts, type RowOrder, TaskRow } from './TaskRow';
 
-export function Rows({ tasks, day, opts, nest, reasons }: { tasks: Task[]; day: DayContext; opts?: RowOpts; nest?: boolean; reasons?: Map<Task, string | null> }) {
+/**
+ * Rows, with subtasks under their parents when `nest` is on. With `order` (a project's List), each top-level row can be
+ * moved; its subtasks go with it.
+ */
+export function Rows({ tasks, day, opts, nest, reasons, order }: {
+  tasks: Task[]; day: DayContext; opts?: RowOpts; nest?: boolean; reasons?: Map<Task, string | null>; order?: Omit<RowOrder, 'index' | 'size'>;
+}) {
   const data = useData();
   if (!nest) {
     return <div className="trows" role="list">{tasks.map((t) => <TaskRow key={String(t.key ?? t.id)} task={t} day={day} opts={{ ...opts, reason: reasons?.get(t) ?? opts?.reason }} />)}</div>;
@@ -24,11 +30,11 @@ export function Rows({ tasks, day, opts, nest, reasons }: { tasks: Task[]; day: 
     else tops.push(t);
   }
   const out: ReactNode[] = [];
-  const walk = (t: Task, depth: number) => {
-    out.push(<TaskRow key={String(t.key ?? t.id)} task={t} day={day} opts={{ ...opts, depth, reason: reasons?.get(t) ?? opts?.reason }} />);
+  const walk = (t: Task, depth: number, place?: RowOrder) => {
+    out.push(<TaskRow key={String(t.key ?? t.id)} task={t} day={day} opts={{ ...opts, depth, reason: reasons?.get(t) ?? opts?.reason, order: place }} />);
     for (const k of kids.get(String(t.id)) ?? []) walk(k, depth + 1);
   };
-  for (const t of tops) walk(t, 0);
+  for (const [i, t] of tops.entries()) walk(t, 0, order ? { ...order, index: i, size: tops.length } : undefined);
   return <div className="trows" role="list">{out}</div>;
 }
 

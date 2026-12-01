@@ -214,3 +214,43 @@ test('a file on a task, contact details and a drafted follow-up that opens in yo
   await expect(page.getByRole('textbox', { name: 'Search kept and cancelled' })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Kept or cancelled' })).toBeVisible();
 });
+
+test('the List: drag a row into place or into another section, move one by keyboard, and the Board shows the same order (R28)', async ({ page }) => {
+  await page.goto('/projects');
+  await page.getByRole('button', { name: 'New project' }).first().click();
+  await page.getByRole('textbox', { name: 'Project name' }).fill('Move the office');
+  await page.getByRole('textbox', { name: 'Project name' }).press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Move the office');
+  const capture = page.locator('main .project-head').getByRole('textbox', { name: 'New task' });
+  for (const t of ['Book the van', 'Pack the books', 'Label the boxes']) { await capture.fill(t); await capture.press('Enter'); }
+  await page.getByRole('button', { name: 'Add a section' }).click();
+  await page.getByRole('textbox', { name: 'Section name' }).fill('Moving day');
+  await page.getByRole('textbox', { name: 'Section name' }).press('Enter');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await saved(page);
+  const loose = page.locator('main [aria-label="No section"]');
+  const order = (scope: ReturnType<Page['locator']>) => scope.locator('[data-order-row]').evaluateAll((rows) => rows.map((r) => r.getAttribute('aria-label')));
+  // dragged to the top (with the list in view, as you'd see it: a drag that has to scroll the page first never starts)
+  await loose.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await loose.getByRole('listitem', { name: 'Label the boxes' }).dragTo(loose.getByRole('listitem', { name: 'Book the van' }), { targetPosition: { x: 40, y: 3 } });
+  await expect.poll(() => order(loose)).toEqual(['Label the boxes', 'Book the van', 'Pack the books']);
+  // one down, from the keyboard, and announced
+  await loose.getByRole('listitem', { name: 'Book the van' }).focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(() => order(loose)).toEqual(['Label the boxes', 'Pack the books', 'Book the van']);
+  await expect(page.locator('main p.sr-only[aria-live="polite"]')).toHaveText('“Book the van” moved to No section, 3 of 3.');
+  // dragged into a section; one Undo puts it back
+  const moving = page.locator('main section[aria-label="Moving day"]');
+  await loose.getByRole('listitem', { name: 'Pack the books' }).dragTo(moving);
+  await expect(moving.getByRole('listitem', { name: 'Pack the books' })).toBeVisible();
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).last().click();
+  await expect.poll(() => order(loose)).toEqual(['Label the boxes', 'Pack the books', 'Book the van']);
+  await loose.getByRole('listitem', { name: 'Pack the books' }).dragTo(moving);
+  await expect(moving.getByRole('listitem', { name: 'Pack the books' })).toBeVisible();
+  await saved(page);
+  // the Board, by section, has the same order
+  await page.getByRole('radio', { name: 'Board' }).click();
+  await page.getByRole('combobox', { name: 'Columns by' }).selectOption('section');
+  await expect.poll(() => column(page, 'No section').locator('.card-open').allInnerTexts()).toEqual(['Label the boxes', 'Book the van']);
+  await expect(column(page, 'Moving day')).toContainText('Pack the books');
+});

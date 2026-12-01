@@ -4,7 +4,7 @@
 // task (its section, status...), and its place in a column is its rank. The
 // List and the Timeline read the same tasks, so a move shows everywhere.
 
-import { rankBetween } from '../rank';
+import { rankBetween, ranksBetween } from '../rank';
 import { type GroupBy, PRIORITIES, type Ref, type Task, type TaskChanges, TERMINAL } from './model';
 import { type FilterContext, type StatusGroup, fieldNamed, valueOf } from './filter';
 
@@ -55,6 +55,31 @@ export function changesForMove(t: Pick<Task, 'people' | 'status' | 'fields'>, by
       return null;
     }
   }
+}
+
+export interface MoveColumn { key: string; label: string; cards: Task[] }
+
+/**
+ * Moving cards (or a project List's rows) into a column at a place: the change each one needs (its group and its
+ * rank between its new neighbours), for one step that moves them all. The Board and the List both use this, so an
+ * order made in one is the order in the other, and in any saved view sorted by hand.
+ */
+export function planMove(columns: MoveColumn[], cards: Task[], from: string, to: string, index: number, by: GroupBy, ctx: Pick<FilterContext, 'fields' | 'selfId'>)
+  : { items: { task: Task; changes: TaskChanges }[]; at: number; size: number; label: string } | null {
+  const col = columns.find((c) => c.key === to);
+  if (!col) return null;
+  const moving = new Set(cards.map((c) => String(c.id)));
+  const rest = col.cards.filter((c) => !moving.has(String(c.id)));
+  const at = Math.max(0, Math.min(index, rest.length));
+  const ranks = cards.length === 1 ? [rankAt(rest, at)]
+    : ranksBetween(rest[at - 1]?.rank ?? null, rest[at]?.rank && (!rest[at - 1] || rest[at - 1]!.rank < rest[at]!.rank) ? rest[at]!.rank : null, cards.length);
+  const items: { task: Task; changes: TaskChanges }[] = [];
+  for (const [i, t] of cards.entries()) {
+    const ch = changesForMove(t, by, from, to, ctx);
+    if (ch === null) continue;
+    items.push({ task: t, changes: { ...ch, rank: ranks[i]! } });
+  }
+  return items.length ? { items, at, size: rest.length + items.length, label: col.label } : null;
 }
 
 /** A rank that puts a card at `index` in a column (the column's cards in their order, without the card itself). */

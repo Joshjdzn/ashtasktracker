@@ -12,11 +12,10 @@
 
 import { useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { ArrowDown, ArrowUp, ArrowRightLeft, Check, Diamond, Flag, Hourglass, Link2, Plus } from 'lucide-react';
-import { type GroupBy, type Project, type Ref, type Task, type TaskChanges, TERMINAL } from '../../../shared/tasks/model';
+import { type GroupBy, type Project, type Ref, type Task, TERMINAL } from '../../../shared/tasks/model';
 import { groupsOf } from '../../../shared/tasks/filter';
-import { changesForMove, fixedColumns, rankAt } from '../../../shared/tasks/board';
+import { changesForMove, fixedColumns, planMove, rankAt } from '../../../shared/tasks/board';
 import { derive } from '../../../shared/tasks/state';
-import { ranksBetween } from '../../../shared/rank';
 import { formatValue } from '../../../shared/fields';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
@@ -58,23 +57,12 @@ export function Board({ p, tasks, groupBy, cardFields = [], showDone = false }: 
 
   /** Move cards into a column at a place: one change each, one step for all. */
   function moveTo(cards: Task[], from: string, to: string, index: number) {
-    const col = columns.find((c) => c.key === to);
-    if (!col) return;
-    const moving = new Set(cards.map((c) => String(c.id)));
-    const rest = col.cards.filter((c) => !moving.has(String(c.id)));
-    const at = Math.max(0, Math.min(index, rest.length));
-    const ranks = cards.length === 1 ? [rankAt(rest, at)] : ranksBetween(rest[at - 1]?.rank ?? null, rest[at]?.rank && (!rest[at - 1] || rest[at - 1]!.rank < rest[at]!.rank) ? rest[at]!.rank : null, cards.length);
-    const items: { task: Task; changes: TaskChanges }[] = [];
-    for (const [i, t] of cards.entries()) {
-      const ch = changesForMove(t, groupBy, from, to, ctx);
-      if (ch === null) continue;
-      items.push({ task: t, changes: { ...ch, rank: ranks[i]! } });
-    }
-    if (!items.length) return;
-    const where = col.label;
+    const plan = planMove(columns, cards, from, to, index, groupBy, ctx);
+    if (!plan) return;
+    const { items, at, size, label: where } = plan;
     const label = items.length === 1 ? `Moved ${quote(items[0]!.task.title)} to ${where}` : `Moved ${items.length} cards to ${where}`;
     act.updateEach(items, label);
-    setSaid(`${items.length === 1 ? quote(items[0]!.task.title) : `${items.length} cards`} moved to ${where}, ${at + 1} of ${rest.length + items.length}.`);
+    setSaid(`${items.length === 1 ? quote(items[0]!.task.title) : `${items.length} cards`} moved to ${where}, ${at + 1} of ${size}.`);
   }
 
   const cardsFor = (t: Task) => (sel.has(String(t.id)) && sel.ids.size > 1 ? tasks.filter((x) => sel.has(String(x.id))) : [t]);

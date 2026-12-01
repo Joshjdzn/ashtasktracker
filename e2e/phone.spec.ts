@@ -250,3 +250,32 @@ test('a project as a Board, a Timeline, a template preview and the weekly review
   await next.tap();
   await noSidewaysScroll(page);
 });
+
+test('a project’s List on a phone: each row has a Move button (no dragging needed) that moves it up, down or into a section', async ({ page }) => {
+  await page.goto('/projects');
+  await page.getByRole('button', { name: 'New project' }).first().tap();
+  await page.getByRole('textbox', { name: 'Project name' }).fill('Paint the bedroom');
+  await page.getByRole('textbox', { name: 'Project name' }).press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Paint the bedroom');
+  const capture = page.locator('main .project-head').getByRole('textbox', { name: 'New task' });
+  for (const t of ['Buy paint', 'Tape the edges']) { await capture.fill(t); await capture.press('Enter'); }
+  await page.getByRole('button', { name: 'Add a section' }).tap();
+  await page.getByRole('textbox', { name: 'Section name' }).fill('Weekend');
+  await page.getByRole('textbox', { name: 'Section name' }).press('Enter');
+  await page.getByRole('button', { name: 'Done', exact: true }).tap();
+  await saved(page);
+  await noSidewaysScroll(page);
+  const loose = page.locator('main [aria-label="No section"]');
+  const order = () => loose.locator('[data-order-row]').evaluateAll((rows) => rows.map((r) => r.getAttribute('aria-label')));
+  const move = page.getByRole('button', { name: 'Move Tape the edges' });
+  const b = (await move.boundingBox())!;
+  expect(b.height).toBeGreaterThanOrEqual(44);
+  expect(b.width).toBeGreaterThanOrEqual(44);
+  await move.tap();
+  await page.getByRole('menuitem', { name: 'Move up' }).tap();
+  await expect.poll(order).toEqual(['Tape the edges', 'Buy paint']);
+  await page.getByRole('button', { name: 'Move Buy paint' }).tap();
+  await page.getByRole('menuitem', { name: 'Move to Weekend' }).tap();
+  await expect(page.locator('main section[aria-label="Weekend"]').getByRole('listitem', { name: 'Buy paint' })).toBeVisible();
+  await noSidewaysScroll(page);
+});

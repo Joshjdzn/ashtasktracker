@@ -6,7 +6,7 @@
 import { memo, useMemo, useRef, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  AlarmClock, ArrowRightLeft, Ban, CalendarClock, CalendarDays, Check, CircleDashed, Clock3, Flag, Folder, Hourglass, Lock, MessageCircle,
+  AlarmClock, ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpDown, Ban, CalendarClock, CalendarDays, Check, CircleDashed, Clock3, Flag, Folder, Hourglass, Lock, MessageCircle,
   MoreHorizontal, NotebookText, Sofa, Sun, Sunrise, Timer, Trash2, Users, Diamond, Paperclip } from 'lucide-react';
 import { CHANNEL_LABEL, type Ref, type Task } from '../../../shared/tasks/model';
 import { derive, type Attention, type DayContext } from '../../../shared/tasks/state';
@@ -35,6 +35,31 @@ export interface RowOpts {
   depth?: number;
   /** the Inbox: Today, Tomorrow and Move right on the row (desktop) */
   triage?: boolean;
+  /** a project's List: the row can be moved (dragged, Alt+arrows, or Move up/down in its menu) */
+  order?: RowOrder;
+}
+
+/** Where a row sits in a project's List, and how to move it (plan.md R28; the same order as the Board). */
+export interface RowOrder {
+  group: string;
+  index: number;
+  size: number;
+  /** the List's groups in the order shown, with how many rows each has */
+  groups: { key: string; label: string; size: number }[];
+  move: (t: Task, to: string, index: number) => void;
+  onDragStart: (e: React.DragEvent, t: Task, group: string) => void;
+  onDragEnd: () => void;
+}
+
+/** Alt+↑/↓ in a project's List: one place up or down, into the end or start of the next group at the edges. */
+function keyMove(o: RowOrder, t: Task, dir: -1 | 1): boolean {
+  if (dir < 0 && o.index > 0) { o.move(t, o.group, o.index - 1); return true; }
+  if (dir > 0 && o.index < o.size - 1) { o.move(t, o.group, o.index + 1); return true; }
+  const gi = o.groups.findIndex((g) => g.key === o.group);
+  const next = o.groups[gi + dir];
+  if (!next) return false;
+  o.move(t, next.key, dir < 0 ? next.size : 0);
+  return true;
 }
 
 /** Open a task in the side panel (desktop) or the sheet (phone). */
@@ -77,6 +102,11 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
   };
   const q = quickDates(day.today, day.weekStart);
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.target === e.currentTarget && opts.order && e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      if (keyMove(opts.order, task, e.key === 'ArrowUp' ? -1 : 1)) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-task-row="${id}"]`)?.focus());
+      return;
+    }
     if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key;
     const rows = () => visibleRows();
@@ -148,6 +178,9 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
     <div
       className={`trow ${selected ? 'selected' : ''} ${active ? 'active' : ''} ${closed ? 'closed' : ''} prio-${task.priority}`}
       data-task-row={id} tabIndex={0} role="listitem" aria-label={task.title} aria-current={active || undefined}
+      data-order-row={opts.order ? id : undefined} draggable={!!opts.order && !closed}
+      onDragStart={opts.order && !closed ? (e) => opts.order!.onDragStart(e, task, opts.order!.group) : undefined} onDragEnd={opts.order?.onDragEnd}
+      aria-describedby={opts.order ? `order-hint-${id}` : undefined}
       style={opts.depth ? { marginLeft: Math.min(opts.depth, 4) * 22 } : undefined}
       onClick={onRowClick} onKeyDown={onKey} onPointerDown={startPress} onPointerUp={endPress} onPointerLeave={endPress} onPointerCancel={endPress}
       onContextMenu={(e) => { if (sel.ids.size || pressed.current) e.preventDefault(); }}
@@ -172,23 +205,52 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
             <button className="tri" onClick={(e) => { e.stopPropagation(); act.setStatus([task], 'someday', 'Moved to Someday'); }} aria-label={`Someday: ${task.title}`} title="Someday (s)"><Sofa aria-hidden /></button>
           </span>
         )}
+        {opts.order && !closed && <OrderButton task={task} order={opts.order} />}
         <button ref={menu.anchor} className="tmore" aria-label={`More for ${task.title}`} aria-haspopup="menu" aria-expanded={menu.open} onClick={(e) => { e.stopPropagation(); menu.toggle(); }}>
           <MoreHorizontal aria-hidden />
         </button>
         <Popover anchor={menu.anchor} open={menu.open} onClose={menu.hide} label={`Actions for ${task.title}`} width={260}>
-          <RowMenu task={task} close={menu.hide} q={q} />
+          <RowMenu task={task} close={menu.hide} q={q} order={closed ? undefined : opts.order} />
         </Popover>
       </div>
+      {opts.order && <span id={`order-hint-${id}`} className="sr-only">{opts.order.index + 1} of {opts.order.size} in {opts.order.groups.find((g) => g.key === opts.order!.group)?.label}. Alt and the arrow keys move it.</span>}
     </div>
   );
 });
 
-function RowMenu({ task, close, q }: { task: Task; close: () => void; q: ReturnType<typeof quickDates> }) {
+/** A phone's way to move a row in a project's List (no dragging there): up, down, or into another section. */
+function OrderButton({ task, order }: { task: Task; order: RowOrder }) {
+  const pop = usePopover();
+  const gi = order.groups.findIndex((g) => g.key === order.group);
+  return (
+    <>
+      <button ref={pop.anchor} className="torder" aria-label={`Move ${task.title}`} aria-haspopup="menu" aria-expanded={pop.open} onClick={(e) => { e.stopPropagation(); pop.toggle(); }}>
+        <ArrowUpDown aria-hidden />
+      </button>
+      <Popover anchor={pop.anchor} open={pop.open} onClose={pop.hide} label={`Move ${task.title}`} width={260}>
+        <Menu close={pop.hide} items={[
+          order.index > 0 || gi > 0 ? { label: 'Move up', icon: <ArrowUp aria-hidden />, run: () => keyMove(order, task, -1) } : null,
+          order.index < order.size - 1 || gi < order.groups.length - 1 ? { label: 'Move down', icon: <ArrowDown aria-hidden />, run: () => keyMove(order, task, 1) } : null,
+          ...order.groups.filter((g) => g.key !== order.group).map((g) => ({ label: `Move to ${g.label}`, run: () => order.move(task, g.key, g.size) })),
+        ]} />
+      </Popover>
+    </>
+  );
+}
+
+function RowMenu({ task, close, q, order }: { task: Task; close: () => void; q: ReturnType<typeof quickDates>; order?: RowOrder }) {
   const act = useActions();
   const move = usePopover();
   if (move.open) return <MoveMenu tasks={[task]} done={close} />;
+  const gi = order ? order.groups.findIndex((g) => g.key === order.group) : -1;
+  const ordering = order ? [
+    order.index > 0 || gi > 0 ? { label: 'Move up', icon: <ArrowUp aria-hidden />, hint: 'Alt ↑', run: () => keyMove(order, task, -1) } : null,
+    order.index < order.size - 1 || gi < order.groups.length - 1 ? { label: 'Move down', icon: <ArrowDown aria-hidden />, hint: 'Alt ↓', run: () => keyMove(order, task, 1) } : null,
+    null,
+  ] : [];
   return (
     <Menu close={close} items={[
+      ...ordering,
       { label: 'Today', icon: <Sun aria-hidden />, hint: 't', run: () => act.schedule([task], q.today, null, 'Moved to Today') },
       { label: 'Tomorrow', icon: <Sunrise aria-hidden />, hint: 'm', run: () => act.schedule([task], q.tomorrow, null, 'Moved to Tomorrow') },
       { label: 'This weekend', icon: <Sofa aria-hidden />, run: () => act.schedule([task], q.weekend, null, 'Moved to the weekend') },

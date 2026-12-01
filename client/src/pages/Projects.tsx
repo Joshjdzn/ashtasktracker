@@ -4,7 +4,7 @@
 // project shows its outcome, milestones, next actions, sections, notes and
 // history; archive takes it (and its tasks) out of your lists, whole.
 
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, lazy, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Archive, ArchiveRestore, CheckCircle2, ChevronDown, Diamond, Flag, Folder, FolderKanban, History, LayoutTemplate, MoreHorizontal, Pencil, Plus, Settings2, Trash2, TriangleAlert } from 'lucide-react';
 import { PROJECT_STATUSES, type Project, type Ref, type Task } from '../../../shared/tasks/model';
@@ -20,6 +20,9 @@ import { ViewBar, useProjectView } from '../components/ProjectViews';
 import { Attachments } from '../components/Attachments';
 import { DatePanel } from '../components/DatePanel';
 import { Rows } from '../components/Lists';
+import type { RowOrder } from '../components/TaskRow';
+import { useSelection } from '../components/Selection';
+import { type MoveColumn, planMove } from '../../../shared/tasks/board';
 import { NotesLog } from '../components/Notes';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
@@ -191,6 +194,7 @@ export function ProjectPage() {
   const all = useMemo(() => [...byProject.values()].flat(), [byProject]);
   const pv = useProjectView(p);
   const ctx = useFilterCtx();
+  const sel = useSelection();
   // the filter (words, @person, #tag, field:…) narrows every layout alike; finished tasks are shown or hidden separately
   const shown = useMemo(() => {
     if (!pv.state.q.trim()) return tasks;
@@ -211,6 +215,59 @@ export function ProjectPage() {
     }
     return { open, done, bySection, milestones };
   }, [shown, data]);
+  // the List's groups as the Board sees sections (no section first, as shown), each with its top-level rows (R28)
+  const listCols: MoveColumn[] = useMemo(() => {
+    const groups = [{ key: '~', label: 'No section', list: bySection.get('') ?? [] },
+      ...(p?.sections ?? []).map((s) => ({ key: String(canon(data, s.id)), label: s.name, list: bySection.get(String(canon(data, s.id))) ?? [] }))];
+    return groups.map((g) => {
+      const ids = new Set(g.list.map((t) => String(t.id)));
+      return { key: g.key, label: g.label, cards: g.list.filter((t) => !(t.parentId != null && ids.has(String(canon(data, t.parentId))))) };
+    });
+  }, [bySection, p?.sections, data]);
+  // the row being dragged: a ref, since the first dragover comes before React re-renders (the state only draws it)
+  const dragging = useRef<{ ids: string[]; from: string } | null>(null);
+  const [drag, setDragState] = useState<{ ids: string[]; from: string } | null>(null);
+  const setDrag = (d: { ids: string[]; from: string } | null) => { dragging.current = d; setDragState(d); };
+  const [over, setOver] = useState<string | null>(null);
+  const [said, setSaid] = useState('');
+  const moveRows = (rows: Task[], from: string, to: string, index: number) => {
+    const plan = planMove(listCols, rows, from, to, index, 'section', ctx);
+    if (!plan) return;
+    const what = plan.items.length === 1 ? `“${plan.items[0]!.task.title}”` : `${plan.items.length} tasks`;
+    act.updateEach(plan.items, from === to ? `Moved ${what}` : `Moved ${what} to ${plan.label}`);
+    setSaid(`${what} moved to ${plan.label}, ${plan.at + 1} of ${plan.size}.`);
+  };
+  /** the row, or every selected row in its group when it's one of several selected */
+  const rowsFor = (t: Task, group: string) => {
+    const col = listCols.find((c) => c.key === group);
+    return sel.has(String(t.id)) && sel.ids.size > 1 && col ? col.cards.filter((x) => sel.has(String(x.id))) : [t];
+  };
+  const orderFor = (group: string): Omit<RowOrder, 'index' | 'size'> => ({
+    group, groups: listCols.map((c) => ({ key: c.key, label: c.label, size: c.cards.length })),
+    move: (t, to, i) => moveRows([t], group, to, i),
+    onDragStart: (e, t, from) => {
+      const ids = rowsFor(t, from).map((x) => String(x.id));
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', ids.join(','));
+      setDrag({ ids, from });
+    },
+    onDragEnd: () => { setDrag(null); setOver(null); },
+  });
+  const dropZone = (group: string) => p?.archivedAt ? {} : {
+    onDragOver: (e: React.DragEvent) => { if (!dragging.current) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== group) setOver(group); },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === group ? null : o)); },
+    onDrop: (e: React.DragEvent) => {
+      const drag = dragging.current;
+      if (!drag) return;
+      e.preventDefault();
+      const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-order-row]')].filter((r) => !drag.ids.includes(r.dataset.orderRow!));
+      const i = rows.findIndex((r) => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+      const moving = drag.ids.map((id) => find(data, data.tasks, id)).filter((t): t is Task => !!t);
+      moveRows(moving, drag.from, group, i < 0 ? rows.length : i);
+      if (moving.length > 1) sel.clear();
+      setDrag(null); setOver(null);
+    },
+  };
   const [settings, setSettings] = useState<'health' | 'template' | null>(null);
   const notes = useMemo(() => (p ? noteList(data).filter((n) => n.projectId != null && sameRef(data, n.projectId, p.id)) : []), [p, data]);
   if (!p || p.deletedAt) return <Empty icon={<Folder aria-hidden />} title="That project isn’t here" action={<Link className="btn" to="/projects">All projects</Link>}>It may have been deleted.</Empty>;
@@ -263,19 +320,25 @@ export function ProjectPage() {
           {!archived && <CaptureBox scope={{ defaults: { projectId: p.id, kind: 'milestone' }, label: `${p.name} · milestone`, icon: <Diamond aria-hidden /> }} compact placeholder="A milestone and its date, e.g. “keys collected by dec 10”" />}
         </section>
 
-        {loose.length > 0 && <div className="panel"><Rows tasks={loose} day={day} opts={{ hideProject: true, fields: rowFields }} nest /></div>}
+        <p className="sr-only" aria-live="polite">{said}</p>
+        {(loose.length > 0 || (drag && p.sections.length > 0)) && (
+          <div className={`panel drop-zone ${over === '~' ? 'over' : ''}`} {...dropZone('~')} aria-label="No section">
+            {loose.length > 0 ? <Rows tasks={loose} day={day} opts={{ hideProject: true, fields: rowFields }} nest order={archived ? undefined : orderFor('~')} />
+              : <p className="muted small">Drop here to take it out of its section.</p>}
+          </div>
+        )}
         {!open.length && !p.sections.length && !milestones.length && <div className="panel"><Empty title="Nothing to do here yet">Add the steps above. Paste a whole list at once with quick add (q), and indented lines become subtasks.</Empty></div>}
 
         {p.sections.map((s) => {
           const list = bySection.get(String(canon(data, s.id))) ?? [];
           return (
-            <section key={String(s.key ?? s.id)} className="panel" aria-label={s.name}>
+            <section key={String(s.key ?? s.id)} className={`panel drop-zone ${over === String(canon(data, s.id)) ? 'over' : ''}`} aria-label={s.name} {...dropZone(String(canon(data, s.id)))}>
               <div className="group-head">
                 <h2><NameEdit value={s.name} onSave={(name) => act.project.renameSection(p, s.id, name)} label="Section name" /></h2>
                 <span className="lane-count tnum">{list.length}</span>
                 <SectionMenu onDelete={() => act.project.removeSection(p, s.id, s.name)} />
               </div>
-              {list.length > 0 && <Rows tasks={list} day={day} opts={{ hideProject: true, hideSection: true, fields: rowFields }} nest />}
+              {list.length > 0 && <Rows tasks={list} day={day} opts={{ hideProject: true, hideSection: true, fields: rowFields }} nest order={archived ? undefined : orderFor(String(canon(data, s.id)))} />}
               {!archived && <div className="section-add">
                 <CaptureBox scope={{ defaults: { projectId: p.id, sectionId: s.id }, label: `${p.name} › ${s.name}` }} compact placeholder={`Add to ${s.name}…`} />
               </div>}
