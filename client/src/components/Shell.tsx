@@ -10,7 +10,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  Archive, Bell, CalendarCheck2, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Hourglass, Inbox, Keyboard, LayoutDashboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
+  Archive, Bell, CalendarCheck2, CalendarDays, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Hourglass, Inbox, Keyboard, LayoutDashboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
   MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users, Handshake,
 } from 'lucide-react';
 import type { Bootstrap } from '../../../shared/api';
@@ -47,6 +47,7 @@ export const NAV_META: Record<string, { label: string; to: string; icon: ReactNo
   today: { label: 'Today', to: '/', icon: <CalendarCheck2 aria-hidden />, end: true, key: 't' },
   inbox: { label: 'Inbox', to: '/inbox', icon: <Inbox aria-hidden />, key: 'i' },
   upcoming: { label: 'Upcoming', to: '/upcoming', icon: <CalendarRange aria-hidden />, key: 'u' },
+  calendar: { label: 'Calendar', to: '/calendar', icon: <CalendarDays aria-hidden />, key: 'e' },
   routines: { label: 'Routines', to: '/routines', icon: <Repeat aria-hidden />, key: 'l' },
   communications: { label: 'Communications', to: '/communications', icon: <MessagesSquare aria-hidden />, key: 'c' },
   tasks: { label: 'All tasks', to: '/tasks', icon: <ListTodo aria-hidden />, key: 'a' },

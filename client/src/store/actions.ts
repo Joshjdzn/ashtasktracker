@@ -8,6 +8,7 @@ import type { Op } from '../../../shared/ops';
 import { OPEN_ENDED, PROJECT_STATUSES, type Contact, type HealthOverrides, type Note, type NoteKind, type PersonCategory, type NavPrefs, type OverviewPrefs, type Project, type ProjectHealth, type Ref, type ReviewProgress, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
 import type { CustomField, FieldType, FieldOptions, FieldValue } from '../../../shared/fields';
 import type { InstanceInput, Template, TemplatePayloadInput } from '../../../shared/templates/model';
+import type { Availability, Calendar, CalendarPrefs, CalEvent, EventFieldsInput, LinkFieldsInput, TaskLink, TimeBlock } from '../../../shared/calendar/model';
 import { api } from '../api';
 import type { RuleSpec } from '../../../shared/recurrence/rule';
 import { measurePhrase } from '../../../shared/recurrence/describe';
@@ -426,6 +427,61 @@ function actions(store: Store, toast: Toast) {
     remove(a: { id: Ref; name: string }) { run({ type: 'attachment.delete', ref: a.id }, `Removed ${quote(a.name)}`); },
   };
 
+  // ── the calendar ────────────────────────────────────────────────────────
+  const pick = <T extends object>(o: T, changes: object) => Object.fromEntries(Object.keys(changes).map((k) => [k, (o as Record<string, unknown>)[k]]));
+  const cal = {
+    /** An appointment made here (in your local calendar). */
+    createAppointment(fields: EventFieldsInput): Ref {
+      const key = uuid();
+      run({ type: 'event.create', key, fields }, `Added ${quote(fields.title)}`);
+      return `k:${key}`;
+    },
+    updateAppointment(e: CalEvent, changes: Partial<EventFieldsInput>, label?: string) {
+      run({ type: 'event.update', ref: e.id, changes, base: pick(e, changes) }, label ?? `Saved ${quote(e.title)}`);
+    },
+    removeAppointment(e: CalEvent) { run({ type: 'event.delete', ref: e.id }, `Deleted ${quote(e.title)} (the tasks tied to it stay)`); },
+    markAppointment(e: CalEvent, appointment: boolean) {
+      run({ type: 'event.mark', ref: e.id, appointment }, appointment ? `${quote(e.title)} is one of your appointments now` : `${quote(e.title)} is a calendar event again`);
+    },
+    /** Tie a task to an appointment; with `apply`, its dates are set from it now. */
+    tie(taskRef: Ref, taskTitle: string, e: CalEvent, fields: LinkFieldsInput, apply = true) {
+      run({ type: 'link.create', key: uuid(), taskRef, eventRef: e.id, fields, apply }, `Tied ${quote(taskTitle)} to ${quote(e.title)}`);
+    },
+    /** A new task for an appointment (prep, a follow-up), tied to it: one message, one Undo. */
+    addFor(e: CalEvent, title: string, fields: LinkFieldsInput) {
+      const key = uuid();
+      const made = run({ type: 'task.create', key, fields: { title, status: 'open' } }, `Added ${quote(title)}`, { quiet: true });
+      const tied = run({ type: 'link.create', key: uuid(), taskRef: `k:${key}`, eventRef: e.id, fields, apply: true }, `Tied ${quote(title)} to ${quote(e.title)}`, { quiet: true });
+      toast({ kind: 'ok', message: `Added ${quote(title)} for ${quote(e.title)}`, action: { label: 'Undo', run: () => { store.undo(tied); store.undo(made); } } });
+      return `k:${key}` as Ref;
+    },
+    retie(l: TaskLink, changes: LinkFieldsInput, apply: boolean, label = 'Saved how it follows the appointment') { run({ type: 'link.update', ref: l.id, changes, apply }, label); },
+    untie(l: TaskLink, taskTitle: string) { run({ type: 'link.delete', ref: l.id }, `${quote(taskTitle)} isn’t tied to the appointment any more`); },
+    decide(l: TaskLink, action: 'move' | 'leave' | 'cancel' | 'keep' | 'unlink', label: string) { run({ type: 'link.decide', ref: l.id, action }, label); },
+    /** Time set aside for a task (it isn't copied: the block points at it). */
+    block(taskRef: Ref, taskTitle: string, startAt: string, endAt: string): Ref {
+      const key = uuid();
+      run({ type: 'block.create', key, taskRef, fields: { startAt, endAt } }, `Blocked time for ${quote(taskTitle)}`);
+      return `k:${key}`;
+    },
+    moveBlock(b: TimeBlock, startAt: string, endAt: string, taskTitle: string) {
+      run({ type: 'block.update', ref: b.id, changes: { startAt, endAt }, base: { startAt: b.startAt, endAt: b.endAt } }, `Moved the block for ${quote(taskTitle)}`);
+    },
+    removeBlock(b: TimeBlock, taskTitle: string) { run({ type: 'block.delete', ref: b.id }, `Removed the block for ${quote(taskTitle)} (the task stays)`); },
+    blockDone(b: TimeBlock, done: boolean, record: boolean, taskTitle: string) {
+      run({ type: 'block.done', ref: b.id, done, record }, done ? `Block done${record ? ', its time recorded' : ''}: ${quote(taskTitle)}` : `Block not done: ${quote(taskTitle)}`);
+    },
+    resolveBlock(b: TimeBlock, keep: 'google' | 'mine', taskTitle: string) {
+      run({ type: 'block.resolve', ref: b.id, keep }, keep === 'google' ? `Kept Google’s times for ${quote(taskTitle)}` : `Kept your times for ${quote(taskTitle)}; Google will be updated`);
+    },
+    retryBlock(b: TimeBlock, taskTitle: string) { run({ type: 'block.resolve', ref: b.id, keep: 'mine' }, `Trying again to put ${quote(taskTitle)} in Google Calendar`); },
+    updateCalendar(c: Calendar, changes: { shown?: boolean; selected?: boolean; countsAsBusy?: boolean; color?: string | null; name?: string }, label: string) {
+      run({ type: 'calendar.update', ref: c.id, changes }, label);
+    },
+    setAvailability(value: Availability | null) { run({ type: 'setting.set', setting: { key: 'availability', value } }, value ? 'Saved your hours' : 'Back to the usual hours'); },
+    setPrefs(value: CalendarPrefs, label: string, quiet = false) { run({ type: 'setting.set', setting: { key: 'calendar', value } }, label, { quiet }); },
+  };
+
   // ── routines ────────────────────────────────────────────────────────────
 
   type RoutineFieldChanges = Partial<Pick<Routine, 'title' | 'description' | 'groupId' | 'areaId' | 'projectId' | 'preset' | 'status' | 'priority' | 'necessity' | 'channel' | 'missedPolicy' | 'template' | 'estimateMin' | 'rank' | 'notify' | 'creates' | 'templateId' | 'carryCap'>>;
@@ -591,7 +647,7 @@ function actions(store: Store, toast: Toast) {
   }
 
   return {
-    updateEach, field, template, saveReview, attachment, setHealth,
+    updateEach, field, template, saveReview, attachment, setHealth, cal,
     undo, undoBatch, update, updateMany, complete, completeMany, reopen, toggle, schedule, setStatus, move, remove, restore, create, addSubtask,
     capture, captureMany, checklist, depend, project, area, person, note, importantDate, nudge, setMilestone, view, setNav, resolveConflict, setPersonRole,
     routine, group, pause, occurrence, timer, setOverview, setPriorities, finishReview, delegate, followedUp,

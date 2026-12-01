@@ -29,6 +29,7 @@ import { registerBackups } from './routes/backups';
 import { registerData } from './routes/data';
 import { registerAttachments } from './routes/attachments';
 import { registerGoogle } from './routes/google';
+import { registerCalendar } from './routes/calendar';
 import { registerNotify } from './routes/notify';
 
 export interface AppCtx {
@@ -151,6 +152,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
   registerData(app, ctx);
   registerAttachments(app, ctx);
   registerGoogle(app, ctx);
+  registerCalendar(app, ctx);
   registerNotify(app, ctx);
 
   // the built client (production); in development Vite serves it and proxies /api here

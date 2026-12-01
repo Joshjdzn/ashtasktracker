@@ -18,7 +18,7 @@
 
 import { createStore, del, delMany, entries, get, set, type UseStore } from 'idb-keyval';
 import { MAX_OPS_PER_REQUEST, type Op, type OpResult } from '../../../shared/ops';
-import type { Project, Ref, Task, WorkingSet } from '../../../shared/tasks/model';
+import type { Ref, Task, WorkingSet } from '../../../shared/tasks/model';
 import { api, ApiError } from '../api';
 import { type Data, type Entry, emptyData, find, fromLists, merge, project, toLists } from './local';
 import type { WindowCtx } from '../../../shared/recurrence/window';
@@ -328,8 +328,8 @@ export class Store {
     this.recompute();
   }
 
-  /** Records the server sent outside an op (an uploaded attachment's task or project): taken like an op's answer, and kept. */
-  absorb(r: { tasks?: Task[]; projects?: Project[] }) {
+  /** Records the server sent outside an op (an uploaded attachment's task or project, Google's connection): taken like an op's answer, and kept. */
+  absorb(r: Parameters<typeof merge>[1]) {
     this.confirmed = merge(this.confirmed, r);
     this.recompute();
     void this.persist();

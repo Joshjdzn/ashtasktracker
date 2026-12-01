@@ -3,7 +3,7 @@
 // one tap away under "Add" (the common things) and "More" (the rest).
 // Every change saves at once, and the toast offers Undo.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -32,7 +32,10 @@ import { DEFAULT_ITEM_NOTIFY, type ItemNotify, type Reminder, offsetText } from 
 import { focusPath } from '../pages/Focus';
 
 type FieldKey = 'scheduled' | 'deadline' | 'available' | 'place' | 'tags' | 'people' | 'checklist' | 'subtasks' | 'notes'
-  | 'priority' | 'necessity' | 'channel' | 'estimate' | 'waiting' | 'depends' | 'followup' | 'span' | 'fields' | 'files';
+  | 'priority' | 'necessity' | 'channel' | 'estimate' | 'waiting' | 'depends' | 'followup' | 'span' | 'fields' | 'files' | 'calendar';
+
+// a task's appointments and time blocks (Phase 6): loaded when it has some, or you add one
+const TaskCalendar = lazy(() => import('./TaskCalendar').then((m) => ({ default: m.TaskCalendar })));
 
 /** The open task, from ?task=… in the address. */
 export function TaskPanel() {
@@ -110,6 +113,8 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
       case 'span': return !!(task.startDate || task.endDate);
       case 'fields': return fieldsFor(task, fieldList(data), (find(data, data.projects, task.projectId)?.fieldIds ?? []).map(String)).length > 0;
       case 'files': return task.attachments.length > 0;
+      case 'calendar': return [...data.links.values()].some((l) => !l.deletedAt && sameRef(data, l.taskId, task.id))
+        || [...data.blocks.values()].some((b) => !b.deletedAt && sameRef(data, b.taskId, task.id));
     }
   };
   const closed = TERMINAL.has(task.status);
@@ -138,6 +143,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
     { k: 'span', label: 'Start and end', icon: <CalendarRange aria-hidden /> },
     ...(fieldList(data).length ? [{ k: 'fields' as const, label: 'Fields', icon: <SlidersHorizontal aria-hidden /> }] : []),
     ...(task.kind !== 'occurrence' ? [{ k: 'files' as const, label: 'Files', icon: <Paperclip aria-hidden /> }] : []),
+    ...(task.kind !== 'occurrence' && !closed ? [{ k: 'calendar' as const, label: 'Calendar', icon: <CalendarClock aria-hidden /> }] : []),
   ];
   const missing = adders.filter((a) => !has(a.k));
   const missingMore = extras.filter((a) => !has(a.k));
@@ -194,6 +200,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
       </div>
 
       {has('fields') && <FieldValues task={task} extra={shown.has('fields')} />}
+      {has('calendar') && <Suspense fallback={null}><TaskCalendar task={task} adding={shown.has('calendar')} /></Suspense>}
       {has('files') && <Attachments on={{ taskId: task.id }} files={task.attachments} compact />}
       {has('checklist') && <Checklist task={task} focus={shown.has('checklist') && !task.checklist.length} />}
       {has('subtasks') && <Subtasks task={task} list={subtasks} focus={shown.has('subtasks') && !subtasks.length} />}

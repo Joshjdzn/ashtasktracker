@@ -214,6 +214,7 @@ export const LinkFields = z.object({
   onMove: z.enum(ON_MOVE).optional(),
   onCancel: z.enum(ON_CANCEL).optional(),
 });
+export type LinkFieldsInput = z.infer<typeof LinkFields>;
 
 export const BlockFields = z.object({
   startAt: instant,

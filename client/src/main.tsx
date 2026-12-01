@@ -19,7 +19,6 @@ import { TodayPage } from './pages/Today';
 import { InboxPage } from './pages/Inbox';
 import { UpcomingPage } from './pages/Upcoming';
 import { TasksPage, ViewPage } from './pages/Tasks';
-import { ProjectPage, ProjectsPage } from './pages/Projects';
 
 // Loaded when first opened (and kept by the service worker for offline use):
 // the pages you don't need the moment the app opens.
@@ -47,6 +46,9 @@ const TemplatePage = lazy(() => import('./pages/Templates').then((m) => ({ defau
 const UseTemplatePage = lazy(() => import('./pages/Templates').then((m) => ({ default: m.UseTemplatePage })));
 const StarterPage = lazy(() => import('./pages/Templates').then((m) => ({ default: m.StarterPage })));
 const WeeklyReviewPage = lazy(() => import('./pages/WeeklyReview').then((m) => ({ default: m.WeeklyReviewPage })));
+const ProjectsPage = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectsPage })));
+const ProjectPage = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectPage })));
+const CalendarPage = lazy(() => import('./pages/Calendar').then((m) => ({ default: m.CalendarPage })));
 const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
 
 // The last profile this device saw, so the app can open offline (with this
@@ -124,10 +126,11 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route index element={<TodayPage />} />
         <Route path="inbox" element={<InboxPage />} />
         <Route path="upcoming" element={<UpcomingPage />} />
+        <Route path="calendar" element={later(<CalendarPage />)} />
         <Route path="tasks" element={<TasksPage />} />
         <Route path="views/:id" element={<ViewPage />} />
-        <Route path="projects" element={<ProjectsPage />} />
-        <Route path="projects/:id" element={<ProjectPage />} />
+        <Route path="projects" element={later(<ProjectsPage />)} />
+        <Route path="projects/:id" element={later(<ProjectPage />)} />
         <Route path="areas" element={later(<AreasPage />)} />
         <Route path="areas/:id" element={later(<AreaPage />)} />
         <Route path="people" element={later(<PeoplePage />)} />

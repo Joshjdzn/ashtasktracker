@@ -160,6 +160,10 @@ describe('time blocks', () => {
     // recorded once, however often it's sent
     await run({ type: 'block.done', ref: blockA.id, done: true, record: true });
     expect((await fresh(report.id)).trackedMin).toBe(120);
+    // removing a block you did keeps the time you spent (only "not done" takes it back)
+    const [gone] = await run({ type: 'block.delete', ref: blockA.id });
+    expect((await fresh(report.id)).trackedMin).toBe(120);
+    await undo(gone!);
     await undo(done!);
     expect((await fresh(report.id)).trackedMin).toBe(0);
     await run({ type: 'block.delete', ref: b!.blocks![0]!.id });

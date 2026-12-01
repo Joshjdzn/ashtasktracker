@@ -122,7 +122,8 @@ export async function resolveLink(db: Db, userId: number, ref: Ref): Promise<num
  * time it recorded goes when it's no longer done.
  */
 async function queueBlock(db: Db, id: number, userId: number) {
-  await db.query(`DELETE FROM time_entries e USING time_blocks b WHERE e.block_id = b.id AND b.id = $1 AND b.user_id = $2 AND (b.done_at IS NULL OR b.deleted_at IS NOT NULL)`, [id, userId]);
+  // time recorded by a done block goes only when the block is marked not done: removing a block you did never erases time you spent
+  await db.query(`DELETE FROM time_entries e USING time_blocks b WHERE e.block_id = b.id AND b.id = $1 AND b.user_id = $2 AND b.done_at IS NULL`, [id, userId]);
   await db.query(
     `UPDATE time_blocks b SET remote_state = CASE WHEN EXISTS (SELECT 1 FROM calendars c WHERE c.user_id = $2 AND c.is_write_target AND c.deleted_at IS NULL) OR b.remote_id IS NOT NULL
                                                   THEN 'pending' ELSE 'none' END,

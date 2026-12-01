@@ -263,6 +263,11 @@ export const CALENDAR_HANDLERS: Pick<Handlers, CalendarOpType> = {
     const id = await resolveRef(c.db, c.userId, 'time_blocks', op.ref);
     const r = await c.db.one<{ remote_state: string; remote_start: string | null; remote_end: string | null }>(
       `SELECT remote_state, remote_start, remote_end FROM time_blocks WHERE id = $1 AND user_id = $2`, [id, c.userId]);
+    // a write that gave up (after eight tries): "try again" queues it afresh
+    if (r?.remote_state === 'failed' && op.keep === 'mine') {
+      await c.db.query(`UPDATE time_blocks SET remote_state = 'pending', next_attempt_at = now(), attempts = 0, remote_error = NULL WHERE id = $1`, [id]);
+      return out(c, { blocks: [id] });
+    }
     if (r?.remote_state !== 'conflict') return out(c, { blocks: [id] });
     if (op.keep === 'google' && r.remote_start && r.remote_end) {
       await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'block', id, values: { start_at: r.remote_start, end_at: r.remote_end } });

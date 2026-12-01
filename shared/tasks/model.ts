@@ -269,7 +269,7 @@ export const isFieldKey = (s: string): s is `field:${string}` => s.startsWith('f
 
 /** Navigation: the order of sidebar items, hidden ones, and which four sit in the phone tab bar. */
 export interface NavPrefs { order: string[]; hidden: string[]; tabs: string[] }
-export const NAV_ITEMS = ['overview', 'today', 'inbox', 'upcoming', 'routines', 'tasks', 'waiting', 'commitments', 'projects', 'areas', 'people', 'communications', 'archive'] as const;
+export const NAV_ITEMS = ['overview', 'today', 'inbox', 'upcoming', 'calendar', 'routines', 'tasks', 'waiting', 'commitments', 'projects', 'areas', 'people', 'communications', 'archive'] as const;
 export const DEFAULT_NAV: NavPrefs = { order: [...NAV_ITEMS], hidden: [], tabs: ['today', 'inbox', 'upcoming', 'routines'] };
 
 /** Overview: which widgets, in what order (ids from OVERVIEW_WIDGETS). */

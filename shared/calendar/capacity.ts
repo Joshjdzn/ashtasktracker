@@ -17,7 +17,7 @@ import { civilOf } from '../time/zone';
 import { type Task, TERMINAL } from '../tasks/model';
 import type { Availability, CalEvent, TimeBlock } from './model';
 
-type Span = [number, number]; // minutes from the day's midnight
+export type Span = [number, number]; // minutes from the day's midnight
 
 const clip = ([a, b]: Span): Span | null => { const s: Span = [Math.max(0, a), Math.min(1440, b)]; return s[1] > s[0] ? s : null; };
 /** The union of spans, sorted and merged. */
@@ -87,6 +87,8 @@ export interface DayCapacity {
   freeMin: number;
   overloaded: boolean;
   conflicts: Conflict[];
+  /** the open stretches left: your hours, less protected time, busy events (with buffers) and blocks; minutes of the day */
+  openSpans: Span[];
 }
 
 const live = (e: CalEvent) => !e.deletedAt && e.status !== 'cancelled' && !e.blockKey;
@@ -131,8 +133,17 @@ export function dayCapacity(d: DayInput): DayCapacity {
   const freeMin = availableMin - blockedMin - estimatedMin;
   return {
     date: d.date, workingMin: total(hours), protectedMin: total(protectedIn), busyMin: total(busyIn), availableMin, blockedMin, estimatedMin, unestimated,
-    freeMin, overloaded: freeMin < 0, conflicts,
+    freeMin, overloaded: freeMin < 0, conflicts, openSpans: subtract(available, blocks.map((x) => x.s)),
   };
+}
+
+/** The first open stretch of at least `minutes` starting at or after `after` (minutes of the day), or null: a suggestion, never booked by itself. */
+export function findSlot(day: Pick<DayCapacity, 'openSpans'>, minutes: number, after = 0): Span | null {
+  for (const [a, b] of day.openSpans) {
+    const start = Math.max(a, Math.ceil(after / 15) * 15);
+    if (b - start >= minutes) return [start, start + minutes];
+  }
+  return null;
 }
 
 /** The tasks that ask for a day's time: planned for it, or due that day with no planned day. */

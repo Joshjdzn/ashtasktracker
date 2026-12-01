@@ -6,6 +6,7 @@ test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) =
   for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',
     '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new', '/routines', '/routines/new',
     '/routines/new?preset=communication', '/communications', '/focus', '/overview', '/review', '/waiting', '/notifications', '/settings/notifications', '/settings/this-device', '/commitments', '/archive?view=projects', '/templates', '/templates/starters/travel',
+    '/calendar?view=day', '/calendar?view=week', '/calendar?view=month', '/calendar?view=agenda', '/settings/calendar',
     `/share?text=${encodeURIComponent('A long shared note with a link https://example.com/a/very/long/path/that/should/wrap/rather/than/scroll/sideways?q=1')}`]) {
     await page.goto(path);
     await expect(page.locator('h1')).toBeVisible();
@@ -279,3 +280,52 @@ test('a project’s List on a phone: each row has a Move button (no dragging nee
   await expect(page.locator('main section[aria-label="Weekend"]').getByRole('listitem', { name: 'Buy paint' })).toBeVisible();
   await noSidewaysScroll(page);
 });
+
+test('the calendar on a phone: the week above the day, a tap on empty time makes something there, the week as a list, the month with dots, all thumb-sized', async ({ page }) => {
+  // a quiet evening three weeks out (other tests leave routines in the mornings)
+  const day = new Date(Date.now() + 21 * 86_400_000).toISOString().slice(0, 10);
+  await page.goto(`/calendar?view=day&date=${day}`);
+  await expect(page.getByRole('heading', { name: 'Calendar', level: 1 })).toBeVisible();
+  // the week strip: seven days, each a 44 px target
+  const strip = page.getByRole('group', { name: 'This week' });
+  await expect(strip.getByRole('button')).toHaveCount(7);
+  for (const b of await strip.getByRole('button').all()) await bigEnough(b);
+  for (const b of await page.getByRole('group', { name: 'View' }).getByRole('button').all()) await bigEnough(b);
+  await bigEnough(page.getByRole('button', { name: /^Previous/ }));
+  await bigEnough(page.getByRole('button', { name: /^Next/ }));
+  // tap empty time: a sheet to block it for a task, or make an appointment
+  await page.locator('.cal-scroll').evaluate((el) => { el.scrollIntoView({ block: 'center' }); el.scrollTop = 20 * 48; });
+  const col = (await page.locator('.cal-col').first().boundingBox())!;
+  await page.touchscreen.tap(col.x + col.width / 2, col.y + 21 * 48 + 10);
+  const sheet = page.locator('dialog[open]');
+  await expect(sheet.getByRole('heading', { name: 'Block time' })).toBeVisible();
+  await expect(sheet.getByLabel('From', { exact: true })).toHaveValue('21:00');
+  await sheet.getByRole('tab', { name: 'Appointment' }).tap();
+  await sheet.getByLabel('What', { exact: true }).fill('Gym session');
+  await sheet.getByRole('button', { name: 'Add the appointment' }).tap();
+  await expect(sheet.getByRole('heading', { name: 'Gym session' })).toBeVisible();
+  await noSidewaysScroll(page);
+  await sheet.getByRole('button', { name: 'Close' }).tap();
+  await saved(page);
+  await expect(page.getByRole('button', { name: /^Appointment: Gym session, 9 PM – 10 PM/ })).toBeVisible();
+
+  // the week: each day a list, with its free time
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Week' }).tap();
+  await expect(page.locator('.cal-list-day')).toHaveCount(7);
+  await expect(page.locator('.cal-row', { hasText: 'Gym session' })).toBeVisible();
+  await bigEnough(page.locator('.cal-row', { hasText: 'Gym session' }));
+  await noSidewaysScroll(page);
+
+  // the month: dots, and the day you tap listed below
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Month' }).tap();
+  const cells = page.getByRole('grid', { name: 'Month' }).getByRole('gridcell');
+  for (const c of (await cells.all()).slice(0, 7)) await bigEnough(c);
+  await expect(page.locator('.cal-list-day .cal-row', { hasText: 'Gym session' })).toBeVisible();
+  await noSidewaysScroll(page);
+});
+
+async function bigEnough(l: Locator) {
+  const b = await l.boundingBox();
+  expect(b!.height).toBeGreaterThanOrEqual(44);
+  expect(b!.width).toBeGreaterThanOrEqual(36);
+}
