@@ -14,6 +14,7 @@ export const ENV_VARS = [
   'BACKUP_ENCRYPTION_KEY', 'DEFAULT_TZ', 'JOBS',
   'BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_REGION', 'BACKUP_S3_ACCESS_KEY_ID',
   'BACKUP_S3_SECRET_ACCESS_KEY', 'BACKUP_S3_PREFIX', 'BACKUP_OFFSITE_RETENTION_DAYS', 'BACKUP_OFFSITE_CLEANUP',
+  'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_BASE_URL',
   'RAILWAY_GIT_COMMIT_SHA',
 ] as const;
 
@@ -28,6 +29,16 @@ export interface OffsiteConfig {
   retentionDays: number;
   /** removing what retention no longer needs: on, a dry run (decides and records, deletes nothing), or off */
   cleanup: 'on' | 'dry-run' | 'off';
+}
+
+/** Google Calendar (Phase 6): the OAuth client you made, and where Google is (a stand-in in tests, never in production). */
+export interface GoogleConfig {
+  clientId: string;
+  clientSecret: string;
+  authUrl: string;
+  tokenUrl: string;
+  revokeUrl: string;
+  apiBase: string;
 }
 
 export interface Config {
@@ -48,6 +59,8 @@ export interface Config {
   defaultTz: string;
   jobs: boolean;
   offsite: OffsiteConfig | null;
+  /** null until GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set */
+  google: GoogleConfig | null;
   version: string;
   warnings: string[];
 }
@@ -126,6 +139,20 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     problems.push('Off-site backups need all of BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY.');
   }
 
+  const gId = get('GOOGLE_CLIENT_ID'), gSecret = get('GOOGLE_CLIENT_SECRET'), gBase = get('GOOGLE_BASE_URL');
+  let google: GoogleConfig | null = null;
+  if (gId && gSecret) {
+    if (!/\.apps\.googleusercontent\.com$/.test(gId) && !gBase) problems.push('GOOGLE_CLIENT_ID should end in .apps.googleusercontent.com (copy it from Google Cloud → Credentials).');
+    if (gBase && production) problems.push('GOOGLE_BASE_URL is only for testing against a stand-in for Google; remove it in production.');
+    const b = gBase?.replace(/\/+$/, '');
+    google = b
+      ? { clientId: gId, clientSecret: gSecret, authUrl: `${b}/o/oauth2/v2/auth`, tokenUrl: `${b}/token`, revokeUrl: `${b}/revoke`, apiBase: `${b}/calendar/v3` }
+      : { clientId: gId, clientSecret: gSecret, authUrl: 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: 'https://oauth2.googleapis.com/token',
+        revokeUrl: 'https://oauth2.googleapis.com/revoke', apiBase: 'https://www.googleapis.com/calendar/v3' };
+  } else if (gId || gSecret) {
+    problems.push('Google Calendar needs both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.');
+  }
+
   const staticSetting = env.STATIC_DIR;
   const defaultStatic = resolvePath('dist/client');
   const staticDir = staticSetting === '' ? null : staticSetting ? resolvePath(staticSetting) : existsSync(defaultStatic) ? defaultStatic : null;
@@ -136,7 +163,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     production, port, host: get('HOST') ?? (production ? '0.0.0.0' : '127.0.0.1'),
     databaseUrl, pgSsl: flag(get('PGSSL')), dataDir: get('DATA_DIR') ?? 'data/pglite', staticDir, publicUrl,
     sessionSecret, ownerEmail, ownerPassword, ownerPasswordReset: flag(get('OWNER_PASSWORD_RESET')),
-    backupKey, backupKeyId, defaultTz, jobs: get('JOBS') !== 'off', offsite,
+    backupKey, backupKeyId, defaultTz, jobs: get('JOBS') !== 'off', offsite, google,
     version: get('RAILWAY_GIT_COMMIT_SHA')?.slice(0, 7) ?? 'dev', warnings,
   };
 }

@@ -28,6 +28,7 @@ import { registerTokens } from './routes/tokens';
 import { registerBackups } from './routes/backups';
 import { registerData } from './routes/data';
 import { registerAttachments } from './routes/attachments';
+import { registerGoogle } from './routes/google';
 import { registerNotify } from './routes/notify';
 
 export interface AppCtx {
@@ -37,6 +38,8 @@ export interface AppCtx {
   seal: Sealer;
   /** Whether cookies set on this request should be Secure. */
   secureCookies: (req: FastifyRequest) => boolean;
+  /** outbound HTTP (Google): the real fetch, or a stand-in in tests */
+  fetch: typeof fetch;
 }
 
 /** Routes anyone may call, each with its reason. Everything else must call a guard. */
@@ -45,6 +48,7 @@ export const PUBLIC_ROUTES: Record<string, string> = {
   'GET /api/auth/status': 'the sign-in page asks which step to show',
   'POST /api/auth/login': 'signing in',
   'POST /api/auth/logout': 'signing out works even with an expired session',
+  'POST /hooks/google/calendar': 'Google pushes "a calendar changed" here; each push is checked against its channel’s secret token (server/calendar/sync.ts onPush), and only marks that calendar for the next sync',
 };
 
 /** Routes a partial session (password only) may call: finishing sign-in. */
@@ -63,12 +67,13 @@ const SECURITY_HEADERS: Record<string, string> = {
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
 };
 
-export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean }): Promise<FastifyInstance & { routeList: string[] }> {
+export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean; fetch?: typeof fetch }): Promise<FastifyInstance & { routeList: string[] }> {
   const { db, config } = opts;
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 1024 * 1024 }) as unknown as FastifyInstance & { routeList: string[] };
   const ctx: AppCtx = {
     db, config, now: opts.now ?? (() => new Date()), seal: sealer(config.sessionSecret, 'stored-secrets'),
     secureCookies: (req) => config.production || req.protocol === 'https',
+    fetch: opts.fetch ?? ((...a) => fetch(...a)),
   };
 
   const routeList: string[] = [];
@@ -145,6 +150,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
   registerBackups(app, ctx);
   registerData(app, ctx);
   registerAttachments(app, ctx);
+  registerGoogle(app, ctx);
   registerNotify(app, ctx);
 
   // the built client (production); in development Vite serves it and proxies /api here

@@ -56,12 +56,12 @@ export class Clock {
   advance(ms: number) { this.t += ms; }
 }
 
-export async function testApp(opts: { db?: Db; config?: Config; clock?: Clock } = {}) {
+export async function testApp(opts: { db?: Db; config?: Config; clock?: Clock; fetch?: typeof fetch } = {}) {
   const db = opts.db ?? (await freshDb());
   const config = opts.config ?? testConfig();
   const clock = opts.clock ?? new Clock();
   await ensureOwner(db, config);
-  const app = await buildApp({ db, config, now: clock.now });
+  const app = await buildApp({ db, config, now: clock.now, fetch: opts.fetch });
   return { app, db, config, clock };
 }
 

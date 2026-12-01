@@ -13,6 +13,8 @@ export interface JobCtx {
   db: Db;
   config: Config;
   now: () => Date;
+  /** outbound HTTP (Google): the real fetch, or a stand-in in tests */
+  fetch?: typeof fetch;
 }
 
 export type JobOutcome = { status: 'ok' | 'skipped'; detail?: Record<string, unknown> } | void;

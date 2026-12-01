@@ -9,6 +9,8 @@ import { type Job, dailyAt, everyHours, everyMinute } from './runner';
 import { materializeUser } from '../routines/engine';
 import { notifyUser } from '../notify/engine';
 import { notifyFetch } from '../routes/notify';
+import { syncAll } from '../calendar/sync';
+import { sealer } from '../crypto/seal';
 
 export const backupJob: Job = {
   name: 'backup',
@@ -116,4 +118,19 @@ export const notifyJob: Job = {
   },
 };
 
-export const JOBS: Job[] = [routinesJob, notifyJob, backupJob, offsiteJob, cleanupJob, purgeTrashJob];
+/**
+ * Google Calendar, every minute (server/calendar/sync.ts): each connected account's calendars when they're due
+ * (pushed to us, or not checked for 10 minutes), series further ahead, and time blocks out. Idempotent: an unchanged
+ * event isn't written, and a block is found by its marker before one is made.
+ */
+export const googleJob: Job = {
+  name: 'google',
+  period: everyMinute(),
+  async run({ db, config, now, fetch: f }) {
+    if (!config.google) return { status: 'skipped', detail: { configured: false } };
+    const r = await syncAll({ db, config, now, fetch: f ?? ((...a) => fetch(...a)), seal: sealer(config.sessionSecret, 'stored-secrets') });
+    return { status: r.changed ? 'ok' : 'skipped', detail: r };
+  },
+};
+
+export const JOBS: Job[] = [routinesJob, notifyJob, backupJob, offsiteJob, cleanupJob, purgeTrashJob, googleJob];
