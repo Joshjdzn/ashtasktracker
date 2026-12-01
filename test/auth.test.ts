@@ -173,12 +173,13 @@ describe('password and recovery', () => {
 });
 
 describe('trusted devices', () => {
-  it('keep a trusted device signed in for a year from its last use, and anything else for 12 hours', async () => {
+  it('keep a trusted device signed in for 90 days from its last use, and anything else for 12 hours', async () => {
     const t = await testApp();
     const { secret } = await signInFully(t); // signInFully keeps the default: trusted
     const trusted = await t.db.one<{ days: number; trusted: boolean }>(`SELECT trusted, extract(epoch FROM expires_at - now()) / 86400 AS days FROM sessions ORDER BY created_at DESC LIMIT 1`);
     expect(trusted?.trusted).toBe(true);
-    expect(trusted!.days).toBeGreaterThan(364);
+    expect(trusted!.days).toBeGreaterThan(89);
+    expect(trusted!.days).toBeLessThanOrEqual(90);
 
     const login = await call(t.app, { url: '/api/auth/login', body: { ...OWNER, remember: false } });
     expect(String(login.headers['set-cookie'])).toMatch(/Max-Age=43200/);
@@ -193,12 +194,41 @@ describe('trusted devices', () => {
   it('slides the session and refreshes the cookie when the trusted device comes back', async () => {
     const t = await testApp();
     const { cookie } = await signInFully(t);
-    await t.db.query(`UPDATE sessions SET last_seen_at = now() - interval '200 days', expires_at = now() + interval '165 days'`);
+    await t.db.query(`UPDATE sessions SET last_seen_at = now() - interval '60 days', expires_at = now() + interval '30 days'`);
     const res = await call(t.app, { url: '/api/bootstrap', cookie });
     expect(res.status).toBe(200);
-    expect(String(res.headers['set-cookie'])).toMatch(/Max-Age=31536000/);
+    expect(String(res.headers['set-cookie'])).toMatch(/Max-Age=7776000/); // 90 days
     const row = await t.db.one<{ days: number }>(`SELECT extract(epoch FROM expires_at - now()) / 86400 AS days FROM sessions`);
-    expect(row!.days).toBeGreaterThan(364);
+    expect(row!.days).toBeGreaterThan(89);
+    await t.app.close(); await t.db.close();
+  });
+
+  it('a year is a choice that needs a fresh code; going back to 90 days applies to every trusted device at once', async () => {
+    const t = await testApp();
+    const { cookie, secret } = await signInFully(t);
+    // the last code was entered over ten minutes ago
+    await t.db.query(`UPDATE sessions SET mfa_at = now() - interval '11 minutes'`);
+    const longer = await call(t.app, { url: '/api/me/trusted-days', method: 'PUT', body: { days: 365 }, cookie });
+    expect(longer.status).toBe(403);
+    expect(longer.json.error).toMatchObject({ code: 'reauth' });
+    expect((await call(t.app, { url: '/api/auth/reauth', body: { code: nextCode(t, secret) }, cookie })).status).toBe(200);
+    const ok = await call(t.app, { url: '/api/me/trusted-days', method: 'PUT', body: { days: 365 }, cookie });
+    expect(ok.status).toBe(200);
+    expect(ok.json.me).toMatchObject({ trustedDays: 365 });
+    await t.db.query(`UPDATE sessions SET last_seen_at = now() - interval '2 minutes'`);
+    const slid = await call(t.app, { url: '/api/bootstrap', cookie });
+    expect(String(slid.headers['set-cookie'])).toMatch(/Max-Age=31536000/);
+
+    // back to 90 days: no code needed, and a device last used 100 days ago is signed out at once
+    await t.db.query(`UPDATE sessions SET mfa_at = now() - interval '1 day'`);
+    await t.db.query(`INSERT INTO sessions (user_id, token_hash, trusted, expires_at, last_seen_at, mfa_at)
+                      SELECT user_id, '\\xdeadbeef', true, now() + interval '265 days', now() - interval '100 days', now() - interval '100 days' FROM sessions LIMIT 1`);
+    const shorter = await call(t.app, { url: '/api/me/trusted-days', method: 'PUT', body: { days: 90 }, cookie });
+    expect(shorter.status).toBe(200);
+    const old = await t.db.one<{ alive: boolean }>(`SELECT expires_at > now() AS alive FROM sessions WHERE token_hash = '\\xdeadbeef'`);
+    expect(old!.alive).toBe(false);
+    expect((await call(t.app, { url: '/api/bootstrap', cookie })).status).toBe(200); // this one, just used, stays
+    expect((await t.db.one<{ n: number }>(`SELECT count(*)::int8 AS n FROM activity_log WHERE entity = 'security'`))!.n).toBe(2);
     await t.app.close(); await t.db.close();
   });
 });

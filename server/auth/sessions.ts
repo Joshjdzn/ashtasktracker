@@ -7,12 +7,16 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db/db';
 import type { SessionInfo } from '../../shared/api';
 
-/** A trusted device stays signed in this long after its last use; any other session, UNTRUSTED_HOURS. */
-export const TRUSTED_DAYS = 365;
+/**
+ * A trusted device ("keep me signed in") stays signed in for the account's
+ * trusted_days after its last use: 90 by default, or 365 if you choose. Any
+ * other session lasts UNTRUSTED_HOURS from its last use.
+ */
+export const TRUSTED_DAYS_DEFAULT = 90;
+export const TRUSTED_DAY_CHOICES = [90, 365] as const;
 export const UNTRUSTED_HOURS = 12;
 export const REAUTH_MINUTES = 10;
-export const sessionMaxAgeSeconds = (trusted: boolean) => (trusted ? TRUSTED_DAYS * 86_400 : UNTRUSTED_HOURS * 3_600);
-const LIFETIME = `CASE WHEN trusted THEN make_interval(days => ${TRUSTED_DAYS}) ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END`;
+export const sessionMaxAgeSeconds = (trusted: boolean, trustedDays: number) => (trusted ? trustedDays * 86_400 : UNTRUSTED_HOURS * 3_600);
 
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest();
 
@@ -31,12 +35,13 @@ export interface UserRow {
   current_tz: string;
   week_start: number;
   day_rollover: string; // 'HH:MM'
+  trusted_days: number;
   disabled_at: string | null;
 }
 
 export const USER_COLUMNS = `u.id, u.email, u.display_name, u.role, u.password_hash, u.totp_secret_sealed, u.totp_pending_sealed,
   u.totp_enabled_at, u.totp_last_step, u.recovery_codes, u.home_tz, u.current_tz, u.week_start,
-  to_char(u.day_rollover, 'HH24:MI') AS day_rollover, u.disabled_at`;
+  to_char(u.day_rollover, 'HH24:MI') AS day_rollover, u.trusted_days, u.disabled_at`;
 
 export interface SessionRow {
   id: string;
@@ -52,7 +57,8 @@ export async function createSession(db: Db, userId: number, meta: { ip: string; 
   const token = randomBytes(32).toString('base64url');
   await db.query(
     `INSERT INTO sessions (user_id, token_hash, trusted, expires_at, ip, user_agent)
-     VALUES ($1, $2, $3, now() + CASE WHEN $3 THEN make_interval(days => ${TRUSTED_DAYS}) ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END, $4, $5)`,
+     VALUES ($1, $2, $3, now() + CASE WHEN $3 THEN make_interval(days => (SELECT trusted_days FROM users WHERE id = $1))
+                                      ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END, $4, $5)`,
     [userId, tokenHash(token), meta.trusted, meta.ip, meta.userAgent],
   );
   return token;
@@ -60,7 +66,7 @@ export async function createSession(db: Db, userId: number, meta: { ip: string; 
 
 /**
  * The live session and its user for a cookie token, sliding the expiry forward
- * (a trusted device: a year from now; otherwise 12 hours). `slid` says the
+ * (a trusted device: the account's trusted_days from now; otherwise 12 hours). `slid` says the
  * cookie should be re-sent so the browser keeps it as long. Null if none.
  */
 export async function lookupSession(db: Db, token: string | undefined): Promise<{ session: SessionRow; user: UserRow; slid: boolean } | null> {
@@ -76,11 +82,22 @@ export async function lookupSession(db: Db, token: string | undefined): Promise<
   // Slide the expiry at most once a minute, so every request doesn't write.
   let slid = false;
   if (Date.now() - Date.parse(row.last_seen_at) > 60_000) {
-    await db.query(`UPDATE sessions SET last_seen_at = now(), expires_at = now() + ${LIFETIME} WHERE id = $1`, [row.id]);
+    await db.query(
+      `UPDATE sessions SET last_seen_at = now(),
+              expires_at = now() + CASE WHEN trusted THEN make_interval(days => $2) ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END
+        WHERE id = $1`, [row.id, row.u.trusted_days]);
     slid = true;
   }
   const { u, ...session } = row;
   return { session, user: u, slid };
+}
+
+/** Change how long trusted devices stay signed in. Shortening it applies to every trusted session at once. */
+export async function setTrustedDays(db: Db, userId: number, days: number): Promise<void> {
+  await db.query(`UPDATE users SET trusted_days = $2 WHERE id = $1`, [userId, days]);
+  await db.query(
+    `UPDATE sessions SET expires_at = least(expires_at, last_seen_at + make_interval(days => $2))
+      WHERE user_id = $1 AND trusted AND revoked_at IS NULL`, [userId, days]);
 }
 
 export async function markMfa(db: Db, sessionId: string): Promise<void> {

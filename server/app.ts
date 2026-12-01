@@ -105,7 +105,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
     const found = token ? await lookupSession(db, token) : null;
     req.auth = found ? { kind: 'session', session: found.session, user: found.user, token: token! } : null;
     // the session slid forward: re-send the cookie so the browser keeps it as long
-    if (found?.slid) setSessionCookie(reply, token!, ctx.secureCookies(req), found.session.trusted);
+    if (found?.slid) setSessionCookie(reply, token!, ctx.secureCookies(req), found.session.trusted, found.user.trusted_days);
   });
 
   app.setErrorHandler((err, req, reply) => {

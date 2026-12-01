@@ -32,8 +32,8 @@ export function stageOf(req: FastifyRequest): AuthStatus {
   return { stage: a.user.totp_enabled_at ? 'needs_code' : 'needs_enrolment', email: a.user.email };
 }
 
-export function setSessionCookie(reply: FastifyReply, token: string, secure: boolean, trusted: boolean) {
-  void reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: sessionMaxAgeSeconds(trusted) });
+export function setSessionCookie(reply: FastifyReply, token: string, secure: boolean, trusted: boolean, trustedDays: number) {
+  void reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: sessionMaxAgeSeconds(trusted, trustedDays) });
 }
 
 /** Check a TOTP code (or a recovery code) for a user, consuming it. */
@@ -65,8 +65,8 @@ export function registerAuth(app: FastifyInstance, ctx: AppCtx) {
     const body = parse(Login, req.body);
     const ip = clientIp(req), account = body.email.toLowerCase();
     await checkThrottle(ctx.db, ip, account);
-    const user = await ctx.db.one<{ id: number; password_hash: string; totp_enabled_at: string | null; disabled_at: string | null }>(
-      `SELECT id, password_hash, totp_enabled_at, disabled_at FROM users WHERE lower(email) = $1`, [account]);
+    const user = await ctx.db.one<{ id: number; password_hash: string; totp_enabled_at: string | null; disabled_at: string | null; trusted_days: number }>(
+      `SELECT id, password_hash, totp_enabled_at, disabled_at, trusted_days FROM users WHERE lower(email) = $1`, [account]);
     // always spend the same work, so timing doesn't reveal whether the email exists
     const ok = await verifyPassword(body.password, user?.password_hash ?? 'scrypt$15$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAA');
     if (!user || !ok || user.disabled_at) {
@@ -75,7 +75,7 @@ export function registerAuth(app: FastifyInstance, ctx: AppCtx) {
     }
     await recordAttempt(ctx.db, ip, account, true);
     const token = await createSession(ctx.db, user.id, { ip, userAgent: userAgent(req), trusted: body.remember });
-    setSessionCookie(reply, token, ctx.secureCookies(req), body.remember);
+    setSessionCookie(reply, token, ctx.secureCookies(req), body.remember, user.trusted_days);
     return { stage: user.totp_enabled_at ? 'needs_code' : 'needs_enrolment' } satisfies AuthStatus;
   });
 

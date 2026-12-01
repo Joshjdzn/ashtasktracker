@@ -11,7 +11,7 @@ import type { AppCtx } from '../app';
 import { badRequest, notFound, parse } from '../http';
 import { requireRecentMfa, requireUser } from '../auth/guard';
 import { hashPassword, passwordProblem, verifyPassword } from '../auth/password';
-import { listSessions, revokeOtherSessions, revokeSession, type UserRow } from '../auth/sessions';
+import { TRUSTED_DAY_CHOICES, listSessions, revokeOtherSessions, revokeSession, setTrustedDays, type UserRow } from '../auth/sessions';
 import { hashRecoveryCode, newRecoveryCodes } from '../auth/totp';
 import { checkSecondFactor } from './auth';
 import { diff, newBatch, record } from '../activity/record';
@@ -21,7 +21,7 @@ export function toMe(u: UserRow): Me {
   return {
     id: u.id, email: u.email, displayName: u.display_name, homeTz: u.home_tz, currentTz: u.current_tz,
     dayRollover: u.day_rollover, weekStart: u.week_start, totpEnabled: !!u.totp_enabled_at,
-    recoveryCodesLeft: Array.isArray(u.recovery_codes) ? u.recovery_codes.length : 0,
+    recoveryCodesLeft: Array.isArray(u.recovery_codes) ? u.recovery_codes.length : 0, trustedDays: u.trusted_days,
   };
 }
 
@@ -58,6 +58,21 @@ export function registerMe(app: FastifyInstance, ctx: AppCtx) {
     });
     const fresh = { ...user, ...change.after } as UserRow;
     return { me: toMe(fresh), batchId };
+  });
+
+  // How long trusted devices stay signed in. Making it longer is a security
+  // change, so it asks for a code; making it shorter never does, and it
+  // shortens every trusted session straight away. Recorded, not undoable.
+  app.put('/api/me/trusted-days', async (req) => {
+    const { user } = requireUser(req);
+    const { days } = parse(z.object({ days: z.union([z.literal(TRUSTED_DAY_CHOICES[0]), z.literal(TRUSTED_DAY_CHOICES[1])], { error: 'Choose 90 days or a year.' }) }), req.body);
+    if (days === user.trusted_days) return { me: toMe(user) };
+    if (days > user.trusted_days) requireRecentMfa(req);
+    await ctx.db.tx(async (t) => {
+      await setTrustedDays(t, user.id, days);
+      await record(t, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'security', entityId: user.id, action: 'updated', before: { trusted_days: user.trusted_days }, after: { trusted_days: days } });
+    });
+    return { me: toMe({ ...user, trusted_days: days }) };
   });
 
   app.post('/api/undo/:batchId', async (req) => {

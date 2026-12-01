@@ -33,6 +33,8 @@ export interface Me {
   weekStart: number; // 0 = Sunday
   totpEnabled: boolean;
   recoveryCodesLeft: number;
+  /** how long a trusted device stays signed in after its last use */
+  trustedDays: number;
 }
 
 export interface Bootstrap {
