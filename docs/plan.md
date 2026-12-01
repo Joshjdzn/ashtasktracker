@@ -32,7 +32,7 @@ Nothing below blocks Phase 0 or Phase 1. Each item lists when it's needed.
 | 5 | **Discord:** a private channel and its webhook URL (Channel → Integrations → Webhooks), pasted in Settings → Notifications | **Now** (R18) | Your Discord |
 | 8 | **The real-device checks** (Phase 3 #4, #5): push on desktop Chrome, Android Chrome and the iPhone Home Screen app; Done from an Android notification; the iPhone Shortcut. Steps: [setup.md](setup.md) | Before relying on notifications | Your devices |
 | 9 | ~~Two decisions: passkeys (R14), a notification cap (R16)~~ Decided 12/1: passkeys in Phase 8; no cap for now | — | — |
-| 6 | **Google Cloud project:** OAuth client, Calendar API, consent screen set to *In production* (instructions will be in Settings) | Phase 6 | Your Google account |
+| 6 | **Google Cloud project:** OAuth client, Calendar API, consent screen set to *In production* (step by step in [setup.md](setup.md) at the end of Phase 6) | **Phase 6** (the real-account checklist, #11) | Your Google account |
 | 7 | **Anthropic API key** (optional) | Phase 7 | Cost on your account |
 
 **Running costs, roughly:** a Railway service plus Postgres is about $5–10 a
@@ -555,10 +555,15 @@ replaces the earlier criteria (the original five are folded in: #1 → 4, #2 →
     with concurrent edits, offline changes, archive and a backup restore, on
     both databases, desktop and phone.
 
-**Status: built, awaiting your review (12/1/2026).** All ten criteria pass,
-with one refinement (#3: dragging on the Timeline is for a mouse, trackpad or
-keyboard; on a phone a task's dates change in its sheet). Whether the weekly
-review fits in fifteen minutes (#7) is for you to judge on a real week.
+**Status: approved (12/1/2026).** All ten criteria pass, with one refinement
+(#3: dragging on the Timeline is for a mouse, trackpad or keyboard; on a phone
+a task's dates change in its sheet). Whether the weekly review fits in fifteen
+minutes (#7) is for you to judge on a real week. With the approval you
+approved the shared List, Board and Timeline, versioned templates, recurring
+projects through the routine engine, custom fields, the weekly review and the
+attachment storage, and decided R28 (List reordering), R32 (starter
+templates) and R33 (off-site attachment retention, with safeguards); all
+three are built at the start of Phase 6.
 
 | # | Result | Evidence |
 |---|---|---|
@@ -591,16 +596,98 @@ review fits in fifteen minutes (#7) is for you to judge on a real week.
 
 ### Phase 6: Calendar and Google
 
-**Scope:** calendar views, drag-to-block, local events, the Google spike and
-sync, the Ash Tasks write calendar, **configurable appointment-relative
-links** (which dates move; on move: auto, ask, leave; on cancel: ask, cancel,
-keep, unlink; pinning), conflicts, capacity, ICS feed and subscriptions.
+Phase 5 approved 12/1. Your Phase 6 brief (12/1) sets the scope below; it
+keeps the consolidated plan's links, conflicts, capacity and ICS, and adds
+time blocks on existing tasks, capacity with your own hours and buffers, and
+the deferred calendar parts of Overview, Today and the reviews (R19, R20,
+R31). It starts with R28, R32 and R33 from Phase 5.
+
+**Scope**
+- **Google Calendar** with the fewest permissions that work: choose which
+  calendars to sync; read their events; one **Ash Tasks** calendar of its own
+  for time blocks; initial and incremental sync; recurring events and their
+  exceptions; all-day events; cancelled, deleted, moved and rescheduled events
+  (also between calendars); time zones and clock changes; previously synced
+  events offline; a clear sync status and recovery from errors. Refresh tokens
+  are sealed. Nothing is written to any other calendar or event without your
+  explicit opt-in.
+- **Calendar views:** Day, Week, Month and Agenda, built for a phone as well as
+  a desktop. External events, appointments, scheduled tasks, deadlines, time
+  blocks, routines and appointment-linked prep and follow-ups each look
+  different, and you choose which categories and calendars are shown.
+- **Appointment-linked tasks:** a task tied to an appointment or event, timed
+  relative to it, either by elapsed time ("30 minutes before", "an hour after
+  it ends") or by local calendar dates and times ("two days before", "the next
+  day at 9 AM"). When an appointment changes, the affected tasks are listed
+  and you're offered the adjustment; nothing unrelated moves, completed and
+  hand-set dates never move, and a deleted appointment follows each link's
+  choice. Recurring-event exceptions and several links per appointment are
+  handled.
+- **Time blocks:** reserve calendar time for an existing task (no copy of the
+  task); several blocks per task; move, resize or remove them; against its
+  estimate and recorded time. Finishing or deleting a block doesn't finish or
+  delete the task.
+- **Capacity:** working hours, personal availability, buffers and protected
+  time; known scheduled time (events, blocks) kept apart from estimated
+  workload; tasks without an estimate counted, never given one; overloaded days
+  flagged; suggestions only, applied with your approval.
+- **Overview, Today, End of day and the weekly review:** upcoming appointments,
+  available capacity, conflicts and preparation (R19, R31); calendar reminders
+  and appointment changes through the existing notification system (R20); no
+  second notification or recurrence engine.
+- **ICS:** a private feed of your tasks and blocks for other calendar apps, and
+  read-only subscriptions.
 
 **Acceptance criteria**
-1. **The real-account checklist, all 8 items, recorded:** connect and choose calendars (counts match Google for 30 days) · Google edits arrive within 2 min with push / 10 min polling · moving one recurring instance moves only its links · *ask* gives exactly one suggestion per move · time blocks round-trip (create, move here, move in Google, delete in Google) · revoked access shows *needs reauth* within one cycle · 2 h of downtime catches up without duplicates · a forced 410 resyncs without losing links. Until then it's labelled *Beta*.
-2. S11: prep (*ask*, moves scheduled and available) and follow-up (*auto*, moves scheduled) behave as configured. A cancellation follows each link's *on cancel*. Completed, in-progress and hand-moved tasks never move.
-3. Nothing is ever written to a calendar other than *Ash Tasks* unless you've opted in.
-4. Re-running a sync over unchanged data writes nothing (fake Google in CI).
+1. **Connecting Google** asks only for the calendar list (read), events
+   (read) and calendars the app creates. Tokens are sealed, never logged and
+   never in backups. Disconnecting revokes access. An expired or revoked token
+   shows *Reconnect Google* within one sync cycle (and a notification), and
+   reconnecting resumes without duplicates.
+2. **Sync** (against a fake Google in CI that follows Google's documented
+   behaviour): an initial sync, then incremental ones with sync tokens; an
+   expired token (410) resyncs in full and keeps every link; recurring series
+   with moved, cancelled and edited instances; all-day and multi-day events;
+   cancelled, deleted and rescheduled events; an event moved between calendars
+   keeps its links; zones and clock changes; a re-run over unchanged data
+   writes nothing; rate limits and outages are retried with backoff, and the
+   status says what happened and when it'll try again.
+3. **Writes** go only to the *Ash Tasks* calendar. A failed write is retried
+   and shown; a change made in Google and here at once comes back as a
+   conflict, never a silent overwrite.
+4. **Views:** Day, Week, Month and Agenda, each category distinct and
+   switchable, each calendar shown or hidden, usable at 390 px (not a shrunken
+   desktop), and readable offline from the last sync.
+5. **Linked tasks:** the four examples in the brief resolve correctly,
+   elapsed and local, across a clock change and in another zone. When the
+   appointment moves, each linked task follows its link (*move*, *ask* or
+   *leave*); completed, in-progress and hand-set dates never move; a cancelled
+   appointment follows *on cancel*; moving one instance of a recurring event
+   changes only that instance's tasks; one appointment can have several.
+6. **Time blocks:** several per task, created, moved, resized and removed here
+   or in Google, never copying the task; finishing a block can record its time
+   without finishing the task; deleting one leaves the task.
+7. **Capacity:** each day shows its available time from your hours, buffers
+   and protected time, with known scheduled time and estimated work apart and
+   unestimated tasks counted; an overloaded day is flagged, with suggestions
+   you approve one by one.
+8. **Overview, Today, End of day and the weekly review** show appointments,
+   capacity, conflicts and preparation; appointment reminders and changes
+   arrive through the existing notifications, once each.
+9. **Backups:** a restore never duplicates events in Google or here; calendars,
+   events and links are isolated per account (the guard and scoping tests).
+10. **Realistic scenarios** end to end: personal appointments, a furniture
+    delivery, gym sessions, a weekly call, travel across zones and recurring
+    work, with concurrent changes, offline edits, both databases, desktop and
+    phone.
+11. **The real-account checklist, recorded** (until then Google is labelled
+    *Beta*): connect and choose calendars (counts match Google for 30 days) ·
+    Google edits arrive within 2 minutes with push, 10 with polling · moving
+    one recurring instance moves only its links · *ask* asks once per move ·
+    time blocks round-trip (made here, moved here, moved in Google, deleted in
+    Google) · revoked access shows *Reconnect* within one cycle · two hours of
+    downtime catch up without duplicates · a forced 410 resyncs without losing
+    links.
 
 ### Phase 7: Intelligence
 
@@ -659,8 +746,8 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R16 | A daily notification cap with overflow to a digest (plan and product.md §14) | Phase 3 scope | Later, if real use calls for it | **Deferred (your decision 12/1):** no hard cap now; volume controls stay a possible enhancement based on real use. |
 | R17 | The iOS Shortcut on your iPhone (Phase 3 #5) | Phase 3 | When you deploy | **Open**: the API and revocation are tested; the Shortcut steps are in setup.md |
 | R18 | Discord's real-world check: a message reaches your channel, and a deleted webhook is reported | Phase 3 | When you deploy | **Open**: needs your webhook (§2 #5) |
-| R19 | Appointments in the Overview, and the week's load against capacity | Phase 3 (Overview brief) | Phase 6 (calendar), capacity with it | Open |
-| R20 | Calendar-change and suggestion notifications | Phase 3 scope | Phases 6 and 7 | Open |
+| R19 | Appointments in the Overview, and the week's load against capacity | Phase 3 (Overview brief) | Phase 6 | In progress (Phase 6 #7, #8) |
+| R20 | Calendar-change and suggestion notifications | Phase 3 scope | Phases 6 and 7 | Calendar changes: in progress (Phase 6 #8); suggestions: Phase 7 |
 | R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | **Done**: Nudge logs on the person and the task |
 | R22 | An independent review of the whole Web Push implementation, beyond the RFC 8291 vector (your request 12/1) | Phase 3 | Phase 8 (#6) | Open |
 | R23 | *Nudge* opening their app with a drafted message (the plan's S8). Your brief defines Nudge as recording the follow-up, sending nothing; a deep link would need their phone number or address kept here | Phase 4 scope | Phase 5 | **Done** (approved 12/1): Phase 5 #9. Nothing is sent; a link only opens your app. Opening Messages or WhatsApp on your phone is a real-device check (with R15). |
@@ -668,12 +755,12 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R25 | A project's stall threshold per project (`stall_after_days`) and capacity-based "deadline at risk" (fixed at 14 days and "a week, more than half open" for now) | Phase 4 | Phase 5 | **Done** (approved 12/1): your defaults in Settings → Projects, a project's own in its settings (Phase 5 #9). Capacity-based risk waits for the calendar (R19). |
 | R26 | Contact details on a person (phones, emails), needed only for R23 | Phase 4 | With R23 | **Done** (approved 12/1): phones, emails, links and handles, with a preferred way (Phase 5 #9) |
 | R27 | *Kept and cancelled* with the whole history: server pages, search and filters (the device keeps two weeks) | Phase 4 | Phase 5 | **Done**: Phase 5 #9; offline it shows the two weeks the device keeps, and says so |
-| R28 | Dragging rows in a project's List (only the Board is dragged; the List shows the Board's order) | Phase 5 | Later, if you want it | Open (proposed) |
+| R28 | Dragging rows in a project's List (only the Board is dragged; the List shows the Board's order) | Phase 5 | Phase 6 (start) | **Approved 12/1**: in progress (drag in the List, with keyboard and phone alternatives, the same order as the Board and saved views) |
 | R29 | Attachment files' off-site round trip on your real bucket: uploaded, listed under their keyed names, fetched back after a restore into a new database (tested against a fake S3 in CI) | Phase 5 | When you deploy, with R1 | **Open**: needs your bucket (§2 #2) |
 | R30 | A downloaded backup file holds the attachment rows, not the files (they come back from the database or the bucket); a full export with files is Phase 8's export | Phase 5 | Phase 8 (export) | Open |
-| R31 | The weekly review's calendar step (next week's appointments) and suggestions step | Phase 5 brief | Phases 6 and 7 | Open |
-| R32 | Starter templates (moving, a trip, monthly finances) offered when you have none | Phase 5 | Later, if you want them | Open (proposed) |
-| R33 | Off-site attachment files are never deleted from the bucket: a file you remove (and its local content, once no kept snapshot needs it) stays there, encrypted under a name that gives nothing away. Proposed: delete the off-site copy once no off-site snapshot could need it, which needs the app to know your bucket's snapshot retention | Phase 5 | Your decision | **Open: needs you** (privacy and storage cost) |
+| R31 | The weekly review's calendar step (next week's appointments) and suggestions step | Phase 5 brief | Phases 6 and 7 | Calendar step: in progress (Phase 6 #8); suggestions: Phase 7 |
+| R32 | Starter templates (moving, a trip, monthly finances) offered when you have none | Phase 5 | Phase 6 (start) | **Approved 12/1**: in progress (an optional library: moving, room or studio setup, travel, monthly finances, annual admin, home maintenance, event preparation, a general project; nothing made unless you choose) |
+| R33 | Off-site attachment files are never deleted from the bucket: a file you remove (and its local content, once no kept snapshot needs it) stays there, encrypted under a name that gives nothing away. Proposed: delete the off-site copy once no off-site snapshot could need it, which needs the app to know your bucket's snapshot retention | Phase 5 | Phase 6 (start) | **Approved 12/1**: in progress. A retention policy you set (default 90 days, plus 7 days’ safety); a file is deleted off-site only when no active record, trash, kept backup (here or off-site) or backup or restore in progress needs it, checked against the backups themselves, never by age alone; when that can’t be shown, it’s kept and the reason recorded. Dry run, audit records, retries. |
 
 ## 5. What's verified where
 

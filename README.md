@@ -23,7 +23,7 @@ application with its own database.
 
 ## Status
 
-- **Phases 0–4 are built and approved:**
+- **Phases 0–5 are built and approved:**
   - sign-in with mandatory two-step verification, devices, API tokens,
     conflict-safe undo, background jobs, encrypted backups;
   - tasks, capture (bulk too) and offline sync;
@@ -32,16 +32,14 @@ application with its own database.
     app, Web Push, Discord), sharing from other apps;
   - people and their notes, the commitments ledger, Nudge, important dates,
     projects with honest progress, areas and their reviews.
-- **Phase 5 is built and awaiting review:**
-  - a project as a List, a Board or a Timeline, with saved views;
-  - templates (from a project or from scratch, previewed before use) and
-    recurring projects;
-  - your own fields on tasks; files on tasks and projects;
-  - the weekly review;
-  - contact details with drafted follow-ups (never sent), project health
-    thresholds, and the whole commitment history.
+  - project List, Board and Timeline views, templates and recurring
+    projects, your own fields, files, the weekly review, contact details and
+    drafted follow-ups, project health thresholds, the whole commitment
+    history.
+- **Phase 6 is in progress:** Google Calendar, calendar views,
+  appointment-linked tasks, time blocks and capacity.
 - **Results:** per acceptance criterion in
-  [docs/plan.md](docs/plan.md#phase-5-projects-templates-and-the-weekly-review),
+  [docs/plan.md](docs/plan.md#phase-6-calendar-and-google),
   which also tracks everything deferred or still open (§4).
 - **What you set up yourself:** [docs/setup.md](docs/setup.md).
 
