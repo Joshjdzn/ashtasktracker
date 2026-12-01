@@ -198,7 +198,7 @@ export function newTask(d: Data, key: string, fields: TaskChanges, at: string, s
     durationMin: f.durationMin ?? null, deadlineDate: f.deadlineDate ?? null, deadlineTime: f.deadlineTime ?? null,
     availableDate: f.availableDate ?? null, availableTime: f.availableTime ?? null, estimateMin: f.estimateMin ?? null,
     waitingFor: f.waitingFor ?? null, waitingSince: null, expectedBy: f.expectedBy ?? null, followUpDate: f.followUpDate ?? null,
-    followUpEveryDays: f.followUpEveryDays ?? null, trackedMin: 0, tags: f.tags ?? [], people: f.people ?? [], checklist: [], dependsOn: [],
+    followUpEveryDays: f.followUpEveryDays ?? null, trackedMin: 0, notify: f.notify ?? null, tags: f.tags ?? [], people: f.people ?? [], checklist: [], dependsOn: [],
     rank: f.rank ?? rankBetween(lastRank(siblings), null), source, timesPostponed: 0,
     completedAt: TERMINAL.has(status) ? at : null, createdAt: at, updatedAt: at, deletedAt: null, version: 0,
     ...NOT_AN_OCCURRENCE,
@@ -499,7 +499,7 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
         id: `k:${op.key}`, key: op.key, title: f.title ?? 'Routine', description: f.description ?? '', groupId: canon(d, f.groupId ?? null),
         areaId: canon(d, f.areaId ?? null), projectId: canon(d, f.projectId ?? null), preset: f.preset ?? 'custom', status: f.status ?? 'active',
         priority: f.priority ?? 'normal', necessity: f.necessity ?? 'must', channel: f.channel ?? null, missedPolicy: f.missedPolicy ?? 'expire',
-        template: f.template ?? {}, estimateMin: f.estimateMin ?? null, lastCompletedAt: null, lastOccurrence: null,
+        template: f.template ?? {}, estimateMin: f.estimateMin ?? null, notify: f.notify ?? null, lastCompletedAt: null, lastOccurrence: null,
         rules: [{ id: `k:${op.ruleKey}`, key: op.ruleKey, layer: 'base', effectiveFrom: op.rule.startDate, effectiveUntil: null, spec: op.rule }],
         rank: f.rank ?? rankBetween(lastRank(d.routines.values()), null), createdAt: at, updatedAt: at, deletedAt: null, version: 0,
       };

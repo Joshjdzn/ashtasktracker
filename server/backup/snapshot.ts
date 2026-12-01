@@ -64,7 +64,8 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'time_entries', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
 ];
 
-export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups'];
+// notifications and deliveries are a log the planner remakes; push subscriptions belong to a device's browser (it subscribes again)
+export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups', 'notifications', 'deliveries', 'push_subscriptions'];
 
 export type Row = Record<string, unknown>;
 export interface BackupData {

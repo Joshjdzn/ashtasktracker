@@ -27,6 +27,7 @@ import { registerMe } from './routes/me';
 import { registerTokens } from './routes/tokens';
 import { registerBackups } from './routes/backups';
 import { registerData } from './routes/data';
+import { registerNotify } from './routes/notify';
 
 export interface AppCtx {
   db: Db;
@@ -137,6 +138,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
   registerTokens(app, ctx);
   registerBackups(app, ctx);
   registerData(app, ctx);
+  registerNotify(app, ctx);
 
   // the built client (production); in development Vite serves it and proxies /api here
   const staticDir = config.staticDir;

@@ -98,6 +98,7 @@ export const TASK_FIELDS: Record<string, { read: string; label: string }> = {
   expected_by: { read: 'expected_by', label: 'when it’s expected' },
   follow_up_date: { read: 'follow_up_date', label: 'the follow-up date' },
   follow_up_every_days: { read: 'follow_up_every_days', label: 'how often to follow up' },
+  notify: { read: 'notify', label: 'its reminders' },
   rank: { read: 'rank', label: 'the order' },
   // routine occurrences
   progress_amount: { read: 'progress_amount', label: 'the progress' },

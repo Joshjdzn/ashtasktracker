@@ -25,7 +25,7 @@ const COLUMN: Partial<Record<keyof TaskChanges, string>> = {
   scheduledDate: 'scheduled_date', scheduledTime: 'scheduled_time', durationMin: 'duration_min',
   deadlineDate: 'deadline_date', deadlineTime: 'deadline_time', availableDate: 'available_date', availableTime: 'available_time',
   estimateMin: 'estimate_min', waitingFor: 'waiting_for', rank: 'rank',
-  expectedBy: 'expected_by', followUpDate: 'follow_up_date', followUpEveryDays: 'follow_up_every_days',
+  expectedBy: 'expected_by', followUpDate: 'follow_up_date', followUpEveryDays: 'follow_up_every_days', notify: 'notify',
 };
 
 /** A field's value in comparable form: references resolved to ids, lists sorted. */
@@ -70,7 +70,8 @@ async function columns(c: OpCtx, changes: TaskChanges, current: Task | null): Pr
       const projectId = changes.projectId !== undefined ? out.project_id : current?.projectId;
       if (projectId == null) throw badRequest('Choose the project first, then a section in it.');
       out.section_id = await resolveSection(c.db, Number(projectId), value as Ref);
-    } else out[col] = value;
+    } else if (field === 'notify') out.notify = JSON.stringify(value);
+    else out[col] = value;
   }
   // moving to another project leaves the old project's section behind
   if (changes.projectId !== undefined && changes.sectionId === undefined && current && current.projectId !== null) {

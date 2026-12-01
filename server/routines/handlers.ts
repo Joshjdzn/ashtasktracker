@@ -24,7 +24,7 @@ type O<K extends RoutineOpType> = Extract<Op, { type: K }>;
 
 const COLUMN: Record<string, string> = {
   title: 'title', description: 'description', groupId: 'group_id', areaId: 'area_id', projectId: 'project_id', preset: 'preset', status: 'status',
-  priority: 'priority', necessity: 'necessity', channel: 'channel', missedPolicy: 'missed_policy', template: 'template', estimateMin: 'estimate_min', rank: 'rank',
+  priority: 'priority', necessity: 'necessity', channel: 'channel', missedPolicy: 'missed_policy', template: 'template', estimateMin: 'estimate_min', rank: 'rank', notify: 'notify',
 };
 
 /** Routine changes as column values, references resolved (and checked to be yours). */
@@ -41,7 +41,8 @@ async function routineColumns(c: OpCtx, changes: O<'routine.update'>['changes'])
       const people = [];
       for (const p of t.people ?? []) people.push({ personId: await resolveRef(c.db, c.userId, 'people', p.personId), role: p.role });
       out.template = JSON.stringify({ ...t, ...(t.people ? { people } : {}) });
-    } else out[COLUMN[k]] = v;
+    } else if (k === 'notify') out.notify = JSON.stringify(v);
+    else out[COLUMN[k]] = v;
   }
   return out;
 }

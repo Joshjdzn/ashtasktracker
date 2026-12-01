@@ -141,7 +141,7 @@ group('edge cases the engine owns (docs/recurrence.md §15)', () => {
     const ctx = { zone: 'America/New_York', rollover: '04:00', weekStart: 1 };
     const made = (at: string) => {
       const r = { id: 1, key: null, title: 'Texts', description: '', groupId: null, areaId: null, projectId: null, preset: 'communication' as const, status: 'active' as const,
-        priority: 'normal' as const, necessity: 'must' as const, channel: null, missedPolicy: 'expire' as const, template: {}, estimateMin: null, lastCompletedAt: null,
+        priority: 'normal' as const, necessity: 'must' as const, channel: null, missedPolicy: 'expire' as const, template: {}, estimateMin: null, notify: null, lastCompletedAt: null,
         lastOccurrence: null, rank: 'm', createdAt: at, updatedAt: at, deletedAt: null, version: 1,
         rules: [{ id: 1, key: null, layer: 'base' as const, effectiveFrom: '2026-12-01', effectiveUntil: null,
           spec: spec({ startDate: '2026-12-01', freq: 'daily', times: [{ at: '10:00', label: 'Morning', after: 180 }, { at: '22:00', label: 'Evening' }] }) }] };
@@ -154,7 +154,7 @@ group('edge cases the engine owns (docs/recurrence.md §15)', () => {
   it('a goal week shows on every day of it: on Tuesday, this week’s (from Monday) is today’s, planned or not', () => {
     const ctx = { zone: 'America/New_York', rollover: '04:00', weekStart: 1 };
     const r = { id: 2, key: null, title: 'Gym', description: '', groupId: null, areaId: null, projectId: null, preset: 'habit' as const, status: 'active' as const,
-      priority: 'normal' as const, necessity: 'optional' as const, channel: null, missedPolicy: 'expire' as const, template: {}, estimateMin: null, lastCompletedAt: null,
+      priority: 'normal' as const, necessity: 'optional' as const, channel: null, missedPolicy: 'expire' as const, template: {}, estimateMin: null, notify: null, lastCompletedAt: null,
       lastOccurrence: null, rank: 'm', createdAt: '2026-11-20T12:00:00.000Z', updatedAt: '2026-11-20T12:00:00.000Z', deletedAt: null, version: 1,
       rules: [{ id: 2, key: null, layer: 'base' as const, effectiveFrom: '2026-11-20', effectiveUntil: null, spec: spec({ startDate: '2026-11-20', mode: 'goal', freq: null, goalPeriod: 'week', measure: 'count', target: 4 }) }] };
     const keys = (from: string, to: string) => agenda({ routines: [r], pauses: [], rows: new Map(), from, to, now: new Date('2026-12-01T15:00:00Z'), ctx }).map((o) => o.task.occurrenceKey);

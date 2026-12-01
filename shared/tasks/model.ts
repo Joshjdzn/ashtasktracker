@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { isRealDate, isWallTime } from '../time/civil';
 import type { Measure, Policy, RuleSpec } from '../recurrence/rule';
+import { type ItemNotify, ItemNotifySchema } from '../notify';
 
 export const STATUSES = ['inbox', 'open', 'in_progress', 'waiting', 'someday', 'done', 'skipped', 'canceled', 'missed'] as const;
 export type Status = (typeof STATUSES)[number];
@@ -70,6 +71,8 @@ export interface Task {
   followUpEveryDays: number | null;
   /** minutes recorded with the timer or added by hand (a running timer adds to it on screen) */
   trackedMin: number;
+  /** its own reminders (null: your defaults) */
+  notify: ItemNotify | null;
   tags: string[];
   people: TaskPerson[];
   checklist: ChecklistItem[];
@@ -128,6 +131,8 @@ export interface Routine {
   id: Ref; key: string | null; title: string; description: string; groupId: Ref | null; areaId: Ref | null; projectId: Ref | null;
   preset: Preset; status: 'active' | 'ended'; priority: Priority; necessity: Necessity; channel: Channel | null; missedPolicy: Policy;
   template: RoutineTemplate; estimateMin: number | null; rules: RuleVersionRecord[]; lastCompletedAt: string | null;
+  /** its own reminders (null: your defaults) */
+  notify: ItemNotify | null;
   /** after-completion routines: the latest occurrence (the next is planned from it) */
   lastOccurrence: { key: string; date: string; completedAt: string | null; status: Status } | null;
   rank: string; createdAt: string; updatedAt: string; deletedAt: string | null; version: number;
@@ -212,6 +217,7 @@ export const TaskFields = z.object({
   expectedBy: date,
   followUpDate: date,
   followUpEveryDays: z.number().int().min(1).max(365).nullable(),
+  notify: ItemNotifySchema.nullable(),
   tags: z.array(z.string().trim().min(1).max(60)).max(30),
   people: z.array(z.object({ personId: ref, role: z.enum(ROLES) })).max(30),
   rank: z.string().min(1).max(64),

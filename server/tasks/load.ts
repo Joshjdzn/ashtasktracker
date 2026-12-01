@@ -14,7 +14,7 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 
 export const TASK_COLUMNS = `id, idempotency_key, title, description, status, priority, necessity, channel, parent_id, project_id, section_id, area_id,
   scheduled_date, scheduled_time, duration_min, deadline_date, deadline_time, available_date, available_time, estimate_min,
-  waiting_for, waiting_since, expected_by, follow_up_date, follow_up_every_days, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version,
+  waiting_for, waiting_since, expected_by, follow_up_date, follow_up_every_days, notify, rank, source, times_postponed, completed_at, created_at, updated_at, deleted_at, version,
   kind, routine_id, occurrence_key, slot_label, window_start, window_end, measure, target_amount, stretch_amount, unit,
   progress_amount, missed_count, detached`;
 
@@ -56,7 +56,7 @@ export async function loadTasks(db: Db, userId: number, where: string, params: u
       deadlineDate: str(r.deadline_date), deadlineTime: hhmm(r.deadline_time), availableDate: str(r.available_date), availableTime: hhmm(r.available_time),
       estimateMin: r.estimate_min == null ? null : Number(r.estimate_min), waitingFor: str(r.waiting_for),
       waitingSince: str(r.waiting_since), expectedBy: str(r.expected_by), followUpDate: str(r.follow_up_date),
-      followUpEveryDays: num(r.follow_up_every_days), trackedMin: minutes.get(id) ?? 0,
+      followUpEveryDays: num(r.follow_up_every_days), trackedMin: minutes.get(id) ?? 0, notify: (r.notify as Task['notify']) ?? null,
       tags: tg.get(id) ?? [], people: pp.get(id) ?? [], checklist: cl.get(id) ?? [], dependsOn: dp.get(id) ?? [],
       rank: String(r.rank), source: String(r.source), timesPostponed: Number(r.times_postponed),
       completedAt: str(r.completed_at), createdAt: String(r.created_at), updatedAt: String(r.updated_at), deletedAt: str(r.deleted_at), version: Number(r.version),

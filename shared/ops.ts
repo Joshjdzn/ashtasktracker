@@ -10,6 +10,7 @@
 import { z } from 'zod';
 import { CHANNELS, GROUP_BYS, NECESSITIES, PRESETS, PRIORITIES, ROLES, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs, type Routine, type RoutineGroup, type RoutinePause, type RunningTimer, OPEN_ENDED, OVERVIEW_WIDGETS, type SyncedSettings } from './tasks/model';
 import { POLICIES, RuleSpecSchema } from './recurrence/rule';
+import { ItemNotifySchema } from './notify';
 
 const uuid = z.uuid();
 /** when the change was made on the device (offline changes arrive later); the server keeps it within reason */
@@ -48,6 +49,7 @@ const RoutineFields = z.object({
     description: z.string().max(20000).optional(),
   }),
   estimateMin: z.number().int().min(0).max(10000).nullable(),
+  notify: ItemNotifySchema.nullable(),
   rank: z.string().min(1).max(64),
 }).partial();
 const GroupFields = z.object({ name: z.string().trim().min(1, 'Name the group.').max(80), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).nullable(), rank: z.string().min(1).max(64) }).partial();

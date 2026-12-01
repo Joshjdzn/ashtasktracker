@@ -4,6 +4,8 @@ import { createSnapshot } from '../backup/snapshot';
 import { copyNewestOffsite } from '../backup/offsite';
 import { type Job, dailyAt, everyHours, everyMinute } from './runner';
 import { materializeUser } from '../routines/engine';
+import { notifyUser } from '../notify/engine';
+import { notifyFetch } from '../routes/notify';
 
 export const backupJob: Job = {
   name: 'backup',
@@ -31,7 +33,9 @@ export const cleanupJob: Job = {
     const sessions = await db.query(`DELETE FROM sessions WHERE expires_at < now() - interval '30 days' OR revoked_at < now() - interval '30 days' RETURNING id`);
     const attempts = await db.query(`DELETE FROM login_attempts WHERE at < now() - interval '30 days' RETURNING id`);
     const keys = await db.query(`DELETE FROM request_keys WHERE created_at < now() - interval '7 days' RETURNING key`);
-    const runs = await db.query(`DELETE FROM job_runs WHERE started_at < now() - interval '90 days' OR (job = 'routines' AND started_at < now() - interval '2 days') RETURNING id`);
+    const runs = await db.query(`DELETE FROM job_runs WHERE started_at < now() - interval '90 days' OR (job IN ('routines', 'notify') AND started_at < now() - interval '2 days') RETURNING id`);
+    // the notification history keeps 90 days
+    await db.query(`DELETE FROM notifications WHERE fire_at < now() - interval '90 days'`);
     return { status: 'ok', detail: { sessions: sessions.length, attempts: attempts.length, requestKeys: keys.length, jobRuns: runs.length } };
   },
 };
@@ -74,4 +78,23 @@ export const routinesJob: Job = {
   },
 };
 
-export const JOBS: Job[] = [routinesJob, backupJob, offsiteJob, cleanupJob, purgeTrashJob];
+/**
+ * Notifications, every minute (server/notify/engine.ts): plan what's wanted in
+ * the next 48 hours, then send what's due. Idempotent (dedupe keys; deliveries
+ * are claimed before sending), so a repeated minute sends nothing twice.
+ */
+export const notifyJob: Job = {
+  name: 'notify',
+  period: everyMinute(),
+  async run({ db, config, now }) {
+    const users = await db.query<{ id: number }>(`SELECT id FROM users`);
+    const totals = { created: 0, canceled: 0, sent: 0, failed: 0 };
+    for (const u of users) {
+      const r = await notifyUser({ db, config, now, fetch: notifyFetch }, u.id);
+      for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += r[k];
+    }
+    return { status: 'ok', detail: totals };
+  },
+};
+
+export const JOBS: Job[] = [routinesJob, notifyJob, backupJob, offsiteJob, cleanupJob, purgeTrashJob];

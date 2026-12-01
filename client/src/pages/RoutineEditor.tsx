@@ -141,7 +141,7 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
     const now = day.now.toISOString();
     const base: Routine = routine ?? {
       id: 'k:00000000-0000-4000-8000-000000000000', key: null, title: title || 'This routine', description: '', groupId: null, areaId: null, projectId: null, preset,
-      status: 'active', priority: 'normal', necessity, channel, missedPolicy: policy, template: {}, estimateMin: null, rules: [], lastCompletedAt: null,
+      status: 'active', priority: 'normal', necessity, channel, missedPolicy: policy, template: {}, estimateMin: null, notify: null, rules: [], lastCompletedAt: null,
       lastOccurrence: null, rank: 'm', createdAt: now, updatedAt: now, deletedAt: null, version: 0,
     };
     const s = normalizeSpec(spec);

@@ -10,6 +10,7 @@ import m004 from './migrations/004_tasks';
 import m005 from './migrations/005_trusted_days';
 import m006 from './migrations/006_routines';
 import m007 from './migrations/007_people_time';
+import m008 from './migrations/008_notifications';
 
 export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   { version: 1, name: 'foundation', sql: m001 },
@@ -19,6 +20,7 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   { version: 5, name: 'trusted_days', sql: m005 },
   { version: 6, name: 'routines', sql: m006 },
   { version: 7, name: 'people_time', sql: m007 },
+  { version: 8, name: 'notifications', sql: m008 },
 ];
 
 /** The newest migration this code knows: recorded in every backup. */
