@@ -45,8 +45,15 @@ export function diff(current: Fields, next: Fields): { before: Fields; after: Fi
   return Object.keys(after).length ? { before, after } : null;
 }
 
+/**
+ * Equal as stored values. Objects compare by their keys and values, not the
+ * keys' order: history keeps values as jsonb, which reorders keys, so a
+ * person's role read back from history must still equal the one on the task.
+ */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a == null || b == null) return a == null && b == null;
-  return JSON.stringify(a) === JSON.stringify(b);
+  return canonical(a) === canonical(b);
 }
+const canonical = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) =>
+  (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0))) : x));
