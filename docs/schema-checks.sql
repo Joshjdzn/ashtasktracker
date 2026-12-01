@@ -136,10 +136,12 @@ INSERT INTO tasks (user_id, title, description) VALUES (usr('me@example.com'), '
 SELECT 'PASS  fts: ' || title FROM tasks WHERE search @@ websearch_to_tsquery('english', 'renewing passports');
 SELECT 'PASS  trigram typo: ' || title || ' (' || round(similarity(title, 'renew pasport')::numeric, 2) || ')' FROM tasks WHERE title % 'renew pasport';
 
--- notifications and suggestions: dedupe per user
-INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at) VALUES (usr('me@example.com'), 'rem:1:task:3:2026-12-03T07:00Z','reminders','Dentist prep', '2026-12-03 07:00Z');
-SELECT expect_fail('duplicate notification key', $q$INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at) VALUES (usr('me@example.com'), 'rem:1:task:3:2026-12-03T07:00Z','reminders','again', now())$q$);
-SELECT expect_fail('unknown notification channel', $q$INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at, channels) VALUES (usr('me@example.com'), 'k2','reminders','x', now(), '{fax}')$q$);
+-- notifications: dedupe per user, known channels, one delivery per channel and device
+INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at, channels) VALUES (usr('me@example.com'), 'task:3:scheduled:0:2026-12-03T07:00:00.000Z','reminder','Dentist prep', '2026-12-03 07:00Z', '{bell,push}');
+SELECT expect_fail('duplicate notification key', $q$INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at, channels) VALUES (usr('me@example.com'), 'task:3:scheduled:0:2026-12-03T07:00:00.000Z','reminder','again', now(), '{bell}')$q$);
+SELECT expect_fail('unknown notification channel', $q$INSERT INTO notifications (user_id, dedupe_key, category, title, fire_at, channels) VALUES (usr('me@example.com'), 'k2','reminder','x', now(), '{fax}')$q$);
+INSERT INTO deliveries (notification_id, channel) VALUES ((SELECT id FROM notifications WHERE title = 'Dentist prep'), 'bell');
+SELECT expect_fail('one delivery per channel and device', $q$INSERT INTO deliveries (notification_id, channel) VALUES ((SELECT id FROM notifications WHERE title = 'Dentist prep'), 'bell')$q$);
 
 -- history
 UPDATE tasks SET title = 'Call dentist re crown' WHERE id = tsk('Call dentist');

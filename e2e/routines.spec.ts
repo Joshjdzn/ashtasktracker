@@ -3,7 +3,8 @@
 // 10 PM (one form, three routines in a Messages group) and email once a day;
 // tick platforms on Today's session card; check a WhatsApp reply stays owed;
 // tick one offline; tick the same one from two devices; see Upcoming stay calm;
-// make a goal and a bill; pause and resume; and read the history.
+// make a goal and a bill; pause and resume; and read the history. Last (Phase
+// 3): a schedule change that drops today's open one, kept as an ordinary task.
 //
 // The account's zone is set so it's mid-morning there whenever this runs, so
 // the morning session is open.
@@ -145,4 +146,39 @@ test('a goal, a bill, Upcoming kept calm, and pausing with something open', asyn
   await page.getByRole('button', { name: 'Resume' }).first().click();
   await expect(page.getByRole('region', { name: 'Coming up' }).getByRole('listitem').first()).toContainText('Evening');
   await saved(page);
+});
+
+test('a schedule change that drops an open one offers to keep it as an ordinary task', async ({ page }) => {
+  await page.goto('/');
+  const zone = morningZone();
+  await setZone(page, zone);
+  await page.goto('/routines/new?preset=habit');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Glasses of water');
+  await page.getByRole('textbox', { name: 'When' }).fill('every day 8 times a day');
+  await page.getByRole('button', { name: 'Make the routine' }).click();
+  await expect(page.getByRole('heading', { name: 'Glasses of water' })).toBeVisible();
+  // today's: one glass so far (open, with progress)
+  await page.goto('/');
+  const water = page.locator('main').getByRole('listitem', { name: 'Glasses of water' });
+  await water.getByRole('button', { name: 'Add one to Glasses of water' }).click();
+  await expect(water).toContainText('1 of 8');
+  await saved(page);
+  // the routine moves to another weekday: today's isn't in the new schedule
+  const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const today = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: zone }).format(new Date()).toLowerCase();
+  const other = days[(days.indexOf(today) + 1) % 7]!;
+  await page.goto('/routines');
+  await page.getByRole('link', { name: /^Glasses of water/ }).click();
+  await page.getByRole('link', { name: 'Edit' }).click();
+  await page.getByRole('textbox', { name: 'When' }).fill(`every ${other} 8 times a day`);
+  const keep = page.getByRole('group', { name: 'This open one isn’t in the new schedule' });
+  await expect(keep).toBeVisible();
+  await keep.getByRole('checkbox', { name: /^Keep .* as a task$/ }).check();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await saved(page);
+  // it's an ordinary task now, still on Today, ticked like any other
+  await page.goto('/');
+  await expect(page.locator('main').getByRole('listitem', { name: 'Glasses of water' }).getByRole('button', { name: 'Mark done: Glasses of water' })).toBeVisible();
+  const ws = await (await page.request.get('/api/sync')).json() as { tasks: { title: string; kind: string; routineId: number | null; completedAt: string | null }[] };
+  expect(ws.tasks.filter((t) => t.title === 'Glasses of water' && !t.completedAt).map((t) => t.kind)).toEqual(['task']);
 });

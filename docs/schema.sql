@@ -268,7 +268,7 @@ CREATE TABLE routines (
   missed_policy         text NOT NULL DEFAULT 'expire'
                         CHECK (missed_policy IN ('expire','carry_one','carry_each','shift','ask')),   -- 'ask' arrives in Phase 5
   carry_cap             integer CHECK (carry_cap > 0),            -- Phase 5, with 'ask'
-  notify_on_open        boolean NOT NULL DEFAULT false,           -- Phase 3, with notifications
+  notify                jsonb,                                    -- Phase 3: default / its own reminders / none, and escalation (shared/notify.ts)
   template              jsonb NOT NULL DEFAULT '{}',
                         -- copied onto each occurrence as it materialises:
                         -- {"checklist":["…"],"tags":["…"],"people":[{"personId":4,"role":"involved"}],"description":""}
@@ -370,12 +370,14 @@ CREATE TABLE tasks (
   estimate_min         integer CHECK (estimate_min >= 0),
   actual_min           integer CHECK (actual_min >= 0),    -- cache of time_entries, or entered at completion
   energy               text CHECK (energy IN ('low','medium','high')),
+  notify               jsonb,                   -- Phase 3: default / its own reminders / none, and escalation (shared/notify.ts)
   location_id          bigint REFERENCES locations(id) ON DELETE SET NULL,
   -- waiting
   waiting_since        timestamptz,
   waiting_for          text,                    -- a thing rather than a person: "the refund", "the parcel"
   expected_by          date,
   follow_up_every_days integer CHECK (follow_up_every_days > 0),
+  follow_up_date       date,                    -- when to follow up (civil); next_follow_up_at is its instant (09:00 your time)
   next_follow_up_at    timestamptz,
   blocked_note         text,                    -- a manual block (dependency blocks are derived)
   -- routine occurrence identity
@@ -464,7 +466,7 @@ CREATE TRIGGER tasks_parent_cycle BEFORE INSERT OR UPDATE OF parent_id ON tasks
 CREATE TABLE task_people (
   task_id     bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   person_id   bigint NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-  role        text NOT NULL CHECK (role IN ('requester','promised_to','responsible','involved','waiting_on')),
+  role        text NOT NULL CHECK (role IN ('requester','promised_to','responsible','involved','waiting_on','for')),
   created_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (task_id, person_id, role)
 );
@@ -736,52 +738,71 @@ CREATE TABLE task_event_links (
 CREATE INDEX task_event_links_event ON task_event_links (event_id);
 
 -- ── Notifications ──────────────────────────────────────────────────────────
+-- As built in Phase 3 (migration 008; ARCHITECTURE.md §12). A notification is
+-- one thing to tell you, planned idempotently by its dedupe key; each channel
+-- and device it goes to is a delivery with its own state, attempts and error.
+-- Delivery is at least once: push replaces a repeat by tag and Topic.
+
+CREATE TABLE notifications (
+  user_id       bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id            bigserial PRIMARY KEY,
+  dedupe_key    text NOT NULL,                   -- 'task:88:scheduled:0:2026-12-01T20:00:00.000Z', 'grp:3:2026-12-01T15:00:00.000Z'
+  category      text NOT NULL CHECK (category IN ('reminder','routine','follow_up','agenda','review','system','escalation','snooze')),
+  planned       boolean NOT NULL DEFAULT true,   -- made by the planner (which may cancel it if it's no longer wanted)
+  priority      text NOT NULL DEFAULT 'normal' CHECK (priority IN ('high','normal','low')),
+  title         text NOT NULL CHECK (length(title) <= 300),
+  body          text NOT NULL DEFAULT '' CHECK (length(body) <= 2000),
+  link          text NOT NULL DEFAULT '/',
+  subject_ids   bigint[] NOT NULL DEFAULT '{}',  -- the tasks or occurrences it's about
+  channels      text[] NOT NULL CHECK (channels <@ ARRAY['bell','push','discord']::text[]),
+  fire_at       timestamptz NOT NULL,
+  stale_after   timestamptz,                     -- not sent at all once this has passed (kept in the history)
+  state         text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','sent','canceled','stale','failed')),
+  note          text,                            -- why it was held, cancelled or not sent
+  parent_id     bigint REFERENCES notifications(id) ON DELETE SET NULL,   -- a snooze or an escalation of this one
+  read_at       timestamptz,
+  acted_at      timestamptz,                     -- done or snoozed from the notification itself
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, dedupe_key)
+);
+CREATE INDEX notifications_due ON notifications (fire_at) WHERE state = 'pending';
+CREATE INDEX notifications_recent ON notifications (user_id, fire_at DESC);
+CREATE TRIGGER notifications_touch BEFORE UPDATE ON notifications FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 CREATE TABLE push_subscriptions (
-  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id          bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id               bigserial PRIMARY KEY,
-  endpoint         text NOT NULL UNIQUE,
+  endpoint         text NOT NULL CHECK (length(endpoint) <= 1000),
   p256dh           text NOT NULL,
   auth             text NOT NULL,
   user_agent       text NOT NULL DEFAULT '',
   created_at       timestamptz NOT NULL DEFAULT now(),
   last_success_at  timestamptz,
-  failure_count    integer NOT NULL DEFAULT 0,
-  disabled_at      timestamptz
+  last_failure_at  timestamptz,
+  last_error       text,
+  disabled_at      timestamptz,                  -- expired (404/410), revoked, or removed: never sent to again
+  disabled_reason  text,
+  UNIQUE (user_id, endpoint)
 );
 
--- The outbox and the bell's history in one table. A reminder's row is
--- (re)computed whenever its subject changes; the dispatcher claims due rows
--- with FOR UPDATE SKIP LOCKED.
-CREATE TABLE notifications (
-  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  id            bigserial PRIMARY KEY,
-  dedupe_key    text NOT NULL,                   -- 'rem:12:task:88:2026-12-01T22:00Z', 'follow:88:2026-12-03'
-  category      text NOT NULL,                   -- reminders, routines, deadlines, waiting, calendar, system, suggestions
-  priority      text NOT NULL DEFAULT 'reminder' CHECK (priority IN ('critical','important','info','reminder')),
-  subject_type  text,
-  subject_id    bigint,
-  title         text NOT NULL,
-  body          text NOT NULL DEFAULT '',
-  link          text NOT NULL DEFAULT '/',
-  fire_at       timestamptz NOT NULL,
-  stale_after   timestamptz,                     -- not sent at all once this has passed
-  state         text NOT NULL DEFAULT 'pending'
-                CHECK (state IN ('pending','held','sent','canceled','failed','stale')),
-  channels      text[] NOT NULL DEFAULT '{bell,push}'
-                CHECK (channels <@ ARRAY['bell','push','discord','email']::text[]),
-  attempts      integer NOT NULL DEFAULT 0,
-  last_error    text,
-  sent_at       timestamptz,
-  read_at       timestamptz,
-  created_at    timestamptz NOT NULL DEFAULT now(),
-  updated_at    timestamptz NOT NULL DEFAULT now()
+CREATE TABLE deliveries (
+  id               bigserial PRIMARY KEY,
+  notification_id  bigint NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+  channel          text NOT NULL CHECK (channel IN ('bell','push','discord')),
+  target           text NOT NULL DEFAULT '',     -- a push subscription's id; '' for the bell and Discord
+  state            text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','sending','sent','failed','gone','held','skipped')),
+  attempts         integer NOT NULL DEFAULT 0,
+  next_attempt_at  timestamptz NOT NULL DEFAULT now(),
+  claimed_at       timestamptz,
+  sent_at          timestamptz,
+  bundled_into     bigint REFERENCES deliveries(id) ON DELETE SET NULL,   -- sent together with others, in that one's message
+  held             boolean NOT NULL DEFAULT false,                        -- waited for quiet hours to end (then sent, however late)
+  last_error       text,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (notification_id, channel, target)
 );
-CREATE UNIQUE INDEX notifications_dedupe ON notifications (user_id, dedupe_key);
-CREATE INDEX notifications_due ON notifications (fire_at) WHERE state = 'pending';
-CREATE INDEX notifications_subject ON notifications (subject_type, subject_id) WHERE state IN ('pending','held');
-CREATE INDEX notifications_bell ON notifications (sent_at DESC) WHERE state = 'sent';
-CREATE TRIGGER notifications_touch BEFORE UPDATE ON notifications FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE INDEX deliveries_due ON deliveries (next_attempt_at) WHERE state IN ('pending','held');
 
 -- ── Views, templates, suggestions, automations, reviews ────────────────────
 

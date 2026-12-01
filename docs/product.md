@@ -192,13 +192,38 @@ The weights sit in one table and can be tuned in Settings.
 
 ### 5.4 Overview
 
-The **Overview** is the wider picture, one level up from Today: lane counts
-as the ecosystem's stat cards (**Overdue** salmon · **Must do today** yellow
-· **Waiting, nudge due** panel · **Routines due now** elevated), the
-Communications summary, appointments in the next 48 h with their prep status,
-projects needing attention, waiting-ons, and the week's load against capacity.
-Every empty section hides itself. A clear day shows one calm line: *"Nothing
-needs you right now. Next: Evening messages at 10 PM."*
+The **Overview** (built in Phase 3) is the command centre, one level up from
+Today. It's a set of widgets, each a short summary with a way in:
+
+- quick capture
+- **needs you now** (overdue, due within the hour, sessions open now)
+- due today and overdue
+- today's routines
+- communications (sessions and replies owed)
+- waiting on others (what's due a follow-up first)
+- coming up (the next days)
+- important deadlines (the next two weeks: urgent, must, promised or in a project)
+- active projects (progress and next action)
+- this week's goals
+- recently done
+
+Arrange them (move up or down), hide the ones you don't use and bring them
+back. The layout follows you to your other devices. A widget with nothing to
+say says so in one quiet line. Appointments join it with the calendar
+(Phase 6), and the week's load against capacity with capacity planning.
+
+### 5.5 Focus
+
+One task (or a queue: *Focus on these* from Overview) full screen, with
+nothing else on it:
+- its timer, which keeps running across reloads, devices and lost
+  connections, because it's kept on the server;
+- notes, subtasks and checklist;
+- the estimate against the time recorded so far.
+
+*Pause* keeps the time. *Interrupted* pauses and lets you jot down what came
+up, which goes to the Inbox. *Done* moves to the next in the queue. Recorded
+time (timer and typed) shows on every task that has some or has an estimate.
 
 ## 6. Communications dashboard
 
@@ -229,8 +254,10 @@ email check and their channel checklists in one step.
   `tomorrow 3pm` (scheduled) · `by fri 5pm` / `due 12/5` (deadline) ·
   `after 3/1` / `from mar 1` (available from) · `every weekday at 10am and 10pm`
   (→ routine) · `3x a week` (→ goal) · `#tag` · `@person` · `for @Mom`
-  (promised to) · `from @Mom` (requester) · `ask @Sam to …` (Sam responsible)
-  · `waiting on @Sam` · `+Project` · `^Area` · `!urgent` · `!must` / `!optional`
+  (doing it for her) · `promised @Mom` (a promise; its *by* date is the
+  promised date) · `from @Mom` (requester) · `ask @Sam to …` (Sam responsible)
+  · `waiting on @Sam` / `@Sam owes me …` · `follow up fri` / `check back
+  monday` · `+Project` · `^Area` · `!urgent` · `!must` / `!optional`
   · `~30m` (estimate) · `for 1h` (block) · `on whatsapp` / `>email` (channel) ·
   `remind me 1h before`.
 - **CAP-3 No word is ever dropped.** Anything unrecognised stays in the title.
@@ -245,8 +272,9 @@ email check and their channel checklists in one step.
   - Saving creates everything in one batch (one Undo), with an idempotency key per line.
 - **CAP-5 Duplicate check:** a similar open title (similarity ≥ 0.6) asks *Open it* / *Add anyway*.
 - **CAP-6 From outside:** an iOS Shortcut (share sheet and Siri) and any HTTP
-  client via a scoped API token; the PWA share target on Android and desktop;
-  an email-in address (Phase 7).
+  client via a scoped API token (`POST /api/capture`); the PWA share target on
+  Android and desktop (`/share`: the first line in quick add, the rest and the
+  link in its notes); an email-in address (Phase 7).
 - **CAP-7 Offline:** captures and edits are queued on the device and sent when
   back online, exactly once (ARCHITECTURE.md § Offline and sync).
 - **CAP-8 Inbox rule:** a capture without a project, area, date or person goes
@@ -289,16 +317,23 @@ never count against you.
 - **Profile:** name, relationship, contact methods, preferred channel, birthday,
   notes, optional *keep in touch every N days*.
 - **Roles** (several people per role): requester · promised to · responsible ·
-  involved · waiting on.
+  involved · waiting on · for (doing it for them).
+- **Six things kept apart** (built in Phase 3), each task listed **once** per
+  person, by the first that applies: what you **promised** them (by when) ·
+  what they **asked** of you · what you're doing **for** them · what you
+  **handed off** to them · what they **owe you** (expected by) · conversations
+  to **follow up**. A follow-up date (`follow up fri`) reminds you at 09:00
+  and moves on by its cadence when you mark *Followed up*.
 - **A person's page:** **I owe them** (requests and promises, oldest first) ·
   **They owe me** (delegated and waiting) · *Involved* · appointments ·
   history (completed items, notes, past events) · notes.
 - **Commitments ledger:** everything you owe anyone, across people, in one
   list. It's a step in the weekly review.
-- **Waiting On** is derived: status *waiting*, plus every open task whose
-  responsible person isn't you. There's no double entry. Each item shows its
-  age, expected-by date and last nudge. A follow-up cadence surfaces nudges.
-  Resolving asks *done* / *back to me* / *still waiting*.
+- **Waiting On** (built in Phase 3) is derived: status *waiting*, plus every
+  open task whose responsible person isn't you. There's no double entry. Its
+  sections: *Follow up today* · *You handed off* · *Owed to you* ·
+  *Conversations to follow up* · *Waiting for something*. Each item shows its
+  age and expected-by date. *Followed up* moves the next follow-up on.
 - **Nudge:** one tap opens the person's channel with a drafted message
   (`sms:`, `wa.me`, `mailto:`) and logs a follow-up note.
 - **Birthdays** become yearly occurrences automatically, with optional prep ("buy a gift", 7 days before).
@@ -346,14 +381,19 @@ never count against you.
 
 ## 12. Reviews
 
-**End of day** (two minutes; optional; the evening prompt can be switched off):
+**End of day** (built in Phase 3; two minutes; optional; the evening
+reminder can be switched off). **Nothing moves unless you choose it.**
 
-1. **What's left:** each unfinished Must and Could item, with one-tap
-   *Tomorrow* · *Pick a day* · *Someday* · *Drop*. Optional items can be swept
-   to tomorrow together.
-2. **Tomorrow at a glance:** appointments, deadlines, the load against
-   capacity, and a warning if it's over.
-3. **Done:** turns the logical day over early (as Specular's End my day did). Undo is available.
+1. **What you got done:** today's finished tasks and routines.
+2. **Still open:** each unfinished item, decided one at a time or several
+   together: *Tomorrow* · *Pick a day* · *Someday* · *Hand off* · *Cancel* ·
+   *Done*. Anything you leave stays exactly where it was.
+3. **Routines:** what was done and what wasn't done in its window. Nothing is
+   owed: a missed one is in its history, not added to tomorrow.
+4. **Replies and promises** still outstanding, oldest first.
+5. **Tomorrow's priorities:** pick up to three; they lead Today tomorrow.
+6. **That's my day** records that you've reviewed it, so the evening
+   reminder doesn't come. Undo works on every decision.
 
 **Weekly** (fifteen minutes at most; resumable on any device; a step is
 skipped when there's nothing in it):
@@ -404,17 +444,46 @@ REVIEW    Insights · Archive
 
 ## 14. Notifications
 
-- **Channels:** in-app bell (always), **Web Push** (installed PWA; on iPhone,
-  only once added to the Home Screen) and **Discord** (a webhook to your private
-  channel). Each category chooses its channels.
-- **Kinds:** reminders (absolute, or relative to scheduled time, deadline,
-  window, availability or an appointment) · routine window opening (opt-in per
-  routine) · deadlines · follow-ups due · calendar changes to linked tasks ·
-  suggestions (daily digest) · system (sync failing, backup failed: always on).
-- **Calm by design:** overdue notifies **once**. Quiet hours (default 22:30–07:30,
-  with exceptions you choose), a daily cap with overflow to a digest, and
-  stale reminders (more than 2 h late after downtime) are never sent.
-- **Actions** where the platform allows: **Done** and **Snooze 1 h** from the notification.
+Built in Phase 3 (how it works: ARCHITECTURE.md §12).
+
+- **Channels:**
+  - the in-app **bell** (always);
+  - **Web Push** to each device you turn it on for (on iPhone, only once
+    added to the Home Screen);
+  - **Discord**, a webhook to your private channel.
+
+  Each kind chooses its channels.
+- **Kinds:**
+  - task reminders: at its time, before a timed deadline (60 min by
+    default), at a set moment, or relative to any of its times;
+  - routine sessions when their window opens (your Messages: **one**
+    reminder per session for all platforms, listing only those still open,
+    and none if you've done them all);
+  - follow-ups due (09:00);
+  - a **morning agenda** (07:30) and an **evening review** reminder (21:00,
+    not once you've reviewed the day);
+  - system (Discord stopped working).
+- **Per task and routine:** follow your defaults, have their own reminders, or
+  none, and optionally **escalate**: still not done 30 minutes later, once more
+  by Discord (your choice of channels).
+- **Calm by design:**
+  - Quiet hours (default 22:30–07:00) hold push and Discord until morning;
+    the bell still gets it, and a high-priority item isn't held.
+  - Several due together arrive as **one** message.
+  - A reminder more than 2 h late (the server was down) isn't sent, and the
+    history says so.
+  - Anything already done is never sent.
+- **Actions:** **Done** and **Snooze** from the notification (and from the
+  bell or the history). Done is a normal change with history and Undo.
+- **History:** what's coming today, and everything sent in the last 90 days
+  with each channel's outcome. Failed deliveries are flagged with the reason
+  and what to do (turn push on again; set the webhook again).
+- **Honest delivery:** at least once. A repeat after a crash replaces itself
+  on a device (same tag), but Discord can't de-duplicate, so it's never
+  promised exactly once.
+- **Not built:** a daily cap with overflow to a digest (bundling and quiet
+  hours cover it so far; see plan.md R16), and calendar-change and suggestion
+  notifications (Phases 6 and 7).
 
 ## 15. Insights (never a grade)
 
@@ -443,7 +512,9 @@ and a CSV.
 Profile and time (current and home zone, 4 AM rollover, week start, working
 hours, capacity) · Navigation · Defaults (estimates, reminders, collapse of
 completed items, follow-up cadence, appointment-link behaviour, necessity by
-preset) · Notifications (channels, categories, quiet hours, cap, test) ·
+preset) · Notifications (channels per kind, quiet hours, bundling, defaults
+for tasks and routines, agenda and review, escalation, Discord, push on each
+device, test) · This device (saving, storage, install the app) ·
 Integrations (Google Calendar, Anthropic, Discord, email-in) · API tokens ·
 Security (password, two-factor and recovery codes, signed-in devices) · Data
 (export, import, backups and off-site status, Trash) · Templates · Tags and

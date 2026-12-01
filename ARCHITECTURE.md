@@ -86,7 +86,7 @@ checks the core values.
 
 ## 4. Where things live
 
-Built in Phases 0–2, plus (marked) where later phases add theirs:
+Built in Phases 0–3, plus (marked) where later phases add theirs:
 
 ```
 shared/                 domain rules for both sides (no imports from server/ or client/)
@@ -96,8 +96,11 @@ shared/                 domain rules for both sides (no imports from server/ or 
   changelog.ts          What's new entries
   rank.ts               fractional rank keys (rankBetween, ranksBetween)
   capture/              parse.ts (one line → task fields and chips), bulk.ts (a pasted list), fields.ts (parsed → fields)
-  tasks/                model.ts (Task, Project… and TaskFields), state.ts (derived state, Today's lanes, attention),
-                        filter.ts (the filter language, sort, group)
+  tasks/                model.ts (Task, Project… and TaskFields; Overview widgets, synced settings), state.ts (derived
+                        state, Today's lanes, attention), filter.ts (the filter language, sort, group),
+                        commitments.ts (who owes what: one bucket per person, the Waiting On model)
+  notify.ts             notification settings (zod, defaults), a task's or routine's own reminders, quiet hours
+  outbox-seal.ts        sealing changes left on a device after the server signs it out (WebCrypto; §8)
   search/fuzzy.ts       trigram similarity, like pg_trgm, for search on the device
   recurrence/           the engine (docs/recurrence.md): rule.ts (RuleSpec, zod, policies), expand.ts (slots, keys),
                         window.ts, next.ts (after completion), plan.ts (slots + windows), agenda.ts (rows + what's
@@ -113,6 +116,9 @@ server/
   auth/                 password.ts (scrypt), totp.ts (RFC 6238 + recovery codes), sessions.ts (trusted devices),
                         throttle.ts, tokens.ts (API tokens), guard.ts (requireUser, requirePartial, requireScope, requireRecentMfa)
   crypto/seal.ts        AES-256-GCM sealing of stored secrets (HKDF from SESSION_SECRET)
+  outbox.ts             each account's key pair for sealed changes, and opening them for that account (§8)
+  notify/               engine.ts (planUser, dispatchUser, notifyUser: §12), webpush.ts (RFC 8291 encryption,
+                        RFC 8292 VAPID, the push-service allowlist), discord.ts, settings.ts (load and save, sealed webhook)
   activity/             record.ts (history in batches, diff), undo.ts (writeWithHistory, conflict-safe undoBatch; EntitySpec)
   tasks/                load.ts (records as the API sends them; resolveRef for "k:<key>" references),
                         specs.ts (each entity's history spec; resolveInstants)
@@ -123,15 +129,20 @@ server/
   jobs/                 runner.ts (period-keyed runs in job_runs under advisory locks), index.ts (JOBS)
   backup/               crypto.ts (ATB1 file format), snapshot.ts (BACKUP_TABLES / NOT_BACKED_UP, createSnapshot),
                         restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload)
-  routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices),
-                        tokens.ts, backups.ts, data.ts (ops, sync, search, history, a routine's history, archive, capture)
+  routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices,
+                        outbox/unseal), tokens.ts, backups.ts, data.ts (ops, sync, search, history, a routine's history,
+                        archive, capture), notify.ts (history, read, act, settings, Discord, push subscriptions, test)
 client/
   index.html, public/   manifest, icons
-  sw.js                 the service worker template; vite.config.ts writes dist/client/sw.js with the build's file list
+  sw.js                 the service worker template (precache, offline pages, push, notification buttons, a replaced
+                        subscription); vite.config.ts writes dist/client/sw.js with the build's file list
   src/main.tsx          the gate (offline with this device's copy, signed out, signed in), routes, providers, service worker
   src/api.ts            api() (CSRF header, errors with fields), queryClient, useSave
   src/reauth.tsx        withReauth: asks for a code when the server answers "reauth", then retries
   src/format.ts         dates (M/D/YYYY, task day labels, times with their zone), sizes, device names
+  src/notify.ts         push on this device (can it, turn it on and off), useNotifications
+  src/install.ts        the browser's install prompt (kept from page load), standalone and iPhone checks
+  src/share.ts          what another app shared → a quick add line and notes
   src/store/            local.ts (the device's copy and what an op does to it, routine ops included; pure),
                         store.ts (outbox, sync, tabs), react.tsx (StoreProvider, useData, useDay, useFilterCtx),
                         actions.ts (every user action), select.ts (cached lists and indexes), routines.ts (useAgenda,
@@ -141,13 +152,14 @@ client/
                         Picker, DatePanel, MovePicker, Selection, BulkBar, Conflicts, Occurrences (row, session card,
                         the occurrence sheet), Timer (the running timer, start/stop on a task)
   src/pages/            SignIn, Today, Inbox, Upcoming, Tasks (and saved views), Projects, Areas, People, Archive,
-                        Settings (profile, navigation, security, devices, tokens, backups), WhatsNew,
-                        Routines (list, a routine, Away Mode), RoutineEditor, Communications; Routines, the editor,
-                        Communications, Settings, Archive and What's new load as their own chunks (React.lazy)
+                        Settings (profile, navigation, security, devices, this device, tokens, backups, notifications),
+                        WhatsNew, Routines (list, a routine, Away Mode), RoutineEditor, Communications, Overview,
+                        Review (end of day), Waiting (Waiting On), Focus, Notifications (history), NotifySettings,
+                        Share; every page after Phase 1's load as their own chunks (React.lazy), precached (D26)
   src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens)
 test/                   vitest: unit and API suites (PGlite, or real PostgreSQL with TEST_DATABASE_URL); fixtures/
-e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks, security, routines) and phone specs,
-                        on the production build
+e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks, security, routines, phase3,
+                        workday) and phone (phone, workday) specs, on the production build; helpers.ts
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
@@ -189,7 +201,7 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 | Second factor | **TOTP** (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step), **mandatory**: the first sign-in enrols it. Replay is refused (the last accepted step is stored). 10 single-use recovery codes, stored as SHA-256 hashes (they're high-entropy). |
 | Sessions | A random 256-bit token in an `httpOnly`, `SameSite=Lax`, `Secure` (production) cookie `ash_tasks_session`; only its SHA-256 is stored. A session is *partial* (password only) until the second factor passes, and a partial session can only reach `/api/auth/*`. **Trusted devices** (*Keep me signed in on this device*, on by default): signed in for **90 days** from the last use (or **a year**, your choice in Settings → Devices), sliding, with the cookie re-sent as it slides, so a device you use doesn't ask again. Choosing a year needs a fresh code; going back to 90 days shortens every trusted session at once. The choice isn't in backups, so a restore can't lengthen sign-ins. Untrusted: 12 hours. Settings lists devices, revokes one, or signs out everywhere else. |
 | Re-authentication | Only for rare, sensitive actions: downloading or restoring a backup, changing the password, creating an API token, new recovery codes, and (later) connecting Google. These need a code from the last 10 minutes (`sessions.mfa_at`). Everyday use never asks. |
-| Passkeys (Phase 3) | WebAuthn passkeys as a second factor (Face ID / Touch ID instead of typing a code), and as a quick sign-in on a trusted device. TOTP stays as the fallback. |
+| Passkeys (not built; proposed for Phase 8, your decision: plan.md R14) | WebAuthn passkeys as a second factor (Face ID / Touch ID instead of typing a code), and as a quick sign-in on a trusted device. TOTP stays as the fallback. |
 | Throttling | Failed passwords or codes: 10 per IP and 10 per account in 15 minutes, 200 overall. Counted from `login_attempts`, so restarts don't reset it. |
 | API tokens | `at_` + 32 random bytes, shown once, stored hashed, scoped (`capture`, `read`, `write`, `backup`), revocable, with last-used time. Bearer only (no cookies, so no CSRF exposure). |
 | Recovery | `OWNER_PASSWORD_RESET=1` resets the password to `OWNER_PASSWORD` and clears the second factor at the next start, logged loudly. Remove it afterwards. Anyone with Railway access controls the app anyway. |
@@ -197,7 +209,7 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 
 ## 7. Data
 
-The full target model is [docs/schema.sql](docs/schema.sql): 47 tables,
+The full target model is [docs/schema.sql](docs/schema.sql): 48 tables,
 validated by [docs/schema-checks.sql](docs/schema-checks.sql) (56 checks, all
 passing on Postgres 16) plus a two-session race showing dependency cycles are
 refused even under concurrency. Each phase moves its tables into
@@ -359,9 +371,9 @@ same period, finds the row and skips it.
 |---|---|---|
 | Backup snapshot (if anything changed) | every 3 h, and at startup | 0 |
 | Off-site backup copy | nightly, 03:17 ET | 0 |
-| Expired sessions, old login attempts and request keys pruned | daily | 0 |
+| Expired sessions, old login attempts and request keys pruned; notifications older than 90 days | daily | 0 (3) |
 | Materialise routines (6 h ahead, catching up at most 31 days after downtime) and apply missed policies; a quick check skips routines with nothing due; recurring projects join in Phase 5 | every minute | 2 |
-| Notification dispatcher (Web Push, Discord, bell) | every minute | 3 |
+| Notifications: plan the next 48 h, then send what's due (bell, Web Push, Discord) | every minute | 3 |
 | Google Calendar sync, link propagation, channel renewal | push-triggered + every 10 min + daily | 6 |
 | Trash purge (30 days) | daily | 1 |
 
@@ -392,19 +404,69 @@ same period, finds the row and skips it.
 
 ## 12. Notifications (Phase 3)
 
-- **An outbox table** (`notifications`), recomputed whenever a subject changes
-  (cancel pending rows that no longer apply, then upsert by `dedupe_key`).
-- **The dispatcher** claims due rows (`FOR UPDATE SKIP LOCKED`, with a 2-minute
-  lease), applies preferences (category off, digest, quiet hours, daily cap,
-  stale after 2 h), and sends to:
-  - **Bell:** in-app, always.
-  - **Web Push:** RFC 8291/8292, ported from Ash Health with no dependency.
-    VAPID keys are generated on first start and sealed. iPhone and iPad
-    require the installed PWA. Every push carries `tag = dedupe_key`, so a
-    retry replaces rather than duplicates.
-  - **Discord:** a webhook to your private channel (sealed URL), with short
-    plain messages and a link back.
-- Actions (**Done**, **Snooze 1 h**) are signed single-use tokens, handled by the service worker.
+`server/notify/engine.ts`, run by the `notify` job every minute (§10) for
+each account. Two tables: `notifications` (what to say and when, one row per
+`dedupe_key`) and `deliveries` (one per channel and device, with its state,
+attempts and last error). Your settings are `user_settings.notify`
+(`shared/notify.ts`); a task or routine can follow them, have its own
+reminders, or have none (`tasks.notify`, `routines.notify`).
+
+- **Planning** (`planUser`): the next 48 hours, from the data as it is now:
+  - each task's reminders: at its time, before a timed deadline (60 min by
+    default), and on its follow-up date at 09:00 (as a follow-up);
+  - each routine occurrence at the start of its window; a group's session
+    (your Messages) is **one** notification for all its platforms;
+  - the morning agenda and the evening review (not once you've reviewed the day).
+
+  New ones are inserted by `dedupe_key` (`ON CONFLICT DO NOTHING`), so a second
+  run plans nothing twice; pending ones no longer wanted (done, rescheduled,
+  reminders changed) are cancelled.
+- **Sending** (`dispatchUser`): for each one due, it's checked again at send
+  time (done since? cancelled; a group's session lists only the platforms
+  still open; the agenda is written then). A **bell** delivery is made at
+  once. **Push** (one per subscribed device) and **Discord** wait until quiet
+  hours end, unless it's high priority. A held delivery is sent when they end,
+  saying when it was due. Several first attempts due on one channel together
+  go as **one** message ("2 reminders").
+- **Claiming:** a delivery is claimed by moving it `pending → sending`
+  (`UPDATE … WHERE state = 'pending' RETURNING`), so two runs can't both send
+  it. One stuck in `sending` for 2 minutes (a crash) goes back to `pending`.
+- **Failures:**
+  - Push 404/410 switches that subscription off (it's never used again; the
+    history says the device unsubscribed).
+  - 429 and 5xx retry after `Retry-After`, or 1, 2, 4, 8 then 16 minutes, up
+    to 6 attempts, then *failed*.
+  - Discord 401/403/404 marks the webhook broken and tells you in the app.
+  - A reminder more than `staleMin` (2 h) late, because the server was down,
+    isn't sent. It stays in the history, saying why.
+- **Delivery is at least once, not exactly once.** The push service or
+  Discord can accept a message and the server crash before it records that.
+  The retry then sends it again. Push carries the same `tag` and `Topic`, so
+  the device replaces the first copy rather than showing two. A retry always
+  goes on its own (never re-bundled), so its tag doesn't change. Discord has
+  no such key, so a duplicate there is possible in that narrow window. Nothing
+  here claims otherwise.
+- **Web Push:** RFC 8291 (aes128gcm) and RFC 8292 (VAPID, ES256), with no
+  dependency. The VAPID key pair is made on first use and kept in
+  `app_settings`, its private key sealed. Endpoints must be on a known push
+  service (`PUSH_HOSTS`), so the server can't be pointed at other hosts.
+  iPhone and iPad need the app on the Home Screen. A subscription the
+  browser replaces is sent again by the service worker.
+- **Discord:** a webhook URL you paste, sealed at rest, sent as one embed
+  with `allowed_mentions.parse = []` (no pings). The URL must be a Discord
+  webhook.
+- **Actions:**
+  - **Done** and **Snooze** (from a push's buttons, the bell or the history)
+    post to `/api/notifications/:id/act` with your session (the service worker
+    adds the CSRF header).
+  - Done completes the task or occurrence like any other change (history,
+    Undo).
+  - Snooze makes a follow-on notification, cancelled if you finish first.
+  - **Escalation** (per item): still not done 30 minutes after its reminder,
+    once more by the channels you chose (Discord by default).
+- **History:** `/notifications` lists the next day's and everything sent in
+  the last 90 days, with each channel's outcome and error. The bell counts
+  unread, and failures in the last week are flagged on that page.
 
 ## 13. Backups and disaster recovery
 
@@ -461,7 +523,11 @@ settable in Settings, where they're stored sealed.
   file: auth flows, guards, CSRF, headers, undo, jobs, backup round trips.
 - **Concurrency** (real Postgres only): two processes, one job run per key.
 - **E2E:** sign-in, TOTP enrolment, settings, phone layout, design tokens, no
-  external requests, PWA shell offline.
+  external requests, PWA shell offline, every lazy page offline, sealed changes
+  after a session ends, and a whole day on desktop and phone (`workday.spec.ts`).
+- **A whole day on the server** (`test/day.test.ts`): the real jobs every five
+  minutes for a day, against mock push and Discord, with every delivered
+  message checked.
 - **Deploy:** Railway (`railway.json`): Nixpacks installs, `npm run build`, then
   `npm start`. Migrations and the startup backup run before listening, and
   `/healthz` gates traffic.
@@ -497,3 +563,10 @@ settable in Settings, where they're stored sealed.
 | D25 | A schedule change only moves the watermark back (to the later of now and the change's start); restarting an ended routine jumps forward | Decided |
 | D26 | Routes you don't need at launch load as separate chunks; the service worker precaches every chunk, so they work offline (each opened offline in `e2e/app.spec.ts`; pages whose data lives only on the server, such as Notifications, open and say they can't reach it) | Decided |
 | D27 | Changes left on a device after the server signs it out are sealed to the account's public key; only the server, for that account, opens them (§8) | Decided |
+| D28 | Notifications: planned by `dedupe_key`, delivered per channel and device, at least once (push replaces by tag and Topic; Discord can't), never claimed exactly once (§12) | Decided |
+| D29 | A Messages session is one notification for all its platforms, written at send time (only those still open), and none if all are done | Decided |
+| D30 | Quiet hours hold push and Discord (the bell gets it at once); a high-priority item isn't held; a held one says when it was due | Decided |
+| D31 | Overview, priorities and *reviewed on* are synced settings (`setting.set` ops), so they follow you between devices and work offline | Decided |
+| D32 | People: one bucket per person per task (promised > requested > for > handed off > owes you > follow up), so nothing is listed twice | Decided |
+| D33 | Recorded time comes from `time_entries` (timer and typed), shown on any task with time or an estimate | Decided |
+| D34 | Share target by GET to `/share` (no server endpoint, so it works offline through the outbox); iPhone capture is the Shortcut through `POST /api/capture` | Decided |
