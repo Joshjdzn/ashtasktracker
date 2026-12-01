@@ -44,10 +44,14 @@ export function signS3(o: {
   return { ...rest, authorization: `AWS4-HMAC-SHA256 Credential=${o.accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}` };
 }
 
+/**
+ * A snapshot's object: under snapshots/, apart from the attachment files (files/, uploaded once each and needed for
+ * as long as you keep them), so a bucket lifecycle rule can expire old snapshots without touching the files.
+ */
 export function objectKey(cfg: OffsiteConfig, id: number, createdAt: string): string {
   const d = new Date(createdAt);
   const stamp = amzDate(d);
-  return `${cfg.prefix}/${stamp.slice(0, 4)}/${stamp.slice(4, 6)}/ash-tasks-${stamp}-${id}.atb`;
+  return `${cfg.prefix}/snapshots/${stamp.slice(0, 4)}/${stamp.slice(4, 6)}/ash-tasks-${stamp}-${id}.atb`;
 }
 
 export async function putObject(cfg: OffsiteConfig, key: string, body: Buffer, now = new Date(), fetchImpl: typeof fetch = fetch): Promise<void> {

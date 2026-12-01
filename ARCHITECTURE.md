@@ -511,8 +511,12 @@ reminders, or have none (`tasks.notify`, `routines.notify`).
 | Railway's own Postgres backups | If your plan includes them | A third layer, not relied on |
 
 - **Retention:** everything from the last 2 days, then the newest per day for 30
-  days, then the newest per week for 6 months, plus up to 30 pinned. Off-site
-  retention is set by a bucket lifecycle rule (90 days suggested).
+  days, then the newest per week for 6 months, plus up to 30 pinned. Off-site,
+  snapshots are under `<prefix>/snapshots/` and attachment files under
+  `<prefix>/files/`; retention is a bucket lifecycle rule on
+  **`<prefix>/snapshots/` only** (90 days suggested). A rule on the whole
+  prefix would delete attachment copies you still need: each file is uploaded
+  once.
 - **The backup key is separate from `SESSION_SECRET`,** so rotating sessions
   doesn't orphan backups, and a leaked database dump stays unreadable.
   **Keep a copy of `BACKUP_ENCRYPTION_KEY` in your password manager:** without

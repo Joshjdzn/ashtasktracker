@@ -56,7 +56,7 @@ describe('the nightly copy', () => {
     const r = await copyNewestOffsite(db, cfg, new Date('2026-12-01T08:17:00Z'), fake);
     expect(r).toMatchObject({ configured: true });
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.url).toMatch(/^https:\/\/acct\.r2\.cloudflarestorage\.com\/ash-backups\/ash-tasks\/\d{4}\/\d{2}\/ash-tasks-\d{8}T\d{6}Z-\d+\.atb$/);
+    expect(sent[0]!.url).toMatch(/^https:\/\/acct\.r2\.cloudflarestorage\.com\/ash-backups\/ash-tasks\/snapshots\/\d{4}\/\d{2}\/ash-tasks-\d{8}T\d{6}Z-\d+\.atb$/);
     expect(sent[0]!.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKID\/20261201\/auto\/s3\/aws4_request/);
     expect(Buffer.from(sent[0]!.body).subarray(0, 4).toString()).toBe('ATB1');
     const row = await db.one<{ offsite_key: string; offsite_at: string | null }>(`SELECT offsite_key, offsite_at FROM backups ORDER BY id DESC LIMIT 1`);
@@ -75,6 +75,6 @@ describe('the nightly copy', () => {
   });
 
   it('names objects by date', () => {
-    expect(objectKey(cfg, 7, '2026-12-01T08:17:00.000Z')).toBe('ash-tasks/2026/12/ash-tasks-20261201T081700Z-7.atb');
+    expect(objectKey(cfg, 7, '2026-12-01T08:17:00.000Z')).toBe('ash-tasks/snapshots/2026/12/ash-tasks-20261201T081700Z-7.atb');
   });
 });

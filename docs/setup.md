@@ -21,6 +21,11 @@ only once its check has passed.
    | `JOBS` | leave unset (on). Reminders, routines and backups need it. |
    | `BACKUP_S3_*` | your bucket (plan.md §2 #2), for R1 |
 
+   In the bucket, add a lifecycle rule that deletes objects after 90 days
+   **with the prefix `<your BACKUP_S3_PREFIX>/snapshots/`**, and no rule on the
+   rest. Attachment files are kept under `<prefix>/files/`, each uploaded
+   once, so a rule on the whole prefix would delete copies you still need.
+
 2. **The address:** add a custom domain in Railway, point a CNAME at it, and
    wait for its certificate. Push only works over HTTPS. Its subscriptions
    belong to this address: if it changes, turn push on again on each device.

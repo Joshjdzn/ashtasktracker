@@ -673,6 +673,7 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R30 | A downloaded backup file holds the attachment rows, not the files (they come back from the database or the bucket); a full export with files is Phase 8's export | Phase 5 | Phase 8 (export) | Open |
 | R31 | The weekly review's calendar step (next week's appointments) and suggestions step | Phase 5 brief | Phases 6 and 7 | Open |
 | R32 | Starter templates (moving, a trip, monthly finances) offered when you have none | Phase 5 | Later, if you want them | Open (proposed) |
+| R33 | Off-site attachment files are never deleted from the bucket: a file you remove (and its local content, once no kept snapshot needs it) stays there, encrypted under a name that gives nothing away. Proposed: delete the off-site copy once no off-site snapshot could need it, which needs the app to know your bucket's snapshot retention | Phase 5 | Your decision | **Open: needs you** (privacy and storage cost) |
 
 ## 5. What's verified where
 
