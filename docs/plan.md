@@ -15,7 +15,8 @@
 | AI | Every AI (and every other automated) change waits for approval | product.md §1 |
 | Front end | **React + Vite + Fastify**, following SCALE Media, evaluated on merit | ARCHITECTURE.md §2 |
 | Design | SCALE Media's tokens; Inter + Bricolage Grotesque, self-hosted | ARCHITECTURE.md §3 |
-| Second factor | TOTP is **mandatory** (an authenticator app). Passkeys: proposed for Phase 8 (R14, your call) | ARCHITECTURE.md §6 |
+| Second factor | TOTP is **mandatory** (an authenticator app). Passkeys come in Phase 8, with the security review (R14, your decision 12/1) | ARCHITECTURE.md §6 |
+| Notification volume | No hard daily cap for now; volume controls stay a possible enhancement once there's real use (R16, your decision 12/1) | product.md §14 |
 | Notification delivery | At least once, never claimed exactly once: push replaces a repeat by tag; Discord can't | ARCHITECTURE.md §12 |
 
 ## 2. What still needs you
@@ -30,7 +31,7 @@ Nothing below blocks Phase 0 or Phase 1. Each item lists when it's needed.
 | 4 | **Domain and `PUBLIC_URL`:** e.g. `tasks.<your domain>` over HTTPS, set as `PUBLIC_URL`. Push needs it (and HTTPS); subscriptions and Google sign-in are tied to the address, so changing it later means turning push on again on each device. | **Now** (Phase 3's real-device checks) | Your DNS |
 | 5 | **Discord:** a private channel and its webhook URL (Channel → Integrations → Webhooks), pasted in Settings → Notifications | **Now** (R18) | Your Discord |
 | 8 | **The real-device checks** (Phase 3 #4, #5): push on desktop Chrome, Android Chrome and the iPhone Home Screen app; Done from an Android notification; the iPhone Shortcut. Steps: [setup.md](setup.md) | Before relying on notifications | Your devices |
-| 9 | **Two decisions:** when passkeys come (R14), and whether a daily notification cap is still wanted (R16) | Phase 4 planning | Security and functionality |
+| 9 | ~~Two decisions: passkeys (R14), a notification cap (R16)~~ Decided 12/1: passkeys in Phase 8; no cap for now | — | — |
 | 6 | **Google Cloud project:** OAuth client, Calendar API, consent screen set to *In production* (instructions will be in Settings) | Phase 6 | Your Google account |
 | 7 | **Anthropic API key** (optional) | Phase 7 | Cost on your account |
 
@@ -363,37 +364,93 @@ they're recorded.
 | Off-site criterion kept open | R1 |
 | PGlite and Postgres; desktop and mobile; realistic full days | Unit suites on both (CI too); Playwright desktop and phone; `test/day.test.ts` and `e2e/workday.spec.ts` |
 
-### Phase 4: People, commitments and Waiting On
+### Phase 4: People, commitments, projects and areas
+
+Phase 3 approved 12/1. Your Phase 4 brief (12/1) asks for the people side in
+full and, from Phase 5, the project and area management that doesn't depend on
+templates. Phase 5 keeps templates, recurring projects, the Board and
+Timeline, custom fields and the weekly review.
 
 **Already built in Phase 3:**
 - the six kinds of commitment, one bucket per person;
 - promised and follow-up dates, follow-up reminders;
 - the Waiting On page, derived from roles, with no duplicates.
 
-**Still here:** the notes log (R2, R5), *Nudge*, the commitments ledger,
-*keep in touch* and birthdays.
-
-**Scope:** person pages (*I owe them*, *They owe me*, history), the
-**commitments ledger** (requests and promises), Waiting On (derived),
-follow-up cadence, **Nudge** deep links, *keep in touch*, birthdays.
+**Scope**
+- **People:**
+  - person pages as the one place for everything with someone: a dated notes
+    log (searchable, editable, with history);
+  - their active and finished tasks; promises both ways; requests and
+    hand-offs; replies owed; expected and follow-up dates;
+  - important dates and birthdays; their activity;
+  - optional categories (family, friends, business, contractors, service
+    providers);
+  - *keep in touch*.
+- **Commitments ledger:** derived from tasks and their people (no separate
+  records). It separates what you owe from what you're owed, and shows each as
+  outstanding, overdue, renegotiated, fulfilled or cancelled, with dates and
+  history.
+- **Nudge:** record that you followed up, with an optional note, and set the
+  next follow-up date. It sends nothing and creates no task. Waiting On points
+  out what's waited unusually long, gone past its expected date, or needs
+  another follow-up.
+- **Important dates:** birthdays, anniversaries and other dates, as yearly
+  routines on the person. Advance reminders and an optional prep task (a week
+  before: *buy a gift*) go through the same recurrence engine and
+  notifications.
+- **Projects** (from Phase 5):
+  - milestones; outcome and deadlines; sections and nesting;
+  - progress that doesn't mislead: counts and milestones, and effort only
+    when estimates cover the work;
+  - dependencies and what's blocked; next actions;
+  - *needs attention* (stalled, overdue, deadline at risk, no next action,
+    blocked);
+  - project history; archive and restore.
+- **Areas:** a dashboard per area, and periodic area reviews.
 
 **Acceptance criteria**
-1. S7 and S8 end to end (promise to Mom; delegate to Sam with a Wednesday follow-up, Nudge opening WhatsApp with a drafted message and logging a note on both).
+1. **S7 and S8, refined per your brief:**
+   - A promise to Mom with a date shows on her page and in the ledger as
+     yours to keep.
+   - A hand-off to Sam with a Wednesday follow-up shows in Waiting On.
+   - **Nudge** logs a note on Sam and on the task, and sets the next
+     follow-up. It sends nothing and makes no task, and one Undo reverses it.
 2. Delegated tasks appear in Waiting On without being marked *waiting*, exactly once.
-3. The commitments ledger lists every open request and promise across people, oldest first, and matches each person's *I owe them*.
-4. A 2/29 birthday produces 2/28 in 2027 and 2/29 in 2028, with its prep 7 days before.
+3. The commitments ledger lists every open request and promise across people,
+   oldest first, and matches each person's *I owe them*, both ways. It
+   separates outstanding, overdue, renegotiated (with the dates it moved
+   from), fulfilled and cancelled.
+4. A 2/29 birthday produces 2/28 in 2027 and 2/29 in 2028, with its prep 7
+   days before. Its reminders a week before and on the day are sent by the
+   notification system (fake clock), once each.
+5. Notes are dated, editable (with history and Undo) and searchable on the
+   device and on the server, and they work offline.
+6. Project progress is shown as counts and milestones. It's weighted by
+   effort only when estimates cover the work, and never as a single
+   percentage that hides that.
+7. The five *needs attention* rules each fire on their fixture, and none fires
+   on a healthy project (Phase 5 #4, moved here).
+8. Archiving a project takes it and its tasks out of active lists; restoring
+   brings them back unchanged, with their history.
+9. An area with a review cadence comes due, and reviewing it resets the cadence.
+10. Realistic scenarios end to end (moving in, the landlord and maintenance,
+    furniture delivery and assembly, money owed, birthdays, several projects
+    at once, neglected areas), with concurrent edits, offline changes,
+    notification actions, history, archive and a backup restore, on both
+    databases and both screen sizes.
 
 ### Phase 5: Projects, templates and the weekly review
 
-**Scope:** sections, milestones, dependencies, progress, **Board** and
-**Timeline** views, *needs attention*, templates with variables, **recurring
-project templates**, custom fields, area pages, the **Weekly review**.
+**Scope:** **Board** and **Timeline** views, templates with variables,
+**recurring project templates**, custom fields, the **Weekly review**.
+Sections, milestones, dependencies, progress, *needs attention* and area pages
+moved to Phase 4 (your brief, 12/1).
 
 **Acceptance criteria**
 1. A project from a template with `{{date}}` creates sections, milestones and a dependency chain with relative dates.
 2. *Monthly finances* (recurring project) creates exactly one project per month, even when the job runs twice, and its tasks are dated within the month.
 3. Board drag (with a keyboard alternative and screen-reader announcements) is one undoable step. Timeline drag warns about dependents and never shifts them silently.
-4. The five *needs attention* rules each fire on their fixture, and none fires on a healthy project.
+4. ~~The five *needs attention* rules~~ moved to Phase 4 (#7).
 5. **Weekly review** takes ≤ 15 minutes on a realistic fixture, skips empty steps, and resumes on another device at the same step.
 
 ### Phase 6: Calendar and Google
@@ -437,6 +494,8 @@ security review; runbooks.
 3. axe finds no serious or critical issues. A keyboard-only walkthrough of S1–S17 passes.
 4. A restore from the off-site copy into a new database passes the deep-equal drill.
 5. The security checklist (ARCHITECTURE.md §5–6, §13) is reviewed item by item, with evidence linked.
+6. **An independent review of the Web Push implementation** (R22): encryption, VAPID signing and key handling, subscription and endpoint handling, beyond the RFC test vector.
+7. **Passkeys** (R14) built and reviewed with the rest of authentication.
 
 ## 4. Register: deferred requirements and open criteria
 
@@ -447,10 +506,10 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | ID | Requirement | From | Now in | Status |
 |---|---|---|---|---|
 | R1 | Off-site backup: a real encrypted backup uploaded to your bucket, downloaded, decrypted and restored (Phase 0 #10) | Phase 0 | When you deploy | **Open**: needs your bucket (§2 #2) |
-| R2 | Notes log: dated notes on a task or person | Phase 1 | Phase 4 | Open |
+| R2 | Notes log: dated notes on a task or person | Phase 1 | Phase 4 | In progress |
 | R3 | Attachments | Phase 1 | Phase 5 | Open |
 | R4 | Drag to reorder within a list (with the Board) | Phase 1 | Phase 5 | Open |
-| R5 | *Replied* logs a note on the person (Phase 2 #5) | Phase 2 | Phase 4 (with R2) | Open |
+| R5 | *Replied* logs a note on the person (Phase 2 #5) | Phase 2 | Phase 4 (with R2) | In progress |
 | R6 | Recurring projects (E43, E44), the *ask* missed policy and `carry_cap` | Phase 2 | Phase 5 | Open |
 | R7 | Overview (Phase 2 #8) | Phase 2 | Phase 3 | **Done**: `e2e/phase3.spec.ts`; first paint measured (Phase 3 table) |
 | R8 | End of day review (Phase 2 #7) | Phase 2 | Phase 3 | **Done** (Undo per decision): `e2e/phase3.spec.ts`, `e2e/workday.spec.ts` |
@@ -459,14 +518,17 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R11 | Keep a removed routine occurrence as a standalone task (from the editor) | Phase 2 | Phase 3 | **Done**: `test/routines.test.ts` E18, `e2e/routines.spec.ts` |
 | R12 | Routines in *Must do* / *Could do* (Phase 2 #6), "completes when all ticked" (Phase 2 #3) | Phase 2 | — | **Closed**: refined, approved 12/1 (own lane; a tick per platform) |
 | R13 | Background Sync API | Phase 1 | — | **Closed**: not needed (the outbox sends on reconnect, focus, open and every minute) |
-| R14 | Passkeys (WebAuthn) as the second factor and quick sign-in; TOTP stays as the fallback | Phase 3 scope | Proposed: Phase 8 (with the security review) | **Open: your decision.** Not in your Phase 3 brief; security-sensitive (attestation and assertion verification), so built and reviewed as one piece. TOTP with 90-day trusted devices covers sign-in until then. |
+| R14 | Passkeys (WebAuthn) as the second factor and quick sign-in; TOTP stays as the fallback | Phase 3 scope | Phase 8 (with the security review) | **Deferred (your decision 12/1).** Phase 8 #7. TOTP with 90-day trusted devices covers sign-in until then. |
 | R15 | Real-device push: desktop Chrome, Android Chrome, the iPhone Home Screen app and Discord, within 60 s; Done from an Android notification (Phase 3 #4) | Phase 3 | When you deploy | **Open**: needs `PUBLIC_URL` over HTTPS and your devices; steps in setup.md |
-| R16 | A daily notification cap with overflow to a digest (plan and product.md §14) | Phase 3 scope | — | **Open: your decision.** Proposed: not needed; bundling, quiet hours, one reminder per Messages session and *done means none* keep volume low. The day test sends 12 messages. Revisit after a week of real use. |
+| R16 | A daily notification cap with overflow to a digest (plan and product.md §14) | Phase 3 scope | Later, if real use calls for it | **Deferred (your decision 12/1):** no hard cap now; volume controls stay a possible enhancement based on real use. |
 | R17 | The iOS Shortcut on your iPhone (Phase 3 #5) | Phase 3 | When you deploy | **Open**: the API and revocation are tested; the Shortcut steps are in setup.md |
 | R18 | Discord's real-world check: a message reaches your channel, and a deleted webhook is reported | Phase 3 | When you deploy | **Open**: needs your webhook (§2 #5) |
 | R19 | Appointments in the Overview, and the week's load against capacity | Phase 3 (Overview brief) | Phase 6 (calendar), capacity with it | Open |
 | R20 | Calendar-change and suggestion notifications | Phase 3 scope | Phases 6 and 7 | Open |
-| R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | Open |
+| R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | In progress |
+| R22 | An independent review of the whole Web Push implementation, beyond the RFC 8291 vector (your request 12/1) | Phase 3 | Phase 8 (#6) | Open |
+| R23 | *Nudge* opening their app with a drafted message (the plan's S8). Your brief defines Nudge as recording the follow-up, sending nothing; a deep link would need their phone number or address kept here | Phase 4 scope | Proposed: later, if you want it | Open: your call when it matters |
+| R24 | Templates, recurring projects (with R6), Board and Timeline, custom fields, the weekly review | Phase 5 | Phase 5 | Open |
 
 ## 5. What's verified where
 
