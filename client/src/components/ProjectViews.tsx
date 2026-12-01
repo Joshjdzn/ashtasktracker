@@ -90,9 +90,9 @@ export function ViewBar({ p, state, set }: { p: Project; state: ViewState; set: 
         })}
       </div>
       {views.length > 0 && (
-        <div className="view-tabs" role="list" aria-label="Saved views">
+        <div className="view-tabs" role="group" aria-label="Saved views">
           {views.map((v) => (
-            <button key={String(v.id)} role="listitem" className={`mchip btnish ${v === current ? 'lavender' : 'plain'}`} aria-pressed={v === current}
+            <button key={String(v.id)} className={`mchip btnish ${v === current ? 'lavender' : 'plain'}`} aria-pressed={v === current}
               onClick={() => set(fromView(v))}>{v.name}</button>
           ))}
         </div>
