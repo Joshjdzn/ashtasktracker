@@ -14,6 +14,7 @@ import type { Db } from '../db/db';
 import { SCHEMA_VERSION } from '../db/migrate';
 import { encryptBackup } from './crypto';
 import { snapshotsToKeep } from './retention';
+import { markBackedUp } from './blobs';
 
 export interface TableSpec {
   name: string;
@@ -45,6 +46,9 @@ export const BACKUP_TABLES: TableSpec[] = [
   },
   { name: 'user_settings', mode: 'replace', userColumn: 'user_id', where: 'NOT secret', orderBy: 'user_id, key' },
   { name: 'activity_log', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'templates', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'template_versions', mode: 'replace', userColumn: null, parent: { table: 'templates', column: 'template_id' }, orderBy: 'template_id, version' },
+  { name: 'custom_fields', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'areas', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'projects', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'project_sections', mode: 'replace', userColumn: null, parent: { table: 'projects', column: 'project_id' }, orderBy: 'id', sequence: 'id' },
@@ -63,10 +67,16 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'progress_entries', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
   { name: 'time_entries', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'notes', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'task_field_values', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'task_id, field_id' },
+  { name: 'reviews', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  // the attachment rows; their content stays in blobs, which outlive any backup that names them (§13)
+  { name: 'attachments', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
 ];
 
 // notifications and deliveries are a log the planner remakes; push subscriptions belong to a device's browser (it subscribes again)
-export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups', 'notifications', 'deliveries', 'push_subscriptions'];
+// blobs: attachment content, stored once by its SHA-256 and kept while any snapshot names it (a snapshot holds the
+// rows, not the bytes, so it stays small); it goes off-site on its own (server/backup/blobs.ts)
+export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups', 'notifications', 'deliveries', 'push_subscriptions', 'blobs'];
 
 export type Row = Record<string, unknown>;
 export interface BackupData {
@@ -106,6 +116,8 @@ export async function createSnapshot(db: Db, config: Config, reason: SnapshotRea
   : Promise<{ id: number; skipped: false } | { id: number | null; skipped: true }> {
   const now = opts.now ?? new Date();
   const tables = await exportTables(db);
+  // the attachment files these rows name must outlive this snapshot (server/backup/blobs.ts)
+  await markBackedUp(db, now);
   const hashed = JSON.stringify({ schemaVersion: SCHEMA_VERSION, tables });
   const sha = createHash('sha256').update(hashed).digest();
   if (!opts.force) {

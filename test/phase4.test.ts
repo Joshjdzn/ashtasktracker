@@ -250,12 +250,12 @@ describe('important dates', () => {
 let n = 0;
 const mk = (p: Partial<Task> & { title: string }): Task => ({
   id: ++n, key: null, description: '', status: 'open', priority: 'normal', necessity: null, channel: null, parentId: null, projectId: 1, sectionId: null, areaId: null,
-  scheduledDate: null, scheduledTime: null, durationMin: null, deadlineDate: null, deadlineTime: null, availableDate: null, availableTime: null, estimateMin: null,
-  waitingFor: null, waitingSince: null, expectedBy: null, firstDueDate: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null, tags: [], people: [], checklist: [], dependsOn: [],
+  scheduledDate: null, scheduledTime: null, durationMin: null, deadlineDate: null, deadlineTime: null, availableDate: null, availableTime: null, startDate: null, endDate: null, estimateMin: null,
+  waitingFor: null, waitingSince: null, expectedBy: null, firstDueDate: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null, tags: [], people: [], checklist: [], dependsOn: [], fields: {}, attachments: [],
   rank: `m${String(n).padStart(3, '0')}`, source: 'manual', timesPostponed: 0, completedAt: null, createdAt: '2026-11-28T12:00:00Z', updatedAt: '2026-11-28T12:00:00Z', deletedAt: null, version: 1,
   ...NOT_AN_OCCURRENCE, kind: 'task', ...p,
 });
-const proj = (p: Partial<Project> = {}): Project => ({ id: 1, key: null, name: 'Move into the apartment', areaId: null, status: 'active', outcome: '', deadlineDate: null, rank: 'm', sections: [], completedAt: null, archivedAt: null, deletedAt: null, updatedAt: '2026-11-28T12:00:00Z', ...p });
+const proj = (p: Partial<Project> = {}): Project => ({ id: 1, key: null, name: 'Move into the apartment', areaId: null, status: 'active', outcome: '', startDate: null, deadlineDate: null, rank: 'm', sections: [], completedAt: null, archivedAt: null, health: null, fieldIds: [], templateId: null, templateVersion: null, attachments: [], deletedAt: null, updatedAt: '2026-11-28T12:00:00Z', ...p });
 const ctx = { today: '2026-12-01', zone: 'America/New_York', selfId: 100 };
 
 describe('projects', () => {

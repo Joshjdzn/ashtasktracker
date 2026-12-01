@@ -11,7 +11,7 @@ const str = (v: unknown) => (v == null ? null : String(v));
 const num = (v: unknown) => (v == null ? null : Number(v));
 
 export const ROUTINE_COLUMNS = `id, client_key, title, description, group_id, area_id, project_id, preset, status, priority, necessity, channel,
-  missed_policy, template, estimate_min, last_completed_at, rank, created_at, updated_at, deleted_at, version, notify, person_id, prep_for, origin_date`;
+  missed_policy, template, estimate_min, last_completed_at, rank, created_at, updated_at, deleted_at, version, notify, person_id, prep_for, origin_date, creates, template_id, carry_cap`;
 
 export function ruleRecord(r: Row): RuleVersionRecord {
   return {
@@ -39,6 +39,7 @@ export async function loadRoutines(db: Db, userId: number, where = 'true', param
     template: (typeof r.template === 'string' ? JSON.parse(r.template) : r.template) as Routine['template'], estimateMin: num(r.estimate_min),
     notify: (r.notify as Routine['notify']) ?? null,
     personId: num(r.person_id), prepFor: num(r.prep_for), originDate: str(r.origin_date),
+    creates: r.creates === 'project' ? 'project' : 'task', templateId: num(r.template_id), carryCap: num(r.carry_cap),
     rules: rules.filter((x) => Number(x.routine_id) === Number(r.id)).map(ruleRecord),
     lastCompletedAt: str(r.last_completed_at), lastOccurrence: lastOf.get(Number(r.id)) ?? null, rank: String(r.rank), createdAt: String(r.created_at), updatedAt: String(r.updated_at),
     deletedAt: str(r.deleted_at), version: Number(r.version),

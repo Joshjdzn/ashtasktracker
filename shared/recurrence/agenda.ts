@@ -53,10 +53,10 @@ export function plannedTask(r: Routine, p: Planned, zone: string): Task {
     id: `k:${String(r.id)}|${p.slot.key}`, key: null, kind: 'occurrence', title: r.title, description: r.template.description ?? '', status: 'open',
     priority: r.priority, necessity: r.necessity, channel: r.channel, parentId: null, projectId: r.projectId, sectionId: null, areaId: r.areaId,
     scheduledDate: shown?.date ?? p.slot.date, scheduledTime: shown?.time ?? null, durationMin: null, deadlineDate: p.window.deadlineDate,
-    deadlineTime: null, availableDate: null, availableTime: null, estimateMin: r.estimateMin, waitingFor: null, waitingSince: null,
+    deadlineTime: null, availableDate: null, availableTime: null, startDate: null, endDate: null, estimateMin: r.estimateMin, waitingFor: null, waitingSince: null,
     expectedBy: null, firstDueDate: null, followUpDate: null, followUpEveryDays: null, trackedMin: 0, notify: null, tags: r.template.tags ?? [],
     people: r.template.people ?? [], checklist: (r.template.checklist ?? []).map((text, i) => ({ id: `k:${String(r.id)}|${p.slot.key}|${i}`, key: null, text, done: false, rank: `m${String(i).padStart(3, '0')}` })),
-    dependsOn: [], rank: r.rank, source: 'routine', timesPostponed: 0, completedAt: null, createdAt: at, updatedAt: at, deletedAt: null, version: -1,
+    dependsOn: [], fields: {}, attachments: [], rank: r.rank, source: 'routine', timesPostponed: 0, completedAt: null, createdAt: at, updatedAt: at, deletedAt: null, version: -1,
     routineId: r.id, occurrenceKey: p.slot.key, slotLabel: p.slot.label, windowStart: p.window.start.toISOString(), windowEnd: p.window.end?.toISOString() ?? null,
     measure: s.measure, target: s.target, stretch: s.stretch, unit: s.unit, progress: 0, missedCount: 0, detached: false,
   };

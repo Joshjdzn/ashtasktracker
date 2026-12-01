@@ -3,16 +3,19 @@
 //
 //   area:Home due:<7d -is:done          is:waiting @Sam            #errands is:unscheduled
 //   project:"Move apartment" !must      scheduled:today            due:overdue
+//   field:Amount>100   field:Room=Kitchen   field:Paid=yes   -field:Supplier (no value)
 //
 // Words without a prefix search titles and descriptions, tolerating typos.
 // Unless the query says is:done / is:all, only open tasks match.
 
 import { addDays } from '../time/civil';
-import { type GroupBy, type Ref, type SortBy, type Task, PRIORITIES } from './model';
+import { type GroupBy, type Ref, type SortBy, type Task, PRIORITIES, ROLE_LABEL, TERMINAL } from './model';
+import { type CustomField, type FieldOp, compareValues, valueMatches } from '../fields';
 import { type DayContext, type Derived, attention, derive, isTerminal } from './state';
 import { textMatches } from '../search/fuzzy';
 
-export interface Clause { neg: boolean; field: string; value: string; raw: string }
+/** field: clauses also carry the comparison (`op`) and what it's compared with (`operand`) */
+export interface Clause { neg: boolean; field: string; value: string; raw: string; op?: FieldOp; operand?: string }
 export interface Query { clauses: Clause[]; words: string[]; includeDone: boolean }
 
 const FIELDS = new Set(['is', 'area', 'project', 'tag', 'person', 'due', 'scheduled', 'when', 'available', 'priority', 'necessity', 'channel', 'section']);
@@ -22,6 +25,11 @@ export const IS_VALUES = ['open', 'done', 'all', 'waiting', 'someday', 'inbox', 
 export function parseQuery(q: string): Query {
   const clauses: Clause[] = [];
   const words: string[] = [];
+  // custom fields first: field:Name, field:"Two words">=3, -field:Paid
+  q = q.replace(/(^|\s)(-?)field:(?:"([^"]+)"|([^\s<>=!~"]+))(?:(<=|>=|!=|=|<|>|~)(?:"([^"]*)"|(\S+)))?/gi, (raw, lead: string, neg: string, quoted?: string, bare?: string, op?: string, qv?: string, bv?: string) => {
+    clauses.push({ neg: neg === '-', field: 'field', value: (quoted ?? bare ?? '').trim(), raw: raw.trim(), ...(op ? { op: op as FieldOp, operand: qv ?? bv ?? '' } : {}) });
+    return lead;
+  });
   for (const m of q.matchAll(/(-?)(?:([a-z]+):(?:"([^"]*)"|(\S+))|#("[^"]+"|\S+)|@("[^"]+"|\S+)|!(\S+)|"([^"]+)"|(\S+))/gi)) {
     const neg = m[1] === '-';
     const unq = (s: string) => s.replace(/^"|"$/g, '');
@@ -41,6 +49,18 @@ export interface FilterContext extends DayContext {
   projects: Map<Ref, { name: string; areaId: Ref | null; sections: { id: Ref; name: string }[] }>;
   people: Map<Ref, { name: string }>;
   tasksById: Map<Ref, Task>;
+  /** your custom fields (for field: clauses, sorting and grouping by one) */
+  fields?: CustomField[];
+}
+
+/** A custom field by its name (case-insensitive) or its id. */
+export function fieldNamed(ctx: Pick<FilterContext, 'fields'>, nameOrId: string): CustomField | undefined {
+  const k = nameOrId.toLowerCase();
+  return ctx.fields?.find((f) => !f.deletedAt && (f.name.toLowerCase() === k || String(f.id) === nameOrId || (f.key && `k:${f.key}` === nameOrId)));
+}
+/** A task's value for a field (its values are keyed by the field's id, or its "k:" key before the server has it). */
+export function valueOf(t: Task, f: CustomField) {
+  return t.fields[String(f.id)] ?? (f.key ? t.fields[`k:${f.key}`] : undefined);
 }
 
 export function matchesQuery(t: Task, q: Query, ctx: FilterContext, d = derive(t, ctx, ctx.tasksById)): boolean {
@@ -76,6 +96,10 @@ function clauseMatches(t: Task, d: Derived, c: Clause, ctx: FilterContext): bool
     case 'due': return dateMatches(t.deadlineDate, v, ctx, d.overdue);
     case 'scheduled': return dateMatches(t.scheduledDate, v, ctx, false);
     case 'available': return dateMatches(t.availableDate, v, ctx, false);
+    case 'field': {
+      const f = fieldNamed(ctx, c.value);
+      return !!f && valueMatches(f, valueOf(t, f), c.op, c.operand);
+    }
     default: return true;
   }
 }
@@ -126,13 +150,20 @@ function dateMatches(date: string | null, v: string, ctx: DayContext, overdue: b
 
 // ── sorting and grouping (views) ──────────────────────────────────────────
 
+const byRank = (a: Task, b: Task) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
+
 export function sortTasks(tasks: Task[], sort: SortBy, ctx: FilterContext): Task[] {
+  if (sort === 'manual') return [...tasks].sort(byRank);
+  if (sort.startsWith('field:')) {
+    const f = fieldNamed(ctx, sort.slice(6));
+    return [...tasks].sort((a, b) => (f ? compareValues(f, valueOf(a, f), valueOf(b, f)) : 0) || byRank(a, b));
+  }
   const key = new Map(tasks.map((t) => {
     const d = derive(t, ctx, ctx.tasksById);
     return [t.id, { d, a: attention(t, d, ctx) }] as const;
   }));
   const time = (x: Date | null) => x?.getTime() ?? Number.MAX_SAFE_INTEGER;
-  const cmp: Record<SortBy, (a: Task, b: Task) => number> = {
+  const cmp: Record<Exclude<SortBy, 'manual' | `field:${string}`>, (a: Task, b: Task) => number> = {
     smart: (a, b) => key.get(b.id)!.a.score - key.get(a.id)!.a.score || time(key.get(a.id)!.d.deadlineAt) - time(key.get(b.id)!.d.deadlineAt) || (a.scheduledDate ?? '9').localeCompare(b.scheduledDate ?? '9'),
     due: (a, b) => time(key.get(a.id)!.d.deadlineAt) - time(key.get(b.id)!.d.deadlineAt),
     scheduled: (a, b) => (a.scheduledDate ?? '9999').localeCompare(b.scheduledDate ?? '9999') || (a.scheduledTime ?? '99').localeCompare(b.scheduledTime ?? '99'),
@@ -140,25 +171,65 @@ export function sortTasks(tasks: Task[], sort: SortBy, ctx: FilterContext): Task
     title: (a, b) => a.title.localeCompare(b.title),
     priority: (a, b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority),
   };
-  return [...tasks].sort((a, b) => cmp[sort](a, b) || (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
+  const by = cmp[sort as keyof typeof cmp];
+  return [...tasks].sort((a, b) => by(a, b) || byRank(a, b));
 }
+
+/** A task's group key and label for a grouping ("~" is the no-value group, last). One task can be in several (tags, several choices). */
+export function groupsOf(t: Task, by: GroupBy, ctx: FilterContext): { key: string; label: string }[] {
+  switch (by) {
+    case 'none': return [{ key: 'all', label: '' }];
+    case 'area': {
+      const areaId = t.areaId ?? (t.projectId != null ? ctx.projects.get(t.projectId)?.areaId ?? null : null);
+      return [{ key: String(areaId ?? '~'), label: areaId != null ? ctx.areas.get(areaId)?.name ?? 'Area' : 'No area' }];
+    }
+    case 'project': return [{ key: String(t.projectId ?? '~'), label: t.projectId != null ? ctx.projects.get(t.projectId)?.name ?? 'Project' : 'No project' }];
+    case 'section': {
+      const s = t.projectId != null && t.sectionId != null ? ctx.projects.get(t.projectId)?.sections.find((x) => String(x.id) === String(t.sectionId)) : undefined;
+      return [{ key: s ? String(s.id) : '~', label: s?.name ?? 'No section' }];
+    }
+    case 'day': return [{ key: t.scheduledDate ?? t.deadlineDate ?? '~', label: t.scheduledDate ?? t.deadlineDate ?? 'No date' }];
+    case 'priority': return [{ key: String(PRIORITIES.indexOf(t.priority)), label: t.priority[0]!.toUpperCase() + t.priority.slice(1) }];
+    case 'status': return [{ key: boardStatus(t), label: STATUS_GROUP[boardStatus(t)] }];
+    case 'tag': return (t.tags.length ? t.tags : ['~']).map((tag) => ({ key: tag.toLowerCase(), label: tag === '~' ? 'No tag' : `#${tag}` }));
+    case 'person': {
+      // who it's with: the person it's delegated to or owed by first, else anyone named on it
+      const p = t.people.find((x) => (x.role === 'responsible' || x.role === 'waiting_on') && x.personId !== ctx.selfId) ?? t.people.find((x) => x.personId !== ctx.selfId);
+      return [{ key: p ? String(p.personId) : '~', label: p ? `${ctx.people.get(p.personId)?.name ?? 'Someone'}` : 'Just you' }];
+    }
+    default: {
+      const f = fieldNamed(ctx, by.slice(6));
+      if (!f) return [{ key: '~', label: 'No value' }];
+      const v = valueOf(t, f);
+      if (v === undefined) return [{ key: '~', label: `No ${f.name}` }];
+      if (f.type === 'select') return [{ key: String(v), label: f.options.choices?.find((c) => c.id === v)?.label ?? 'Removed choice' }];
+      if (f.type === 'multi_select') return (v as string[]).map((id) => ({ key: id, label: f.options.choices?.find((c) => c.id === id)?.label ?? 'Removed choice' }));
+      if (f.type === 'checkbox') return [{ key: v ? 'yes' : 'no', label: v ? 'Yes' : 'No' }];
+      return [{ key: String(v), label: String(v) }];
+    }
+  }
+}
+
+/** The Board's status columns: what a status reads as on a board. */
+export const STATUS_GROUP = { todo: 'To do', doing: 'Doing', waiting: 'Waiting', done: 'Done' } as const;
+export type StatusGroup = keyof typeof STATUS_GROUP;
+export function boardStatus(t: Task): StatusGroup {
+  if (TERMINAL.has(t.status)) return 'done';
+  if (t.status === 'in_progress') return 'doing';
+  if (t.status === 'waiting' || t.people.some((p) => p.role === 'responsible' || p.role === 'waiting_on')) return 'waiting';
+  return 'todo';
+}
+/** Who's who on a task, for a person column's caption */
+export const roleWord = (r: keyof typeof ROLE_LABEL) => ROLE_LABEL[r];
 
 export function groupTasks(tasks: Task[], by: GroupBy, ctx: FilterContext): { key: string; label: string; tasks: Task[] }[] {
   if (by === 'none') return [{ key: 'all', label: '', tasks }];
   const groups = new Map<string, { key: string; label: string; tasks: Task[] }>();
-  const add = (key: string, label: string, t: Task) => {
-    if (!groups.has(key)) groups.set(key, { key, label, tasks: [] });
-    groups.get(key)!.tasks.push(t);
-  };
   for (const t of tasks) {
-    if (by === 'area') {
-      const areaId = t.areaId ?? (t.projectId != null ? ctx.projects.get(t.projectId)?.areaId ?? null : null);
-      add(String(areaId ?? '~'), areaId != null ? ctx.areas.get(areaId)?.name ?? 'Area' : 'No area', t);
-    } else if (by === 'project') add(String(t.projectId ?? '~'), t.projectId != null ? ctx.projects.get(t.projectId)?.name ?? 'Project' : 'No project', t);
-    else if (by === 'day') add(t.scheduledDate ?? t.deadlineDate ?? '~', t.scheduledDate ?? t.deadlineDate ?? 'No date', t);
-    else if (by === 'priority') add(String(PRIORITIES.indexOf(t.priority)), t.priority[0]!.toUpperCase() + t.priority.slice(1), t);
-    else if (by === 'status') add(t.status, t.status.replace('_', ' '), t);
-    else if (by === 'tag') for (const tag of t.tags.length ? t.tags : ['~']) add(tag.toLowerCase(), tag === '~' ? 'No tag' : `#${tag}`, t);
+    for (const g of groupsOf(t, by, ctx)) {
+      if (!groups.has(g.key)) groups.set(g.key, { ...g, tasks: [] });
+      groups.get(g.key)!.tasks.push(t);
+    }
   }
   return [...groups.values()].sort((a, b) => (a.key === '~' ? 1 : b.key === '~' ? -1 : a.key.localeCompare(b.key, undefined, { numeric: true })));
 }

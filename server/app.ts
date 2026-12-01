@@ -27,6 +27,7 @@ import { registerMe } from './routes/me';
 import { registerTokens } from './routes/tokens';
 import { registerBackups } from './routes/backups';
 import { registerData } from './routes/data';
+import { registerAttachments } from './routes/attachments';
 import { registerNotify } from './routes/notify';
 
 export interface AppCtx {
@@ -82,6 +83,11 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
 
   app.addHook('onSend', async (req, reply, payload) => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) reply.header(k, v);
+    // an attachment is served sandboxed: whatever it is, it can't run scripts, load anything or be framed
+    if (reply.hasHeader('x-attachment')) {
+      reply.header('content-security-policy', "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      reply.removeHeader('x-attachment');
+    }
     if (config.production) reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
     if (req.url.startsWith('/api/') && !reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
     return payload;
@@ -138,6 +144,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
   registerTokens(app, ctx);
   registerBackups(app, ctx);
   registerData(app, ctx);
+  registerAttachments(app, ctx);
   registerNotify(app, ctx);
 
   // the built client (production); in development Vite serves it and proxies /api here

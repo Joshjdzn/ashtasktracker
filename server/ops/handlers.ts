@@ -5,12 +5,13 @@
 import type { Db } from '../db/db';
 import { badRequest, HttpError } from '../http';
 import type { Conflict, Op, OpResult } from '../../shared/ops';
-import { type Ref, type Task, type TaskChanges, TERMINAL } from '../../shared/tasks/model';
+import { type Ref, type Task, type TaskChanges, TERMINAL, type ViewOptions } from '../../shared/tasks/model';
 import { DEFAULT_NAV } from '../../shared/tasks/model';
+import { type CustomField, type FieldValue, checkValue } from '../../shared/fields';
 import { rankBetween } from '../../shared/rank';
 import { type Actor, type Fields, record, sameValue } from '../activity/record';
 import { recordCreated, undoBatch, writeWithHistory } from '../activity/undo';
-import { loadAreas, loadNav, loadNotes, loadPeople, loadProjects, loadSettings, loadTask, loadTasks, loadViews, resolveChecklist, resolveRef, resolveSection } from '../tasks/load';
+import { loadAreas, loadFields, loadNav, loadNotes, loadPeople, loadProjects, loadSettings, loadTask, loadTasks, loadTemplates, loadViews, resolveChecklist, resolveRef, resolveSection } from '../tasks/load';
 import { SPECS, resolveInstants } from '../tasks/specs';
 import { loadGroups, loadPauses, loadRoutines } from '../routines/load';
 import { logReply } from '../people/notes';
@@ -25,7 +26,7 @@ const COLUMN: Partial<Record<keyof TaskChanges, string>> = {
   parentId: 'parent_id', projectId: 'project_id', sectionId: 'section_id', areaId: 'area_id',
   scheduledDate: 'scheduled_date', scheduledTime: 'scheduled_time', durationMin: 'duration_min',
   deadlineDate: 'deadline_date', deadlineTime: 'deadline_time', availableDate: 'available_date', availableTime: 'available_time',
-  estimateMin: 'estimate_min', waitingFor: 'waiting_for', rank: 'rank',
+  estimateMin: 'estimate_min', waitingFor: 'waiting_for', rank: 'rank', startDate: 'start_date', endDate: 'end_date',
   expectedBy: 'expected_by', followUpDate: 'follow_up_date', followUpEveryDays: 'follow_up_every_days', notify: 'notify', kind: 'kind',
 };
 
@@ -49,12 +50,34 @@ async function norm(c: OpCtx, field: string, v: unknown): Promise<unknown> {
   }
 }
 
+/** A field reference ("12" or "k:<key>") as the field's id, with its definition (live fields only). */
+async function fieldDef(c: OpCtx, key: string): Promise<CustomField> {
+  const id = await resolveRef(c.db, c.userId, 'custom_fields', /^\d+$/.test(key) ? Number(key) : (key as Ref));
+  const [f] = await loadFields(c.db, c.userId, 'id = $2 AND deleted_at IS NULL', [id]);
+  if (!f) throw badRequest('That field was removed. Refresh and try again.');
+  return f;
+}
+
+/** Custom field values to set: each field resolved to its id and each value checked against its type (null clears). */
+export async function checkedFields(c: OpCtx, patch: Record<string, unknown>): Promise<Record<string, FieldValue | null>> {
+  const out: Record<string, FieldValue | null> = {};
+  for (const [key, v] of Object.entries(patch)) {
+    const f = await fieldDef(c, key);
+    if (v === null) { out[String(f.id)] = null; continue; }
+    const r = checkValue(f, v);
+    if (!r.ok) throw badRequest(r.message);
+    out[String(f.id)] = r.value;
+  }
+  return out;
+}
+
 /** Column values for a set of task changes. */
 async function columns(c: OpCtx, changes: TaskChanges, current: Task | null): Promise<Fields> {
   const out: Fields = {};
   for (const [field, value] of Object.entries(changes) as [keyof TaskChanges, unknown][]) {
     if (value === undefined) continue;
     if (field === 'tags') { out.tags = value; continue; }
+    if (field === 'fields') { out.fields = value; continue; }
     if (field === 'people') {
       const list: { personId: number; role: string }[] = [];
       for (const p of value as { personId: Ref; role: string }[]) list.push({ personId: await resolveRef(c.db, c.userId, 'people', p.personId), role: p.role });
@@ -100,7 +123,8 @@ export async function createTask(c: OpCtx, key: string, fields: TaskChanges, sou
   if (existing) return existing.id;
   if (!fields.title) throw badRequest('A task needs a title.');
   const status = fields.status ?? (hasContext(fields) ? 'open' : 'inbox');
-  const vals = await columns(c, { ...fields, status }, null);
+  const values = fields.fields ? Object.fromEntries(Object.entries(await checkedFields(c, fields.fields)).filter(([, v]) => v !== null)) : null;
+  const vals = await columns(c, { ...fields, fields: undefined, status }, null);
   const { tags, people, ...cols } = vals;
   if (!cols.rank) {
     const last = await c.db.one<{ rank: string }>(`SELECT max(rank) AS rank FROM tasks WHERE user_id = $1 AND parent_id IS NOT DISTINCT FROM $2`, [c.userId, cols.parent_id ?? null]);
@@ -114,6 +138,7 @@ export async function createTask(c: OpCtx, key: string, fields: TaskChanges, sou
   const id = row!.id;
   if (tags) await SPECS.task!.virtual!.tags!.write(c.db, id, tags, c.userId);
   if (people) await SPECS.task!.virtual!.people!.write(c.db, id, people, c.userId);
+  if (values && Object.keys(values).length) await SPECS.task!.virtual!.fields!.write(c.db, id, values, c.userId);
   await resolveInstants(c.db, id, c.userId, c.now);
   await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'task', id });
   return id;
@@ -125,8 +150,23 @@ export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, bas
   if (changes.kind !== undefined && current.kind === 'occurrence') throw badRequest('A routine’s occurrence can’t become a milestone. Keep it as a task first.');
   const apply: TaskChanges = {};
   const conflicts: Conflict[] = [];
+  // custom fields: a change names only the fields it sets, and each is checked for a conflict on its own
+  if (changes.fields) {
+    const patch = await checkedFields(c, changes.fields);
+    const seen = base.fields && typeof base.fields === 'object' ? await canonValues(c, base.fields as Record<string, unknown>) : null;
+    const merged: Record<string, FieldValue> = { ...current.fields };
+    let changedAny = false;
+    for (const [id, mine] of Object.entries(patch)) {
+      const theirs = current.fields[id] ?? null;
+      if (sameValue(theirs, mine)) continue;
+      if (seen && !sameValue(seen[id] ?? null, theirs)) { conflicts.push({ field: `fields.${id}`, mine, theirs }); continue; }
+      if (mine === null) delete merged[id]; else merged[id] = mine;
+      changedAny = true;
+    }
+    if (changedAny) apply.fields = merged;
+  }
   for (const [field, mine] of Object.entries(changes) as [keyof TaskChanges, unknown][]) {
-    if (mine === undefined) continue;
+    if (mine === undefined || field === 'fields') continue;
     const cur = await norm(c, field, (current as unknown as Record<string, unknown>)[field]);
     const want = await norm(c, field, mine);
     if (sameValue(cur, want)) continue;
@@ -161,10 +201,21 @@ export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, bas
   return { conflicts, touched };
 }
 
+/** A map of values keyed by field references, keyed by ids instead (references that no longer resolve are dropped). */
+async function canonValues(c: OpCtx, m: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(m)) {
+    const id = await resolveRef(c.db, c.userId, 'custom_fields', /^\d+$/.test(k) ? Number(k) : (k as Ref)).catch(() => null);
+    if (id !== null) out[String(id)] = v;
+  }
+  return out;
+}
+
 /** Database refusals in plain words. */
 function friendly(err: unknown): unknown {
   const e = err as { code?: string; message?: string };
   if (e?.code === '23514' && /cycle|own subtask/.test(e.message ?? '')) return badRequest('That would make a loop: a task can’t wait for (or sit under) something that waits for it.');
+  if (e?.code === '23514' && /tasks_span_check/.test(e.message ?? '')) return badRequest('The end can’t come before the start.');
   if (e?.code === '23514' || e?.code === '23503') return badRequest('That change doesn’t fit with the rest of the task.');
   return err;
 }
@@ -189,10 +240,33 @@ export type Handlers = { [K in Op['type']]: (c: OpCtx, op: Extract<Op, { type: K
 export type RoutineOpType = Extract<Op['type'], `routine.${string}` | `group.${string}` | `pause.${string}` | 'occurrence.act' | 'progress.add' | `timer.${string}` | 'time.add'>;
 /** The ops server/people/handlers.ts answers: notes, Nudge, area reviews. */
 export type PeopleOpType = Extract<Op['type'], `note.${string}` | 'task.followedUp' | 'area.reviewed'>;
+/** The ops server/projects/handlers.ts answers: custom fields, templates, the weekly review, attachments. */
+export type ToolOpType = Extract<Op['type'], `field.${string}` | `template.${string}` | 'review.save' | `attachment.${string}`>;
 
 export const taskResult = async (c: OpCtx, ids: number[]): Promise<Result> => ({ tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) });
 
-export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
+/** The custom-field references in a view's grouping, sorting or options, as ids. */
+async function viewRefs(c: OpCtx, v: { groupBy?: string; sort?: string; options?: ViewOptions }): Promise<Fields> {
+  const out: Fields = {};
+  const field = async (k: string) => `field:${await resolveRef(c.db, c.userId, 'custom_fields', /^\d+$/.test(k) ? Number(k) : (k as Ref))}`;
+  if (v.groupBy !== undefined) out.group_by = v.groupBy.startsWith('field:') ? await field(v.groupBy.slice(6)) : v.groupBy;
+  if (v.sort !== undefined) out.sort = v.sort.startsWith('field:') ? await field(v.sort.slice(6)) : v.sort;
+  if (v.options !== undefined) {
+    const cardFields: number[] = [];
+    for (const r of v.options.cardFields ?? []) cardFields.push(await resolveRef(c.db, c.userId, 'custom_fields', r));
+    out.options = JSON.stringify({ ...v.options, ...(v.options.cardFields ? { cardFields } : {}) });
+  }
+  return out;
+}
+
+/** A project's custom field references, as ids. */
+async function fieldIds(c: OpCtx, refs: Ref[]): Promise<number[]> {
+  const out: number[] = [];
+  for (const r of refs) { const id = await resolveRef(c.db, c.userId, 'custom_fields', r); if (!out.includes(id)) out.push(id); }
+  return out;
+}
+
+export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType | ToolOpType> = {
   async 'task.create'(c, op) {
     const id = await createTask(c, op.key, op.fields, 'quick_add');
     return taskResult(c, [id]);
@@ -223,6 +297,17 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
       conflicts.push(...r.conflicts.map((x) => ({ ...x, field: `${String(ref)}.${x.field}` })));
     }
     return { ...(await taskResult(c, touched)), conflicts: conflicts.length ? conflicts : undefined };
+  },
+  async 'task.updateEach'(c, op) {
+    const touched: number[] = [];
+    const conflicts: Conflict[] = [];
+    for (const item of op.items) {
+      const id = await resolveRef(c.db, c.userId, 'tasks', item.ref);
+      const r = await updateTask(c, id, item.changes, item.base);
+      touched.push(...r.touched);
+      conflicts.push(...r.conflicts.map((x) => ({ ...x, field: `${String(item.ref)}.${x.field}` })));
+    }
+    return { ...(await taskResult(c, [...new Set(touched)])), conflicts: conflicts.length ? conflicts : undefined };
   },
   async 'task.delete'(c, op) {
     const ids: number[] = [];
@@ -299,8 +384,9 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
       const areaId = op.fields.areaId ? await resolveRef(c.db, c.userId, 'areas', op.fields.areaId) : null;
       const last = await c.db.one<{ rank: string | null }>(`SELECT max(rank) AS rank FROM projects WHERE user_id = $1`, [c.userId]);
       row = await c.db.one<{ id: number }>(
-        `INSERT INTO projects (user_id, client_key, name, area_id, outcome, deadline_date, status, rank) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [c.userId, op.key, op.fields.name, areaId, op.fields.outcome ?? '', op.fields.deadlineDate ?? null, op.fields.status ?? 'active', op.fields.rank ?? rankBetween(last?.rank ?? null, null)]);
+        `INSERT INTO projects (user_id, client_key, name, area_id, outcome, start_date, deadline_date, status, rank, health, fields) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+        [c.userId, op.key, op.fields.name, areaId, op.fields.outcome ?? '', op.fields.startDate ?? null, op.fields.deadlineDate ?? null, op.fields.status ?? 'active',
+          op.fields.rank ?? rankBetween(last?.rank ?? null, null), op.fields.health ? JSON.stringify(op.fields.health) : null, JSON.stringify(await fieldIds(c, op.fields.fieldIds ?? []))]);
       await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'project', id: row!.id });
     }
     return { projects: await loadProjects(c.db, c.userId, 'id = $2', [row!.id]) };
@@ -316,12 +402,26 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
       if (k in op.base && !sameValue(op.base[k], theirs)) { conflicts.push({ field: `project.${k}`, mine, theirs }); continue; }
       if (k === 'areaId') values.area_id = mine == null ? null : await resolveRef(c.db, c.userId, 'areas', mine as Ref);
       else if (k === 'deadlineDate') values.deadline_date = mine;
+      else if (k === 'startDate') values.start_date = mine;
+      else if (k === 'health') values.health = mine;
+      else if (k === 'fieldIds') values.fields = await fieldIds(c, mine as Ref[]);
       else if (k === 'status') { values.status = mine; values.completed_at = mine === 'done' ? c.now.toISOString() : null; }
       else if (k === 'archived') { if (!!cur?.archivedAt !== mine) values.archived_at = mine ? c.now.toISOString() : null; }
       else values[k] = mine;
     }
-    if (Object.keys(values).length) await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'project', id, values });
-    return { projects: await loadProjects(c.db, c.userId, 'id = $2', [id]), conflicts: conflicts.length ? conflicts : undefined };
+    const tasks: number[] = [];
+    if (Object.keys(values).length) {
+      await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'project', id, values });
+      // a recurring project finished: its occurrence is done too, in the same step
+      if (values.status === 'done') {
+        const occ = await c.db.query<{ id: number }>(`SELECT id FROM tasks WHERE user_id = $1 AND spawned_project_id = $2 AND completed_at IS NULL AND deleted_at IS NULL`, [c.userId, id]);
+        for (const o of occ) {
+          await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'task', id: o.id, action: 'completed', values: { status: 'done', completed_at: c.now.toISOString() } });
+          tasks.push(o.id);
+        }
+      }
+    }
+    return { projects: await loadProjects(c.db, c.userId, 'id = $2', [id]), ...(tasks.length ? await taskResult(c, tasks) : {}), conflicts: conflicts.length ? conflicts : undefined };
   },
   async 'project.delete'(c, op) {
     const id = await resolveRef(c.db, c.userId, 'projects', op.ref);
@@ -386,8 +486,9 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
     let row = await c.db.one<{ id: number }>(`SELECT id FROM people WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
     if (!row) {
       row = await c.db.one<{ id: number }>(
-        `INSERT INTO people (user_id, client_key, name, relationship, preferred_channel, category, notes, keep_in_touch_days) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [c.userId, op.key, op.fields.name ?? 'Someone', op.fields.relationship ?? '', op.fields.preferredChannel ?? null, op.fields.category ?? null, op.fields.about ?? '', op.fields.keepInTouchDays ?? null]);
+        `INSERT INTO people (user_id, client_key, name, relationship, preferred_channel, category, notes, keep_in_touch_days, contacts) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+        [c.userId, op.key, op.fields.name ?? 'Someone', op.fields.relationship ?? '', op.fields.preferredChannel ?? null, op.fields.category ?? null, op.fields.about ?? '', op.fields.keepInTouchDays ?? null,
+          JSON.stringify(op.fields.contacts ?? [])]);
       await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'person', id: row!.id });
     }
     return { people: await loadPeople(c.db, c.userId, 'id = $2', [row!.id]) };
@@ -401,6 +502,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
     if (op.changes.category !== undefined) values.category = op.changes.category;
     if (op.changes.about !== undefined) values.notes = op.changes.about;
     if (op.changes.keepInTouchDays !== undefined) values.keep_in_touch_days = op.changes.keepInTouchDays;
+    if (op.changes.contacts !== undefined) values.contacts = op.changes.contacts;
     if (op.changes.archived !== undefined) values.archived_at = op.changes.archived ? c.now.toISOString() : null;
     if (values.archived_at !== undefined && (await c.db.one<{ self: boolean }>(`SELECT is_self AS self FROM people WHERE id = $1`, [id]))?.self) throw badRequest('You can’t archive yourself.');
     await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'person', id, values });
@@ -410,17 +512,22 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
     let row = await c.db.one<{ id: number }>(`SELECT id FROM saved_views WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
     if (!row) {
       const last = await c.db.one<{ rank: string | null }>(`SELECT max(rank) AS rank FROM saved_views WHERE user_id = $1`, [c.userId]);
+      const refs = await viewRefs(c, { groupBy: op.fields.groupBy ?? 'none', sort: op.fields.sort ?? 'smart', options: op.fields.options ?? {} });
+      const projectId = op.fields.projectId ? await resolveRef(c.db, c.userId, 'projects', op.fields.projectId) : null;
       row = await c.db.one<{ id: number }>(
-        `INSERT INTO saved_views (user_id, client_key, name, query, group_by, sort, pinned, rank) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [c.userId, op.key, op.fields.name ?? 'View', op.fields.query ?? '', op.fields.groupBy ?? 'none', op.fields.sort ?? 'smart', op.fields.pinned ?? true, op.fields.rank ?? rankBetween(last?.rank ?? null, null)]);
+        `INSERT INTO saved_views (user_id, client_key, name, query, group_by, sort, pinned, rank, layout, project_id, options) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+        [c.userId, op.key, op.fields.name ?? 'View', op.fields.query ?? '', refs.group_by, refs.sort, op.fields.pinned ?? !projectId, op.fields.rank ?? rankBetween(last?.rank ?? null, null),
+          op.fields.layout ?? 'list', projectId, refs.options]);
       await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'view', id: row!.id });
     }
     return { views: await loadViews(c.db, c.userId, 'id = $2', [row!.id]) };
   },
   async 'view.update'(c, op) {
     const id = await resolveRef(c.db, c.userId, 'saved_views', op.ref);
-    const { groupBy, ...rest } = op.changes;
-    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'view', id, values: { ...rest, ...(groupBy ? { group_by: groupBy } : {}) } });
+    const { groupBy, sort, options, projectId, ...rest } = op.changes;
+    const values: Fields = { ...rest, ...(await viewRefs(c, { groupBy, sort, options })) };
+    if (projectId !== undefined) values.project_id = projectId === null ? null : await resolveRef(c.db, c.userId, 'projects', projectId);
+    await writeWithHistory(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, at: c.now, entity: 'view', id, values });
     return { views: await loadViews(c.db, c.userId, 'id = $2', [id]) };
   },
   async 'view.delete'(c, op) {
@@ -455,7 +562,10 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
       ? (await c.db.query<{ task_id: number }>(`SELECT DISTINCT task_id FROM checklist_items WHERE id = ANY($1::bigint[])`, [ids('checklist_item')])).map((x) => Number(x.task_id)) : [];
     const progressTasks = ids('progress_entry').length
       ? (await c.db.query<{ task_id: number }>(`SELECT DISTINCT task_id FROM progress_entries WHERE id = ANY($1::bigint[])`, [ids('progress_entry')])).map((x) => Number(x.task_id)) : [];
-    const taskIds = [...new Set([...ids('task'), ...checklistTasks, ...progressTasks])];
+    const files = ids('attachment').length
+      ? await c.db.query<{ task_id: number | null; project_id: number | null }>(`SELECT task_id, project_id FROM attachments WHERE id = ANY($1::bigint[]) AND user_id = $2`, [ids('attachment'), c.userId]) : [];
+    const taskIds = [...new Set([...ids('task'), ...checklistTasks, ...progressTasks, ...files.filter((f) => f.task_id != null).map((f) => Number(f.task_id))])];
+    const projectIds = [...new Set([...ids('project'), ...files.filter((f) => f.project_id != null).map((f) => Number(f.project_id))])];
     const ruleRoutines = ids('routine_rule').length
       ? (await c.db.query<{ routine_id: number }>(`SELECT DISTINCT routine_id FROM routine_rules WHERE id = ANY($1::bigint[])`, [ids('routine_rule')])).map((x) => Number(x.routine_id)) : [];
     const routineIds = [...new Set([...ids('routine'), ...ruleRoutines])];
@@ -465,10 +575,12 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
       pauses: ids('pause').length ? await loadPauses(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('pause')]) : undefined,
       undo: { undone: r.undone, skipped: r.skipped },
       tasks: taskIds.length ? await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [taskIds]) : undefined,
-      projects: ids('project').length ? await loadProjects(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('project')]) : undefined,
+      projects: projectIds.length ? await loadProjects(c.db, c.userId, 'id = ANY($2::bigint[])', [projectIds]) : undefined,
       areas: ids('area').length ? await loadAreas(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('area')]) : undefined,
       people: ids('person').length ? await loadPeople(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('person')]) : undefined,
       views: ids('view').length ? await loadViews(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('view')]) : undefined,
+      fields: ids('custom_field').length ? await loadFields(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('custom_field')]) : undefined,
+      templates: ids('template').length ? await loadTemplates(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('template')]) : undefined,
     };
   },
 };

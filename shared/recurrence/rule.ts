@@ -23,17 +23,29 @@ export type Measure = (typeof MEASURES)[number];
  *   carry_each  carry each forward: every one stays open until done (payments)
  *   shift       shift the schedule: it stays open, nothing new opens meanwhile,
  *               and the next is counted from when you actually did it
+ *   ask         it stays open, and you're asked what to do with it: keep it,
+ *               skip it, or move it (a recurring project: keep going, finish
+ *               it, or archive it). Nothing happens until you answer.
  */
-export const POLICIES = ['expire', 'carry_one', 'carry_each', 'shift'] as const;
+export const POLICIES = ['expire', 'carry_one', 'carry_each', 'shift', 'ask'] as const;
 export type Policy = (typeof POLICIES)[number];
 export const POLICY_LABEL: Record<Policy, string> = {
-  expire: 'Expire', carry_one: 'Keep the latest', carry_each: 'Carry each forward', shift: 'Shift the schedule',
+  expire: 'Expire', carry_one: 'Keep the latest', carry_each: 'Carry each forward', shift: 'Shift the schedule', ask: 'Ask me',
 };
 export const POLICY_HELP: Record<Policy, string> = {
   expire: 'If it isn’t done in its window, it’s recorded as missed and drops off. Nothing piles up.',
   carry_one: 'It stays until done, but only the latest one: when the next is due, the older one is recorded as missed.',
   carry_each: 'Each one stays until it’s done, side by side (like bills).',
   shift: 'It stays until done, and the next one is counted from when you did it.',
+  ask: 'It stays until you decide: when its window closes undone, you’re asked whether to keep it, skip it or move it.',
+};
+/** A recurring project: what each policy does with an unfinished one (keep the latest doesn't apply: projects aren't merged). */
+export const PROJECT_POLICIES = ['ask', 'carry_each', 'shift', 'expire'] as const satisfies readonly Policy[];
+export const PROJECT_POLICY_HELP: Record<(typeof PROJECT_POLICIES)[number], string> = {
+  ask: 'When its period ends unfinished, you’re asked: keep going, mark it done, or archive it. The next one is made on schedule.',
+  carry_each: 'An unfinished one stays open beside the next. Past the limit you set, you’re asked what to do.',
+  shift: 'The next one isn’t made until this one is done; then the schedule counts from that day.',
+  expire: 'When its period ends unfinished, it’s archived: kept whole, out of your lists, and restorable.',
 };
 
 /** 'MO', or with an ordinal for monthly and yearly rules: '2TU' (2nd Tuesday), '-1FR' (last Friday). */

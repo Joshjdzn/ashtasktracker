@@ -34,7 +34,8 @@ export interface EntitySpec {
   /** SQL that limits the row to the user's own ($2 = user id) */
   owner: string;
   label: string;
-  fields: Record<string, { read: string; label: string }>;
+  /** json: a jsonb column (values are written as JSON text, so an array stays an array) */
+  fields: Record<string, { read: string; label: string; json?: boolean }>;
   virtual?: Record<string, VirtualField>;
   /** fields that are reverted together or not at all */
   linked?: string[][];
@@ -88,7 +89,8 @@ export async function writeWithHistory(db: Db, o: {
   const cols = Object.keys(o.values).filter((k) => k in spec.fields);
   if (cols.length || o.extraSql) {
     const sets = [...cols.map((c, i) => `${c} = $${i + 3}`), ...(o.extraSql ? [o.extraSql] : [])].join(', ');
-    await db.query(`UPDATE ${spec.table} SET ${sets} WHERE id = $1 AND ${spec.owner}`, [o.id, o.userId, ...cols.map((c) => o.values[c])]);
+    const param = (c: string) => { const v = o.values[c]; return spec.fields[c]!.json && v != null && typeof v !== 'string' ? JSON.stringify(v) : v; };
+    await db.query(`UPDATE ${spec.table} SET ${sets} WHERE id = $1 AND ${spec.owner}`, [o.id, o.userId, ...cols.map(param)]);
   }
   for (const [name, v] of Object.entries(spec.virtual ?? {})) if (name in o.values) await v.write(db, o.id, o.values[name], o.userId);
   await spec.afterWrite?.(db, o.id, o.userId, o.at);

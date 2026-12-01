@@ -7,6 +7,8 @@ import { z } from 'zod';
 import { isRealDate, isWallTime } from '../time/civil';
 import type { Measure, Policy, RuleSpec } from '../recurrence/rule';
 import { type ItemNotify, ItemNotifySchema } from '../notify';
+import type { CustomField, FieldValue, FieldValues } from '../fields';
+import type { Template } from '../templates/model';
 
 export const STATUSES = ['inbox', 'open', 'in_progress', 'waiting', 'someday', 'done', 'skipped', 'canceled', 'missed'] as const;
 export type Status = (typeof STATUSES)[number];
@@ -36,6 +38,8 @@ export const isLocalRef = (r: Ref | string | null | undefined): r is `k:${string
 
 export interface ChecklistItem { id: Ref; key: string | null; text: string; done: boolean; rank: string }
 export interface TaskPerson { personId: Ref; role: Role }
+/** A file on a task or a project: its content is fetched (signed in) from /api/attachments/:id */
+export interface Attachment { id: Ref; key: string | null; name: string; mime: string; size: number; createdAt: string }
 
 export interface Task {
   id: Ref;
@@ -60,6 +64,9 @@ export interface Task {
   deadlineTime: string | null;
   availableDate: string | null;
   availableTime: string | null;
+  /** an optional span of work (the Timeline's bar): from start to end, either or both */
+  startDate: string | null;
+  endDate: string | null;
   estimateMin: number | null;
   waitingFor: string | null;
   /** when it started waiting on someone (delegated, or owed to you) */
@@ -79,6 +86,9 @@ export interface Task {
   people: TaskPerson[];
   checklist: ChecklistItem[];
   dependsOn: Ref[];
+  /** custom field values, by field id */
+  fields: FieldValues;
+  attachments: Attachment[];
   rank: string;
   source: string;
   timesPostponed: number;
@@ -105,12 +115,16 @@ export interface Task {
   missedCount: number;
   /** edited on its own, so schedule changes leave it alone */
   detached: boolean;
+  /** a recurring project's occurrence: the project it made */
+  spawnedProjectId: Ref | null;
+  /** an *ask* routine's question about it was answered (keep it open) */
+  decidedAt: string | null;
 }
 
 /** The occurrence fields of an ordinary task. */
 export const NOT_AN_OCCURRENCE = {
   kind: 'task', routineId: null, occurrenceKey: null, slotLabel: null, windowStart: null, windowEnd: null,
-  measure: 'check', target: null, stretch: null, unit: null, progress: 0, missedCount: 0, detached: false,
+  measure: 'check', target: null, stretch: null, unit: null, progress: 0, missedCount: 0, detached: false, spawnedProjectId: null, decidedAt: null,
 } as const satisfies Partial<Task>;
 
 export interface Area {
@@ -122,19 +136,58 @@ export interface Area {
   archivedAt: string | null; deletedAt: string | null; updatedAt: string;
 }
 export const PROJECT_STATUSES = ['planning', 'active', 'on_hold', 'done'] as const;
+export const ATTENTION_RULES = ['overdue', 'milestone', 'at_risk', 'stalled', 'no_next'] as const;
+export type AttentionRuleName = (typeof ATTENTION_RULES)[number];
+/** When a project needs attention: stalled after N quiet days; at risk N days before its deadline with more than this share open. */
+export const HealthSchema = z.object({
+  stallDays: z.number().int().min(1).max(365),
+  riskDays: z.number().int().min(1).max(90),
+  riskShare: z.number().min(0.05).max(1),
+});
+export type ProjectHealth = z.infer<typeof HealthSchema>;
+/** A project's own thresholds (each optional), and rules switched off for it */
+export const HealthOverridesSchema = HealthSchema.partial().extend({ off: z.array(z.enum(ATTENTION_RULES)).max(5).optional() });
+export type HealthOverrides = z.infer<typeof HealthOverridesSchema>;
 export interface Project {
   id: Ref; key: string | null; name: string; areaId: Ref | null; status: (typeof PROJECT_STATUSES)[number] | 'archived'; outcome: string;
-  deadlineDate: string | null; rank: string; sections: Section[]; completedAt: string | null;
+  startDate: string | null; deadlineDate: string | null; rank: string; sections: Section[]; completedAt: string | null;
   /** archived: out of active lists (with its tasks), kept whole; restoring clears it */
   archivedAt: string | null;
+  /** its own attention thresholds (null: yours) */
+  health: HealthOverrides | null;
+  /** the custom fields its views show */
+  fieldIds: Ref[];
+  /** made from a template: which, and which version (never changed afterwards) */
+  templateId: Ref | null; templateVersion: number | null;
+  attachments: Attachment[];
   deletedAt: string | null; updatedAt: string;
 }
 export interface Section { id: Ref; key: string | null; name: string; rank: string }
 export const PERSON_CATEGORIES = ['family', 'friend', 'work', 'contractor', 'service', 'other'] as const;
 export type PersonCategory = (typeof PERSON_CATEGORIES)[number];
 export const CATEGORY_LABEL: Record<PersonCategory, string> = { family: 'Family', friend: 'Friends', work: 'Work', contractor: 'Contractors', service: 'Services', other: 'Other' };
+export const CONTACT_KINDS = ['phone', 'email', 'link', 'handle'] as const;
+export type ContactKind = (typeof CONTACT_KINDS)[number];
+export const CONTACT_KIND_LABEL: Record<ContactKind, string> = { phone: 'Phone', email: 'Email', link: 'Link', handle: 'Handle' };
+/** A way to reach someone: a phone (for calls, texts, WhatsApp), an email, a link, a handle (Discord, Instagram) */
+export interface Contact { kind: ContactKind; value: string; label: string }
+export const ContactSchema = z.object({
+  kind: z.enum(CONTACT_KINDS),
+  value: z.string().trim().min(1, 'Add the number, address or link.').max(300),
+  label: z.string().trim().max(40).default(''),
+}).superRefine((c, ctx) => {
+  if (c.kind === 'phone' && !/^\+?[0-9 ()./-]{4,30}$/.test(c.value)) ctx.addIssue({ code: 'custom', message: 'Use digits for a phone number (a + in front for another country).', path: ['value'] });
+  if (c.kind === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.value)) ctx.addIssue({ code: 'custom', message: 'That doesn’t look like an email address.', path: ['value'] });
+  if (c.kind === 'link') {
+    let ok = false;
+    try { const u = new URL(c.value); ok = u.protocol === 'https:' || u.protocol === 'http:'; } catch { ok = false; }
+    if (!ok) ctx.addIssue({ code: 'custom', message: 'Use a web link (https://…).', path: ['value'] });
+  }
+});
 export interface Person {
   id: Ref; key: string | null; name: string; isSelf: boolean; relationship: string; preferredChannel: Channel | null;
+  /** phones, emails, links and handles, each with a label */
+  contacts: Contact[];
   /** optional: family, friends, work, contractors, services */
   category: PersonCategory | null;
   /** a few lines about them (not the dated log: that's notes) */
@@ -167,6 +220,10 @@ export interface Routine {
   id: Ref; key: string | null; title: string; description: string; groupId: Ref | null; areaId: Ref | null; projectId: Ref | null;
   preset: Preset; status: 'active' | 'ended'; priority: Priority; necessity: Necessity; channel: Channel | null; missedPolicy: Policy;
   template: RoutineTemplate; estimateMin: number | null; rules: RuleVersionRecord[]; lastCompletedAt: string | null;
+  /** what each occurrence is: a task, or a whole project from a template */
+  creates: 'task' | 'project'; templateId: Ref | null;
+  /** carry each forward: past this many open, you're asked what to do */
+  carryCap: number | null;
   /** its own reminders (null: your defaults) */
   notify: ItemNotify | null;
   /** an important date of someone's (a birthday, an anniversary) */
@@ -188,11 +245,26 @@ export interface RoutinePause {
 export const OPEN_ENDED = '9999-12-31';
 export interface RunningTimer { id: number; taskId: Ref; startedAt: string }
 
-export interface SavedView { id: Ref; key: string | null; name: string; query: string; groupBy: GroupBy; sort: SortBy; pinned: boolean; rank: string; deletedAt: string | null; updatedAt: string }
-export const GROUP_BYS = ['none', 'area', 'project', 'day', 'priority', 'status', 'tag'] as const;
-export type GroupBy = (typeof GROUP_BYS)[number];
-export const SORT_BYS = ['smart', 'due', 'scheduled', 'created', 'title', 'priority'] as const;
-export type SortBy = (typeof SORT_BYS)[number];
+export const LAYOUTS = ['list', 'board', 'timeline'] as const;
+export type Layout = (typeof LAYOUTS)[number];
+export const ZOOMS = ['day', 'week', 'month'] as const;
+export type Zoom = (typeof ZOOMS)[number];
+/** A view's own settings: the fields shown on cards and rows, the Timeline's zoom, finished tasks shown or not */
+export interface ViewOptions { cardFields?: Ref[]; zoom?: Zoom; showDone?: boolean }
+export interface SavedView {
+  id: Ref; key: string | null; name: string; query: string; groupBy: GroupBy; sort: SortBy; pinned: boolean; rank: string;
+  layout: Layout;
+  /** a project's own view (a board of its tasks), or null for one across everything */
+  projectId: Ref | null;
+  options: ViewOptions;
+  deletedAt: string | null; updatedAt: string;
+}
+export const GROUP_BYS = ['none', 'area', 'project', 'day', 'priority', 'status', 'tag', 'section', 'person'] as const;
+/** a fixed grouping, or a custom field's ("field:12") */
+export type GroupBy = (typeof GROUP_BYS)[number] | `field:${string}`;
+export const SORT_BYS = ['smart', 'due', 'scheduled', 'created', 'title', 'priority', 'manual'] as const;
+export type SortBy = (typeof SORT_BYS)[number] | `field:${string}`;
+export const isFieldKey = (s: string): s is `field:${string}` => s.startsWith('field:');
 
 /** Navigation: the order of sidebar items, hidden ones, and which four sit in the phone tab bar. */
 export interface NavPrefs { order: string[]; hidden: string[]; tabs: string[] }
@@ -207,8 +279,21 @@ export const DEFAULT_OVERVIEW: OverviewPrefs = { order: [...OVERVIEW_WIDGETS], h
 /** Up to three tasks you picked for a day (in the end-of-day review, for tomorrow). */
 export interface Priorities { date: string; refs: Ref[] }
 /** The small settings that travel with your data. `reviewedOn`: the last day you finished the end-of-day review. */
-export interface SyncedSettings { overview: OverviewPrefs | null; priorities: Priorities | null; reviewedOn: string | null }
-export const NO_SETTINGS: SyncedSettings = { overview: null, priorities: null, reviewedOn: null };
+export interface SyncedSettings { overview: OverviewPrefs | null; priorities: Priorities | null; reviewedOn: string | null; projectHealth: ProjectHealth | null }
+export const NO_SETTINGS: SyncedSettings = { overview: null, priorities: null, reviewedOn: null, projectHealth: null };
+
+/** The weekly review in progress (or done): where you are, and what you picked. */
+export interface ReviewProgress {
+  /** steps you've been through */
+  seen?: string[];
+  /** next week's priorities */
+  priorities?: Ref[];
+  /** "anything on your mind" lines you added */
+  captured?: number;
+}
+export interface Review {
+  id: Ref; kind: 'weekly'; periodStart: string; step: string; progress: ReviewProgress; startedAt: string; completedAt: string | null; updatedAt: string;
+}
 
 /** Everything a device keeps: sync's answer. */
 export interface WorkingSet {
@@ -224,6 +309,10 @@ export interface WorkingSet {
   notes: Note[];
   tags: string[];
   views: SavedView[];
+  /** your custom fields, templates, and recent weekly reviews */
+  fields: CustomField[];
+  templates: Template[];
+  reviews: Review[];
   nav: NavPrefs;
   /** pass back as `since` for the next delta; `epoch` changes when a restore makes deltas meaningless */
   cursor: string;
@@ -255,6 +344,8 @@ export const TaskFields = z.object({
   deadlineTime: time,
   availableDate: date,
   availableTime: time,
+  startDate: date,
+  endDate: date,
   estimateMin: z.number().int().min(0).max(10000).nullable(),
   waitingFor: z.string().trim().max(200).nullable(),
   expectedBy: date,
@@ -265,7 +356,11 @@ export const TaskFields = z.object({
   kind: z.enum(['task', 'milestone']),
   tags: z.array(z.string().trim().min(1).max(60)).max(30),
   people: z.array(z.object({ personId: ref, role: z.enum(ROLES) })).max(30),
+  /** custom field values to set (null clears one); fields not named are left as they are */
+  fields: z.record(z.string().regex(/^(\d+|k:[0-9a-f-]{36})$/), z.union([z.string().max(2000), z.number(), z.boolean(), z.array(z.string().max(12)).max(50), z.null()])),
   rank: z.string().min(1).max(64),
-}).partial();
+}).partial().superRefine((f, ctx) => {
+  if (f.startDate && f.endDate && f.endDate < f.startDate) ctx.addIssue({ code: 'custom', message: 'The end can’t come before the start.', path: ['endDate'] });
+});
 export type TaskChanges = z.infer<typeof TaskFields>;
-export const TASK_FIELD_NAMES = Object.keys(TaskFields.shape) as (keyof TaskChanges)[];
+export type FieldPatch = Record<string, FieldValue | null>;

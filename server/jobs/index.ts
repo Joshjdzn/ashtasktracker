@@ -1,7 +1,8 @@
-// The jobs that run in Phase 0. Later phases add theirs here (docs/plan.md).
+// The background jobs, each idempotent under its advisory lock (server/jobs/runner.ts).
 
 import { createSnapshot } from '../backup/snapshot';
 import { copyNewestOffsite } from '../backup/offsite';
+import { collectBlobs, copyBlobsOffsite, fetchMissingBlobs } from '../backup/blobs';
 import { type Job, dailyAt, everyHours, everyMinute } from './runner';
 import { materializeUser } from '../routines/engine';
 import { notifyUser } from '../notify/engine';
@@ -22,7 +23,10 @@ export const offsiteJob: Job = {
   async run({ db, config, now }) {
     const r = await copyNewestOffsite(db, config.offsite, now());
     if (!r.configured) return { status: 'skipped', detail: { configured: false } };
-    return { status: r.uploaded ? 'ok' : 'skipped', detail: r };
+    // attachment files go off-site on their own, once each; any missing here (after a restore) come back
+    const files = await copyBlobsOffsite(db, config, now());
+    const back = await fetchMissingBlobs(db, config, now());
+    return { status: r.uploaded || files || back.fetched ? 'ok' : 'skipped', detail: { ...r, files, fetched: back.fetched, missing: back.missing } };
   },
 };
 
@@ -51,12 +55,14 @@ export const purgeTrashJob: Job = {
       const rows = await db.query(`DELETE FROM ${table} WHERE deleted_at < now() - make_interval(days => ${TRASH_DAYS}) RETURNING id`);
       counts[table] = rows.length;
     }
-    for (const table of ['checklist_items', 'project_sections', 'routine_rules', 'progress_entries', 'notes']) {
+    for (const table of ['checklist_items', 'project_sections', 'routine_rules', 'progress_entries', 'notes', 'custom_fields', 'templates', 'attachments']) {
       const rows = await db.query(`DELETE FROM ${table} WHERE deleted_at < now() - make_interval(days => ${TRASH_DAYS}) RETURNING id`);
       counts[table] = rows.length;
     }
     // a note whose person, task and project are all gone has nothing left to belong to
     counts.orphan_notes = (await db.query(`DELETE FROM notes WHERE person_id IS NULL AND task_id IS NULL AND project_id IS NULL RETURNING id`)).length;
+    // attachment content no attachment names, once no kept backup could need it
+    counts.files = await collectBlobs(db);
     if (Object.values(counts).some((n) => n > 0)) {
       await db.query(`INSERT INTO activity_log (user_id, actor, batch_id, entity, action, after) VALUES (NULL, 'job', gen_random_uuid(), 'trash', 'purged', $1)`, [JSON.stringify(counts)]);
     }

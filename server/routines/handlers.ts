@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { badRequest, notFound } from '../http';
 import type { Op } from '../../shared/ops';
 import { TERMINAL, type Ref, type Routine } from '../../shared/tasks/model';
-import { type RuleSpec, normalizeSpec } from '../../shared/recurrence/rule';
+import { PROJECT_POLICIES, type RuleSpec, normalizeSpec } from '../../shared/recurrence/rule';
 import { plan, planNext } from '../../shared/recurrence/plan';
 import { addDays, type CivilDate } from '../../shared/time/civil';
 import { dayBounds, logicalDate } from '../../shared/time/logicalday';
@@ -25,7 +25,7 @@ type O<K extends RoutineOpType> = Extract<Op, { type: K }>;
 const COLUMN: Record<string, string> = {
   title: 'title', description: 'description', groupId: 'group_id', areaId: 'area_id', projectId: 'project_id', preset: 'preset', status: 'status',
   priority: 'priority', necessity: 'necessity', channel: 'channel', missedPolicy: 'missed_policy', template: 'template', estimateMin: 'estimate_min', rank: 'rank', notify: 'notify',
-  personId: 'person_id', prepFor: 'prep_for', originDate: 'origin_date',
+  personId: 'person_id', prepFor: 'prep_for', originDate: 'origin_date', creates: 'creates', templateId: 'template_id', carryCap: 'carry_cap',
 };
 
 /** Routine changes as column values, references resolved (and checked to be yours). */
@@ -39,6 +39,7 @@ async function routineColumns(c: OpCtx, changes: O<'routine.update'>['changes'])
     else if (k === 'projectId') out.project_id = await resolveRef(c.db, c.userId, 'projects', v as Ref);
     else if (k === 'personId') out.person_id = await resolveRef(c.db, c.userId, 'people', v as Ref);
     else if (k === 'prepFor') out.prep_for = await resolveRoutineRef(c.db, c.userId, 'routines', v as Ref);
+    else if (k === 'templateId') out.template_id = await resolveRef(c.db, c.userId, 'templates', v as Ref);
     else if (k === 'template') {
       const t = v as NonNullable<O<'routine.update'>['changes']['template']>;
       const people = [];
@@ -51,6 +52,13 @@ async function routineColumns(c: OpCtx, changes: O<'routine.update'>['changes'])
 }
 
 const routinesOut = async (c: OpCtx, ids: number[]) => loadRoutines(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]);
+
+/** A recurring project needs a template, and a policy that fits projects (they're never merged, so not "keep the latest"). */
+function checkCreates(r: { creates?: string; templateId?: unknown; missedPolicy?: string }) {
+  if (r.creates !== 'project') return;
+  if (r.templateId == null) throw badRequest('Choose the template each project is made from.');
+  if (r.missedPolicy && !(PROJECT_POLICIES as readonly string[]).includes(r.missedPolicy)) throw badRequest('A recurring project can ask you, carry each forward, shift the schedule or expire (archive), but not keep only the latest.');
+}
 const occurrencesOf = async (c: OpCtx, routineId: number) => loadTasks(c.db, c.userId, `routine_id = $2 AND (completed_at IS NULL OR completed_at > now() - interval '2 days')`, [routineId]);
 
 async function insertRule(c: OpCtx, routineId: number, key: string, layer: 'base' | 'override', from: CivilDate, until: CivilDate | null, spec: RuleSpec): Promise<number> {
@@ -142,7 +150,7 @@ export async function occurrenceRow(c: OpCtx, routineRef: Ref, key: string): Pro
     p = plan(versions, pauses, addDays(d, -1), addDays(d, 2), ctx).find((x) => x.slot.key === key);
   }
   if (!p) throw badRequest('That occurrence isn’t part of the schedule (any more).');
-  await insertOccurrence(c.db, c.userId, routine, p, u);
+  await insertOccurrence(c.db, c.userId, routine, p, u, c.now);
   const row = await c.db.one<{ id: number }>(`SELECT id FROM tasks WHERE routine_id = $1 AND occurrence_key = $2`, [routineId, key]);
   return { id: row!.id, routine, u };
 }
@@ -212,11 +220,14 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
     let row = await c.db.one<{ id: number }>(`SELECT id FROM routines WHERE user_id = $1 AND client_key = $2`, [c.userId, op.key]);
     if (!row) {
       if (!op.fields.title) throw badRequest('A routine needs a name.');
+      // a recurring project asks by default when one is left unfinished
+      const fields = { ...op.fields, missedPolicy: op.fields.missedPolicy ?? (op.fields.creates === 'project' ? 'ask' as const : undefined) };
+      checkCreates(fields);
       const last = await c.db.one<{ rank: string | null }>(`SELECT max(rank) AS rank FROM routines WHERE user_id = $1`, [c.userId]);
       // created when you made it (on a device that was offline, that's earlier): the first run counts from then
       row = await c.db.one<{ id: number }>(`INSERT INTO routines (user_id, client_key, title, rank, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
         [c.userId, op.key, op.fields.title, op.fields.rank ?? rankBetween(last?.rank ?? null, null), c.now.toISOString()]);
-      const cols = await routineColumns(c, { ...op.fields, rank: undefined, title: undefined });
+      const cols = await routineColumns(c, { ...fields, rank: undefined, title: undefined });
       if (Object.keys(cols).length) await c.db.query(`UPDATE routines SET ${Object.keys(cols).map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [row!.id, ...Object.values(cols)]);
       await recordCreated(c.db, { userId: c.userId, actor: c.actor, batchId: c.batchId, entity: 'routine', id: row!.id });
       await insertRule(c, row!.id, op.ruleKey, 'base', op.rule.startDate, null, op.rule);
@@ -238,6 +249,7 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
       if (k in op.base && JSON.stringify(op.base[k]) !== JSON.stringify(theirs) && JSON.stringify(mine) !== JSON.stringify(theirs)) { conflicts.push({ field: `routine.${k}`, mine, theirs }); continue; }
       (apply as Record<string, unknown>)[k] = mine;
     }
+    checkCreates({ creates: apply.creates ?? cur.creates, templateId: apply.templateId !== undefined ? apply.templateId : cur.templateId, missedPolicy: apply.missedPolicy ?? cur.missedPolicy });
     const values = await routineColumns(c, apply);
     const touched: number[] = [];
     if (Object.keys(values).length) {
@@ -430,9 +442,11 @@ export const ROUTINE_HANDLERS: Pick<Handlers, RoutineOpType> = {
         await addProgress(c, id, op.amount, 'manual');
         if ((await loadTask(c.db, c.userId, id)).status === 'done') await afterFinishing(c, id, routine, u);
         break;
+      case 'keep':
       case 'edit': {
         const ch = op.changes ?? {};
-        const values: Fields = { detached: true };
+        // keep: you answered an *ask* routine's question (keep it open), with a new date if you gave one
+        const values: Fields = op.action === 'keep' ? { decided_at: c.now.toISOString(), ...(Object.keys(ch).length ? { detached: true } : {}) } : { detached: true };
         if (ch.title) values.title = ch.title;
         if (ch.description !== undefined) values.description = ch.description;
         if (ch.scheduledDate || ch.scheduledTime) {

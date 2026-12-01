@@ -11,18 +11,31 @@
 //   overdue            its deadline has passed
 //   milestone          a milestone's date has passed
 //   at risk            the deadline is close and most of it is still open
-//   stalled            nothing has happened on it for STALL_DAYS
+//   stalled            nothing has happened on it for N days
 //   no next action     nothing open you can do now (all waiting, blocked, or nothing left)
+//
+// The thresholds are yours (Settings), and a project can have its own, or
+// switch a rule off (a slow-burn project that's never "stalled").
 
 import { addDays, daysBetween } from '../time/civil';
 import { civilOf } from '../time/zone';
-import { type Area, type Project, type Ref, type Task, TERMINAL } from './model';
+import { type Area, type AttentionRuleName, type Project, type ProjectHealth, type Ref, type Task, TERMINAL } from './model';
 
-export const STALL_DAYS = 14;
+/** The defaults: stalled after 14 quiet days; at risk a week before the deadline with more than half open. */
+export const DEFAULT_HEALTH: ProjectHealth = { stallDays: 14, riskDays: 7, riskShare: 0.5 };
+export const STALL_DAYS = DEFAULT_HEALTH.stallDays;
+export const RISK_DAYS = DEFAULT_HEALTH.riskDays;
 /** effort is shown when at least this share of the tasks have an estimate */
 export const EFFORT_COVERAGE = 0.8;
-/** "at risk": the deadline is this close and more than half is still open */
-export const RISK_DAYS = 7;
+
+/** A project's thresholds: its own where it has them, else yours, else the defaults; and the rules it has switched off. */
+export function healthOf(p: Pick<Project, 'health'>, yours: ProjectHealth | null | undefined): ProjectHealth & { off: AttentionRuleName[] } {
+  const base = { ...DEFAULT_HEALTH, ...(yours ?? {}) };
+  const own = p.health ?? {};
+  return {
+    stallDays: own.stallDays ?? base.stallDays, riskDays: own.riskDays ?? base.riskDays, riskShare: own.riskShare ?? base.riskShare, off: own.off ?? [],
+  };
+}
 
 const live = (t: Task) => !t.deletedAt && t.kind !== 'occurrence';
 const counted = (t: Task) => live(t) && t.status !== 'canceled' && t.status !== 'skipped';
@@ -83,7 +96,7 @@ export function nextActions(p: Project, tasks: Task[], today: string, selfId: Re
   return [...firstPerSection.values()].slice(0, limit);
 }
 
-export type AttentionRule = 'overdue' | 'milestone' | 'at_risk' | 'stalled' | 'no_next';
+export type AttentionRule = AttentionRuleName;
 /** Why a project needs attention: the rule and its facts (the screen words them). */
 export interface ProjectFlag {
   rule: AttentionRule;
@@ -105,23 +118,25 @@ export function lastActivity(p: Project, tasks: Task[]): string {
   return last;
 }
 
-/** What needs your attention on a project, with why. Only active and planned projects are checked. */
-export function projectFlags(p: Project, tasks: Task[], ctx: { today: string; zone: string; selfId: Ref | null }): ProjectFlag[] {
+/** What needs your attention on a project, with why. Only active and planned projects are checked. `health`: your thresholds (Settings). */
+export function projectFlags(p: Project, tasks: Task[], ctx: { today: string; zone: string; selfId: Ref | null; health?: ProjectHealth | null }): ProjectFlag[] {
   if (p.deletedAt || p.archivedAt || p.status === 'done' || p.status === 'on_hold' || p.status === 'archived') return [];
+  const h = healthOf(p, ctx.health);
+  const on = (r: AttentionRule) => !h.off.includes(r);
   const mine = tasksOf(p, tasks);
   const open = mine.filter(isOpen);
   const flags: ProjectFlag[] = [];
-  if (p.deadlineDate && p.deadlineDate < ctx.today) flags.push({ rule: 'overdue', date: p.deadlineDate });
+  if (on('overdue') && p.deadlineDate && p.deadlineDate < ctx.today) flags.push({ rule: 'overdue', date: p.deadlineDate });
   const lateMs = open.filter((t) => t.kind === 'milestone' && t.deadlineDate && t.deadlineDate < ctx.today)
     .sort((a, b) => a.deadlineDate!.localeCompare(b.deadlineDate!));
-  if (lateMs.length) flags.push({ rule: 'milestone', title: lateMs[0]!.title, date: lateMs[0]!.deadlineDate! });
+  if (on('milestone') && lateMs.length) flags.push({ rule: 'milestone', title: lateMs[0]!.title, date: lateMs[0]!.deadlineDate! });
   const prog = progressOf(mine);
-  if (p.deadlineDate && p.deadlineDate >= ctx.today && daysBetween(ctx.today, p.deadlineDate) <= RISK_DAYS && prog.total > 0 && (prog.total - prog.done) / prog.total > 0.5) {
+  if (on('at_risk') && p.deadlineDate && p.deadlineDate >= ctx.today && daysBetween(ctx.today, p.deadlineDate) <= h.riskDays && prog.total > 0 && (prog.total - prog.done) / prog.total > h.riskShare) {
     flags.push({ rule: 'at_risk', date: p.deadlineDate, days: daysBetween(ctx.today, p.deadlineDate), open: prog.total - prog.done, total: prog.total });
   }
   const idle = daysBetween(civilOf(new Date(lastActivity(p, tasks)), ctx.zone).date, ctx.today);
-  if (idle >= STALL_DAYS) flags.push({ rule: 'stalled', days: idle });
-  if (!nextActions(p, tasks, ctx.today, ctx.selfId, 1).length) flags.push({ rule: 'no_next', open: open.filter((t) => t.kind !== 'milestone').length });
+  if (on('stalled') && idle >= h.stallDays) flags.push({ rule: 'stalled', days: idle });
+  if (on('no_next') && !nextActions(p, tasks, ctx.today, ctx.selfId, 1).length) flags.push({ rule: 'no_next', open: open.filter((t) => t.kind !== 'milestone').length });
   return flags;
 }
 

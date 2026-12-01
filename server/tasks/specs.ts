@@ -6,6 +6,7 @@ import type { Db } from '../db/db';
 import { type EntitySpec, registerUndoable } from '../activity/undo';
 import { resolve } from '../../shared/time/zone';
 import { badRequest } from '../http';
+import type { FieldValue } from '../../shared/fields';
 
 const TIME = (c: string) => `to_char(${c}, 'HH24:MI')`;
 
@@ -47,6 +48,21 @@ async function writeDeps(db: Db, id: number, value: unknown, userId: number) {
   }
 }
 
+async function readValues(db: Db, id: number): Promise<Record<string, FieldValue>> {
+  const rows = await db.query<{ field_id: number; value: FieldValue }>(`SELECT field_id, value FROM task_field_values WHERE task_id = $1 ORDER BY field_id`, [id]);
+  return Object.fromEntries(rows.map((r) => [String(Number(r.field_id)), r.value]));
+}
+/** A task's custom field values, whole (callers merge a change into the current values first). Each field must be yours. */
+async function writeValues(db: Db, id: number, value: unknown, userId: number) {
+  const want = (value ?? {}) as Record<string, unknown>;
+  await db.query(`DELETE FROM task_field_values WHERE task_id = $1`, [id]);
+  for (const [fieldId, v] of Object.entries(want)) {
+    if (v === null || v === undefined) continue;
+    if (!(await db.one(`SELECT 1 FROM custom_fields WHERE id = $1 AND user_id = $2`, [Number(fieldId), userId]))) throw badRequest('That field isn’t yours.');
+    await db.query(`INSERT INTO task_field_values (task_id, field_id, value) VALUES ($1, $2, $3)`, [id, Number(fieldId), JSON.stringify(v)]);
+  }
+}
+
 /** A follow-up is due at this time on its day (your time). */
 export const FOLLOW_UP_TIME = '09:00';
 
@@ -79,7 +95,7 @@ export async function resolveInstants(db: Db, id: number, userId: number, at: Da
       WHERE t.id = $1 AND t.user_id = $2 AND (t.waiting_since IS NULL) = w.waiting`, [id, userId, at.toISOString()]);
 }
 
-export const TASK_FIELDS: Record<string, { read: string; label: string }> = {
+export const TASK_FIELDS: Record<string, { read: string; label: string; json?: boolean }> = {
   title: { read: 'title', label: 'the title' },
   description: { read: 'description', label: 'the notes' },
   status: { read: 'status', label: 'the status' },
@@ -98,13 +114,16 @@ export const TASK_FIELDS: Record<string, { read: string; label: string }> = {
   deadline_time: { read: TIME('deadline_time'), label: 'the deadline time' },
   available_date: { read: 'available_date', label: 'the available-from date' },
   available_time: { read: TIME('available_time'), label: 'the available-from time' },
+  start_date: { read: 'start_date', label: 'the start' },
+  end_date: { read: 'end_date', label: 'the end' },
+  decided_at: { read: 'decided_at', label: 'your answer' },
   estimate_min: { read: 'estimate_min', label: 'the estimate' },
   waiting_for: { read: 'waiting_for', label: 'what it’s waiting for' },
   waiting_since: { read: 'waiting_since', label: 'waiting since' },
   expected_by: { read: 'expected_by', label: 'when it’s expected' },
   follow_up_date: { read: 'follow_up_date', label: 'the follow-up date' },
   follow_up_every_days: { read: 'follow_up_every_days', label: 'how often to follow up' },
-  notify: { read: 'notify', label: 'its reminders' },
+  notify: { read: 'notify', label: 'its reminders', json: true },
   rank: { read: 'rank', label: 'the order' },
   // routine occurrences
   progress_amount: { read: 'progress_amount', label: 'the progress' },
@@ -128,6 +147,7 @@ export const SPECS: Record<string, EntitySpec> = {
       tags: { label: 'the tags', read: readTags, write: writeTags },
       people: { label: 'the people', read: readPeople, write: writePeople },
       depends_on: { label: 'what it waits for', read: readDeps, write: writeDeps },
+      fields: { label: 'its fields', read: readValues, write: writeValues },
     },
     linked: [['status', 'completed_at', 'progress_amount'], ['scheduled_date', 'scheduled_time', 'window_start', 'window_end', 'detached'], ['deadline_date', 'deadline_time'],
       ['available_date', 'available_time'], ['project_id', 'section_id'], ['kind', 'routine_id', 'occurrence_key']],
@@ -143,6 +163,8 @@ export const SPECS: Record<string, EntitySpec> = {
       name: { read: 'name', label: 'the name' }, area_id: { read: 'area_id', label: 'the area' }, status: { read: 'status', label: 'the status' },
       outcome: { read: 'outcome', label: 'the outcome' }, deadline_date: { read: 'deadline_date', label: 'the deadline' }, rank: { read: 'rank', label: 'the order' },
       completed_at: { read: 'completed_at', label: 'when it was done' }, archived_at: { read: 'archived_at', label: 'archiving' },
+      start_date: { read: 'start_date', label: 'the start' }, health: { read: 'health', label: 'when it needs attention', json: true },
+      fields: { read: 'fields', label: 'the fields it shows', json: true },
     },
     linked: [['status', 'completed_at']],
   },
@@ -163,7 +185,7 @@ export const SPECS: Record<string, EntitySpec> = {
     fields: {
       name: { read: 'name', label: 'the name' }, relationship: { read: 'relationship', label: 'the relationship' }, preferred_channel: { read: 'preferred_channel', label: 'the preferred channel' },
       category: { read: 'category', label: 'the category' }, notes: { read: 'notes', label: 'about them' }, keep_in_touch_days: { read: 'keep_in_touch_days', label: 'keeping in touch' },
-      archived_at: { read: 'archived_at', label: 'archiving' },
+      archived_at: { read: 'archived_at', label: 'archiving' }, contacts: { read: 'contacts', label: 'their contact details', json: true },
     },
   },
   note: {
@@ -180,9 +202,11 @@ export const SPECS: Record<string, EntitySpec> = {
       area_id: { read: 'area_id', label: 'the area' }, project_id: { read: 'project_id', label: 'the project' }, preset: { read: 'preset', label: 'the kind' },
       status: { read: 'status', label: 'whether it runs' }, priority: { read: 'priority', label: 'the priority' }, necessity: { read: 'necessity', label: 'must or optional' },
       channel: { read: 'channel', label: 'the channel' }, missed_policy: { read: 'missed_policy', label: 'what happens when it’s missed' },
-      template: { read: 'template', label: 'what each one includes' }, estimate_min: { read: 'estimate_min', label: 'the estimate' }, rank: { read: 'rank', label: 'the order' },
+      template: { read: 'template', label: 'what each one includes', json: true }, estimate_min: { read: 'estimate_min', label: 'the estimate' }, rank: { read: 'rank', label: 'the order' },
       materialized_through: { read: 'materialized_through', label: 'how far it’s been planned' },
       person_id: { read: 'person_id', label: 'whose date it is' }, prep_for: { read: 'prep_for', label: 'what it prepares for' }, origin_date: { read: 'origin_date', label: 'the original date' },
+      notify: { read: 'notify', label: 'its reminders', json: true }, creates: { read: 'creates', label: 'what it makes' },
+      template_id: { read: 'template_id', label: 'its template' }, carry_cap: { read: 'carry_cap', label: 'how many can stay open' },
     },
   },
   routine_rule: {
@@ -206,7 +230,24 @@ export const SPECS: Record<string, EntitySpec> = {
     fields: {
       name: { read: 'name', label: 'the name' }, query: { read: 'query', label: 'the filter' }, group_by: { read: 'group_by', label: 'the grouping' },
       sort: { read: 'sort', label: 'the order' }, pinned: { read: 'pinned', label: 'pinning' }, rank: { read: 'rank', label: 'the order' },
+      layout: { read: 'layout', label: 'the layout' }, project_id: { read: 'project_id', label: 'the project' }, options: { read: 'options', label: 'its settings', json: true },
     },
+  },
+  custom_field: {
+    table: 'custom_fields', owner: owned, label: 'field', softDelete: true,
+    fields: { name: { read: 'name', label: 'the name' }, options: { read: 'options', label: 'its choices', json: true }, rank: { read: 'rank', label: 'the order' } },
+  },
+  template: {
+    table: 'templates', owner: owned, label: 'template', softDelete: true,
+    fields: {
+      name: { read: 'name', label: 'the name' }, description: { read: 'description', label: 'the description' },
+      payload: { read: 'payload', label: 'its steps', json: true }, version: { read: 'version', label: 'the version' },
+    },
+    linked: [['payload', 'version']],
+  },
+  attachment: {
+    table: 'attachments', owner: owned, label: 'attachment', softDelete: true,
+    fields: { filename: { read: 'filename', label: 'the name' } },
   },
 };
 

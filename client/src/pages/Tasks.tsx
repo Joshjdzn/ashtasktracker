@@ -18,8 +18,8 @@ import { useCaptureScope } from '../components/QuickAdd';
 import { Button, Dialog, Empty, Field, PageHead } from '../components/ui';
 import { dayHeading } from '../format';
 
-const GROUP_LABEL: Record<GroupBy, string> = { none: 'No grouping', area: 'Area', project: 'Project', day: 'Day', priority: 'Priority', status: 'Status', tag: 'Tag' };
-const SORT_LABEL: Record<SortBy, string> = { smart: 'Most pressing', due: 'Deadline', scheduled: 'Date', created: 'Newest', title: 'Title', priority: 'Priority' };
+export const GROUP_LABEL: Record<(typeof GROUP_BYS)[number], string> = { none: 'No grouping', area: 'Area', project: 'Project', day: 'Day', priority: 'Priority', status: 'Status', tag: 'Tag', section: 'Section', person: 'Person' };
+export const SORT_LABEL: Record<(typeof SORT_BYS)[number], string> = { smart: 'Most pressing', due: 'Deadline', scheduled: 'Date', created: 'Newest', title: 'Title', priority: 'Priority', manual: 'Your order' };
 const QUICK = [
   { label: 'Overdue', q: 'is:overdue' }, { label: 'No date', q: 'is:unscheduled' }, { label: 'Waiting', q: 'is:waiting' },
   { label: 'Promises', q: 'is:commitment' }, { label: 'Someday', q: 'is:someday' }, { label: 'Done', q: 'is:done' },

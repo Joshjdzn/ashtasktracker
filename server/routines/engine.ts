@@ -17,6 +17,12 @@ import type { Routine } from '../../shared/tasks/model';
 import { baseAt, pausesFor, versionsOf } from '../../shared/recurrence/agenda';
 import { SPECS, resolveInstants } from '../tasks/specs';
 import { loadPauses, loadRoutines } from './load';
+import { derivedKey } from '../../shared/keys';
+import { planProject } from '../../shared/templates/plan';
+import { TemplatePayloadSchema } from '../../shared/templates/model';
+import { newBatch } from '../activity/record';
+import { writeWithHistory } from '../activity/undo';
+import { instantiate } from '../projects/instantiate';
 
 /** Occurrences exist this long before their window opens (the device shows later ones itself). */
 export const LEAD_MS = 6 * 3_600_000;
@@ -44,7 +50,7 @@ import { opensEarly } from '../../shared/recurrence/agenda';
  * Insert one occurrence (if its key isn't taken) with what the routine's
  * template says each one includes. Returns its id, or null if it already existed.
  */
-export async function insertOccurrence(db: Db, userId: number, r: Routine, p: Planned, u: UserTime): Promise<number | null> {
+export async function insertOccurrence(db: Db, userId: number, r: Routine, p: Planned, u: UserTime, now = new Date()): Promise<number | null> {
   const s = p.slot.version.spec;
   // civil fields in your zone (so a fixed New York 10:00 shows as 15:00 in London); the key keeps the original slot
   const shown = p.window.at ? civilOf(p.window.at, u.zone) : null;
@@ -66,10 +72,34 @@ export async function insertOccurrence(db: Db, userId: number, r: Routine, p: Pl
   if (t.tags?.length) await SPECS.task!.virtual!.tags!.write(db, id, t.tags, userId);
   if (t.people?.length) await SPECS.task!.virtual!.people!.write(db, id, t.people.filter((x) => typeof x.personId === 'number'), userId);
   await resolveInstants(db, id, userId);
+  if (r.creates === 'project') await spawnProject(db, userId, r, p, id, u, now);
   return id;
 }
 
-interface OpenRow { id: number; window_end: string | null; missed_count: number; occurrence_key: string; rule_id: number | null; scheduled_date: string }
+/**
+ * A recurring project's occurrence: its project, made from the template's
+ * latest version, dated from the occurrence (its period's start; the deadline
+ * is the template's, or the period's end). The project's key comes from the
+ * routine and the occurrence, so it's made once however often this runs. Its
+ * history is its own (recorded as the job's, in a batch of its own).
+ */
+export async function spawnProject(db: Db, userId: number, r: Routine, p: Planned, occurrenceId: number, u: UserTime, now: Date): Promise<number | null> {
+  if (r.templateId == null) return null;
+  const t = await db.one<{ id: number; payload: unknown; version: number }>(`SELECT id, payload, version FROM templates WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [r.templateId, userId]);
+  if (!t) return null;
+  const payload = TemplatePayloadSchema.parse(t.payload);
+  const start = p.slot.date;
+  // its period runs to the day before the next one (a monthly project's month), or, with nothing after it, to its window's end
+  const next = p.slot.key.startsWith('n:') ? undefined
+    : plan(versionsOf(r), [], addDays(start, 1), addDays(start, 400), ctxOf(u)).find((x) => x.slot.date > start);
+  const end = next ? addDays(next.slot.date, -1) : p.window.end ? logicalDate(new Date(p.window.end.getTime() - 1), u.zone, u.rollover) : start;
+  const planned = planProject(payload, { start, deadline: payload.deadline ? undefined : end, variables: {}, overrides: {} }, derivedKey('routine', String(r.id), p.slot.key), { start, end });
+  const made = await instantiate({ db, userId, batchId: newBatch(), actor: 'job', now }, planned, { templateId: t.id, version: t.version });
+  await db.query(`UPDATE tasks SET spawned_project_id = $2 WHERE id = $1 AND spawned_project_id IS NULL`, [occurrenceId, made.projectId]);
+  return made.projectId;
+}
+
+interface OpenRow { id: number; window_end: string | null; missed_count: number; occurrence_key: string; rule_id: number | null; scheduled_date: string; spawned_project_id?: number | null }
 
 /**
  * Bring one routine up to date: insert what's due by now + the lead time, and
@@ -91,7 +121,7 @@ export async function materializeRoutine(db: Db, userId: number, routineId: numb
   let inserted = 0, missed = 0;
 
   const open = await db.query<OpenRow>(
-    `SELECT id, window_end, missed_count, occurrence_key, rule_id, scheduled_date FROM tasks
+    `SELECT id, window_end, missed_count, occurrence_key, rule_id, scheduled_date, spawned_project_id FROM tasks
       WHERE routine_id = $1 AND user_id = $2 AND completed_at IS NULL AND deleted_at IS NULL ORDER BY window_start`, [r.id, userId]);
   const graceOf = (row: OpenRow) => {
     const v = versions.find((x) => Number(x.id) === Number(row.rule_id)) ?? baseAt(versions, row.scheduled_date) ?? versions[versions.length - 1]!;
@@ -109,7 +139,7 @@ export async function materializeRoutine(db: Db, userId: number, routineId: numb
       const lastOcc = last ? { seq: Number(last.k.slice(2)), dueDate: last.d, doneOn: last.c && last.s !== 'missed' ? logicalDate(new Date(last.c), u.zone, u.rollover) : null } : null;
       const next = planNext(current, lastOcc, today, ctx);
       if (next.window.start.getTime() <= horizon && !pauses.some((p) => p.startsOn <= next.slot.date && next.slot.date <= p.endsOn)) {
-        if (await insertOccurrence(db, userId, r, next, u)) inserted++;
+        if (await insertOccurrence(db, userId, r, next, u, now)) inserted++;
       }
     }
   } else {
@@ -129,7 +159,7 @@ export async function materializeRoutine(db: Db, userId: number, routineId: numb
         // session at 10:30); one whose window has closed doesn't (it was never yours to miss)
         || (firstRun && (p.window.end?.getTime() ?? Infinity) > created && start <= created);
       if (!fresh || blocked) continue;
-      const id = await insertOccurrence(db, userId, r, p, u);
+      const id = await insertOccurrence(db, userId, r, p, u, now);
       if (id === null) continue;
       inserted++;
       let carried = 0;
@@ -158,6 +188,13 @@ export async function materializeRoutine(db: Db, userId: number, routineId: numb
       for (const o of gone) {
         await db.query(`UPDATE tasks SET status = 'missed', completed_at = least(window_end + make_interval(mins => $2), $3::timestamptz) WHERE id = $1 AND completed_at IS NULL`,
           [o.id, graceOf(o) / 60_000, now.toISOString()]);
+        // a recurring project left unfinished in its period is archived: kept whole, out of your lists, restorable (never cancelled)
+        if (o.spawned_project_id) {
+          const proj = await db.one<{ status: string; archived: string | null }>(`SELECT status, archived_at AS archived FROM projects WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [o.spawned_project_id, userId]);
+          if (proj && proj.status !== 'done' && !proj.archived) {
+            await writeWithHistory(db, { userId, actor: 'job', batchId: newBatch(), at: now, entity: 'project', id: Number(o.spawned_project_id), values: { archived_at: now.toISOString() } });
+          }
+        }
       }
       missed += gone.length;
     }

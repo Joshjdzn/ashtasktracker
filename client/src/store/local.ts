@@ -22,6 +22,10 @@ import type { OpResult } from '../../../shared/ops';
 import type { WindowCtx } from '../../../shared/recurrence/window';
 import { planFor, plannedTask } from '../../../shared/recurrence/agenda';
 import { resolve } from '../../../shared/time/zone';
+import type { CustomField, FieldValue } from '../../../shared/fields';
+import type { Template } from '../../../shared/templates/model';
+import { planProject } from '../../../shared/templates/plan';
+import type { Review } from '../../../shared/tasks/model';
 
 export interface Data {
   tasks: Map<string, Task>;
@@ -31,6 +35,11 @@ export interface Data {
   /** dated notes on people, tasks and projects */
   notes: Map<string, Note>;
   views: Map<string, SavedView>;
+  /** your custom fields and templates */
+  fields: Map<string, CustomField>;
+  templates: Map<string, Template>;
+  /** weekly reviews, by "weekly:<period start>" */
+  reviews: Map<string, Review>;
   routines: Map<string, Routine>;
   groups: Map<string, RoutineGroup>;
   pauses: Map<string, RoutinePause>;
@@ -48,9 +57,10 @@ export interface Data {
 export interface Entry { op: Op; at: string; preview?: Op[] }
 
 export const emptyData = (): Data => ({
-  tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), notes: new Map(), views: new Map(), routines: new Map(), groups: new Map(), pauses: new Map(),
-  timer: null, settings: NO_SETTINGS, tags: [], nav: DEFAULT_NAV, keys: new Map(),
+  tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), notes: new Map(), views: new Map(), fields: new Map(), templates: new Map(), reviews: new Map(),
+  routines: new Map(), groups: new Map(), pauses: new Map(), timer: null, settings: NO_SETTINGS, tags: [], nav: DEFAULT_NAV, keys: new Map(),
 });
+const reviewKey = (r: Pick<Review, 'kind' | 'periodStart'>) => `${r.kind}:${r.periodStart}`;
 
 type Keyed = { id: Ref; key: string | null };
 const index = <T extends Keyed>(list: T[]) => new Map(list.map((r) => [String(r.id), r]));
@@ -58,12 +68,14 @@ const index = <T extends Keyed>(list: T[]) => new Map(list.map((r) => [String(r.
 type Lists = {
   tasks: Task[]; projects: Project[]; areas: Area[]; people: Person[]; views: SavedView[]; tags: string[]; nav: NavPrefs;
   routines?: Routine[]; groups?: RoutineGroup[]; pauses?: RoutinePause[]; timer?: RunningTimer | null; settings?: SyncedSettings; notes?: Note[];
+  fields?: CustomField[]; templates?: Template[]; reviews?: Review[];
 };
 
 /** From what sync sends (or this device saved; a copy saved before routines existed has none). */
 export function fromLists(w: Lists): Data {
   const d: Data = {
     tasks: index(w.tasks), projects: index(w.projects), areas: index(w.areas), people: index(w.people), notes: index(w.notes ?? []), views: index(w.views),
+    fields: index(w.fields ?? []), templates: index(w.templates ?? []), reviews: new Map((w.reviews ?? []).map((r) => [reviewKey(r), r])),
     routines: index(w.routines ?? []), groups: index(w.groups ?? []), pauses: index(w.pauses ?? []), timer: w.timer ?? null,
     settings: { ...NO_SETTINGS, ...(w.settings ?? {}) }, tags: [...w.tags], nav: w.nav, keys: new Map(),
   };
@@ -74,13 +86,15 @@ export function fromLists(w: Lists): Data {
 export function toLists(d: Data): Required<Lists> {
   return {
     tasks: [...d.tasks.values()], projects: [...d.projects.values()], areas: [...d.areas.values()], people: [...d.people.values()], notes: [...d.notes.values()], views: [...d.views.values()],
+    fields: [...d.fields.values()], templates: [...d.templates.values()], reviews: [...d.reviews.values()],
     routines: [...d.routines.values()], groups: [...d.groups.values()], pauses: [...d.pauses.values()], timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav,
   };
 }
 
 function reindexKeys(d: Data) {
   d.keys = new Map();
-  for (const m of [d.tasks, d.projects, d.areas, d.people, d.notes, d.views, d.routines, d.groups, d.pauses] as Map<string, Keyed>[]) for (const [id, r] of m) if (r.key) d.keys.set(r.key, id);
+  for (const m of [d.tasks, d.projects, d.areas, d.people, d.notes, d.views, d.fields, d.templates, d.routines, d.groups, d.pauses] as Map<string, Keyed>[]) for (const [id, r] of m) if (r.key) d.keys.set(r.key, id);
+  for (const t of d.tasks.values()) for (const a of t.attachments) if (a.key) d.keys.set(a.key, String(a.id));
   for (const p of d.projects.values()) for (const s of p.sections) if (s.key) d.keys.set(s.key, String(s.id));
   for (const r of d.routines.values()) for (const v of r.rules) if (v.key) d.keys.set(v.key, String(v.id));
 }
@@ -89,6 +103,7 @@ function reindexKeys(d: Data) {
 export function copy(d: Data): Data {
   return {
     tasks: new Map(d.tasks), projects: new Map(d.projects), areas: new Map(d.areas), people: new Map(d.people), notes: new Map(d.notes), views: new Map(d.views),
+    fields: new Map(d.fields), templates: new Map(d.templates), reviews: new Map(d.reviews),
     routines: new Map(d.routines), groups: new Map(d.groups), pauses: new Map(d.pauses), timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav, keys: new Map(d.keys),
   };
 }
@@ -117,7 +132,7 @@ export const sameRef = (d: Data, a: Ref | null, b: Ref | null) => a != null && b
 
 // ── merging what the server sends ─────────────────────────────────────────
 
-type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'notes' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer'> & { tags?: string[]; settings?: Partial<SyncedSettings> };
+type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'notes' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer' | 'fields' | 'templates' | 'reviews'> & { tags?: string[]; settings?: Partial<SyncedSettings> };
 
 /** Take the server's versions. A task only moves forward (a late, older copy never replaces a newer one). */
 export function merge(base: Data, r: Records): Data {
@@ -141,6 +156,12 @@ export function merge(base: Data, r: Records): Data {
   take(d.people, r.people);
   take(d.notes, r.notes);
   take(d.views, r.views);
+  take(d.fields, r.fields);
+  take(d.templates, r.templates);
+  for (const x of r.reviews ?? []) {
+    const cur = d.reviews.get(reviewKey(x));
+    if (!cur || x.updatedAt >= cur.updatedAt) d.reviews.set(reviewKey(x), x);
+  }
   take(d.routines, r.routines);
   for (const x of r.routines ?? []) for (const v of x.rules) if (v.key) d.keys.set(v.key, String(v.id));
   take(d.groups, r.groups);
@@ -199,10 +220,11 @@ export function newTask(d: Data, key: string, fields: TaskChanges, at: string, s
     necessity: f.necessity ?? null, channel: f.channel ?? null, parentId: f.parentId ?? null, projectId: f.projectId ?? null,
     sectionId: f.sectionId ?? null, areaId: f.areaId ?? null, scheduledDate: f.scheduledDate ?? null, scheduledTime: f.scheduledTime ?? null,
     durationMin: f.durationMin ?? null, deadlineDate: f.deadlineDate ?? null, deadlineTime: f.deadlineTime ?? null,
-    availableDate: f.availableDate ?? null, availableTime: f.availableTime ?? null, estimateMin: f.estimateMin ?? null,
+    availableDate: f.availableDate ?? null, availableTime: f.availableTime ?? null, startDate: f.startDate ?? null, endDate: f.endDate ?? null, estimateMin: f.estimateMin ?? null,
     waitingFor: f.waitingFor ?? null, waitingSince: f.people?.some((p) => p.role === 'responsible' || p.role === 'waiting_on') || f.status === 'waiting' ? at : null,
     expectedBy: f.expectedBy ?? null, firstDueDate: f.deadlineDate ?? f.expectedBy ?? null, followUpDate: f.followUpDate ?? null,
     followUpEveryDays: f.followUpEveryDays ?? null, trackedMin: 0, notify: f.notify ?? null, tags: f.tags ?? [], people: f.people ?? [], checklist: [], dependsOn: [],
+    fields: withValues({}, f.fields), attachments: [],
     rank: f.rank ?? rankBetween(lastRank(siblings), null), source, timesPostponed: 0,
     completedAt: TERMINAL.has(status) ? at : null, createdAt: at, updatedAt: at, deletedAt: null, version: 0,
     ...NOT_AN_OCCURRENCE,
@@ -210,11 +232,20 @@ export function newTask(d: Data, key: string, fields: TaskChanges, at: string, s
   };
 }
 
+/** Values with a change applied: a field set to null is cleared, fields not named are left alone. */
+export function withValues(cur: Record<string, FieldValue>, patch: Record<string, FieldValue | null> | undefined): Record<string, FieldValue> {
+  if (!patch) return cur;
+  const next = { ...cur };
+  for (const [k, v] of Object.entries(patch)) { if (v === null) delete next[k]; else next[k] = v; }
+  return next;
+}
+
 /** A task with changes applied, with the same side effects as the server's. */
 export function changed(d: Data, t: Task, changes: TaskChanges, at: string): Task {
   const c = canonFields(d, changes);
   const next: Task = { ...t };
-  for (const [k, v] of Object.entries(c)) if (v !== undefined) (next as unknown as Record<string, unknown>)[k] = v;
+  for (const [k, v] of Object.entries(c)) if (v !== undefined && k !== 'fields') (next as unknown as Record<string, unknown>)[k] = v;
+  if (c.fields) next.fields = withValues(t.fields, c.fields);
   if (c.projectId !== undefined && c.sectionId === undefined && String(c.projectId) !== String(t.projectId)) next.sectionId = null;
   if (c.status) {
     if (TERMINAL.has(c.status) && !TERMINAL.has(t.status)) next.completedAt = at;
@@ -289,6 +320,15 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       }
       return;
     }
+    case 'task.updateEach': {
+      for (const item of op.items) {
+        const t = task(item.ref);
+        if (!t || t.deletedAt) continue;
+        setTask(d, changed(d, t, item.changes, at));
+        addTags(d, item.changes.tags);
+      }
+      return;
+    }
     case 'task.delete': {
       const ids = op.refs.map((r) => task(r)).filter((t): t is Task => !!t).map((t) => String(t.id));
       for (const id of descendants(d, ids)) { const t = d.tasks.get(id)!; if (!t.deletedAt) setTask(d, { ...t, deletedAt: at }); }
@@ -333,8 +373,9 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       const f = op.fields;
       const p: Project = {
         id: `k:${op.key}`, key: op.key, name: f.name ?? 'Project', areaId: canon(d, f.areaId ?? null), status: f.status ?? 'active', outcome: f.outcome ?? '',
-        deadlineDate: f.deadlineDate ?? null, rank: f.rank ?? rankBetween(lastRank(d.projects.values()), null), sections: [], completedAt: null,
-        archivedAt: f.archived ? at : null, deletedAt: null, updatedAt: at,
+        startDate: f.startDate ?? null, deadlineDate: f.deadlineDate ?? null, rank: f.rank ?? rankBetween(lastRank(d.projects.values()), null), sections: [], completedAt: null,
+        archivedAt: f.archived ? at : null, health: f.health ?? null, fieldIds: (f.fieldIds ?? []).map((x) => canon(d, x)), templateId: null, templateVersion: null, attachments: [],
+        deletedAt: null, updatedAt: at,
       };
       d.projects.set(String(p.id), p);
       d.keys.set(op.key, String(p.id));
@@ -343,11 +384,14 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     case 'project.update': {
       const p = find(d, d.projects, op.ref);
       if (!p) return;
-      const { archived, ...rest } = op.changes;
+      const { archived, fieldIds, ...rest } = op.changes;
       const next: Project = { ...p, ...rest, areaId: rest.areaId !== undefined ? canon(d, rest.areaId) : p.areaId, updatedAt: at } as Project;
+      if (fieldIds) next.fieldIds = fieldIds.map((x) => canon(d, x));
       if (rest.status) next.completedAt = rest.status === 'done' ? at : null;
       if (archived !== undefined && archived !== !!p.archivedAt) next.archivedAt = archived ? at : null;
       d.projects.set(String(p.id), next);
+      // a recurring project finished: its occurrence is done too
+      if (rest.status === 'done') for (const t of d.tasks.values()) if (sameRef(d, t.spawnedProjectId, p.id) && !t.completedAt) setTask(d, { ...t, status: 'done', completedAt: at });
       return;
     }
     case 'project.delete': {
@@ -411,7 +455,7 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       const f = op.fields;
       const p: Person = {
         id: `k:${op.key}`, key: op.key, name: f.name ?? 'Someone', isSelf: false, relationship: f.relationship ?? '', preferredChannel: f.preferredChannel ?? null,
-        category: f.category ?? null, about: f.about ?? '', keepInTouchDays: f.keepInTouchDays ?? null, archivedAt: null, deletedAt: null, updatedAt: at,
+        category: f.category ?? null, about: f.about ?? '', keepInTouchDays: f.keepInTouchDays ?? null, contacts: f.contacts ?? [], archivedAt: null, deletedAt: null, updatedAt: at,
       };
       d.people.set(String(p.id), p);
       d.keys.set(op.key, String(p.id));
@@ -466,16 +510,84 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     case 'view.create': {
       if (d.keys.has(op.key)) return;
       const f = op.fields;
-      const v: SavedView = { id: `k:${op.key}`, key: op.key, name: f.name ?? 'View', query: f.query ?? '', groupBy: f.groupBy ?? 'none', sort: f.sort ?? 'smart', pinned: f.pinned ?? true, rank: f.rank ?? rankBetween(lastRank(d.views.values()), null), deletedAt: null, updatedAt: at };
+      const v: SavedView = {
+        id: `k:${op.key}`, key: op.key, name: f.name ?? 'View', query: f.query ?? '', groupBy: f.groupBy ?? 'none', sort: f.sort ?? 'smart', pinned: f.pinned ?? !f.projectId,
+        rank: f.rank ?? rankBetween(lastRank(d.views.values()), null), layout: f.layout ?? 'list', projectId: canon(d, f.projectId ?? null), options: f.options ?? {}, deletedAt: null, updatedAt: at,
+      };
       d.views.set(String(v.id), v);
       d.keys.set(op.key, String(v.id));
       return;
     }
     case 'view.update': {
       const v = find(d, d.views, op.ref);
-      if (v) d.views.set(String(v.id), { ...v, ...op.changes });
+      if (v) d.views.set(String(v.id), { ...v, ...op.changes, ...(op.changes.projectId !== undefined ? { projectId: canon(d, op.changes.projectId) } : {}), updatedAt: at });
       return;
     }
+    case 'field.create': {
+      if (d.keys.has(op.key)) return;
+      const f: CustomField = {
+        id: `k:${op.key}`, key: op.key, name: op.fields.name, type: op.fields.type, options: op.fields.options ?? {}, rank: op.fields.rank ?? rankBetween(lastRank(d.fields.values()), null),
+        deletedAt: null, updatedAt: at,
+      };
+      d.fields.set(String(f.id), f);
+      d.keys.set(op.key, String(f.id));
+      return;
+    }
+    case 'field.update': {
+      const f = find(d, d.fields, op.ref);
+      if (f) d.fields.set(String(f.id), { ...f, ...op.changes, updatedAt: at });
+      return;
+    }
+    case 'field.delete': {
+      const f = find(d, d.fields, op.ref);
+      if (f) d.fields.set(String(f.id), { ...f, deletedAt: at });
+      return;
+    }
+    case 'template.create': {
+      if (d.keys.has(op.key)) return;
+      const t: Template = {
+        id: `k:${op.key}`, key: op.key, name: op.fields.name, description: op.fields.description ?? '', kind: 'project', payload: op.fields.payload, version: 1,
+        lastUsedAt: null, createdAt: at, updatedAt: at, deletedAt: null,
+      };
+      d.templates.set(String(t.id), t);
+      d.keys.set(op.key, String(t.id));
+      return;
+    }
+    case 'template.update': {
+      const t = find(d, d.templates, op.ref);
+      if (!t) return;
+      d.templates.set(String(t.id), { ...t, ...op.changes, ...(op.changes.payload ? { version: t.version + 1 } : {}), updatedAt: at });
+      return;
+    }
+    case 'template.delete': {
+      const t = find(d, d.templates, op.ref);
+      if (t) d.templates.set(String(t.id), { ...t, deletedAt: at });
+      return;
+    }
+    case 'template.instantiate': {
+      const tpl = find(d, d.templates, op.templateRef);
+      if (!tpl || d.keys.has(op.key)) return;
+      makeProject(d, tpl, op.key, op.input, at);
+      return;
+    }
+    case 'review.save': {
+      const k = `${op.kind}:${op.period}`;
+      const cur = d.reviews.get(k);
+      const progress = { ...(cur?.progress ?? {}), ...(op.progress ?? {}), ...(op.progress?.priorities ? { priorities: op.progress.priorities.map((r) => canon(d, r)) } : {}) };
+      d.reviews.set(k, {
+        id: cur?.id ?? `k:${k}` as Ref, kind: op.kind, periodStart: op.period, step: op.step ?? cur?.step ?? '', progress, startedAt: cur?.startedAt ?? at,
+        completedAt: op.completed === undefined ? cur?.completedAt ?? null : op.completed ? cur?.completedAt ?? at : null, updatedAt: at,
+      });
+      return;
+    }
+    case 'attachment.delete': {
+      const target = String(canon(d, op.ref));
+      const gone = (list: Task['attachments']) => list.filter((a) => String(a.id) !== target && !(isLocalRef(op.ref) && a.key === op.ref.slice(2)));
+      for (const t of d.tasks.values()) if (t.attachments.some((a) => String(a.id) === target || (isLocalRef(op.ref) && a.key === op.ref.slice(2)))) setTask(d, { ...t, attachments: gone(t.attachments) });
+      for (const p of d.projects.values()) if (p.attachments.some((a) => String(a.id) === target)) d.projects.set(String(p.id), { ...p, attachments: gone(p.attachments) });
+      return;
+    }
+    case 'attachment.restore': return; // the server sends the task (or project) back with it
     case 'view.delete': {
       const v = find(d, d.views, op.ref);
       if (v) d.views.set(String(v.id), { ...v, deletedAt: at });
@@ -490,6 +602,31 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     case 'undo': return; // only the server knows the whole batch; a preview stands in for it
     default: return;
   }
+}
+
+/** A project from a template, made here as the server will make it (the same keys, from planProject). */
+function makeProject(d: Data, tpl: Template, key: string, input: Extract<Op, { type: 'template.instantiate' }>['input'], at: string) {
+  const plan = planProject(tpl.payload, input, key);
+  const project: Project = {
+    id: `k:${key}`, key, name: plan.name, areaId: canon(d, plan.areaId), status: 'active', outcome: plan.outcome, startDate: plan.startDate, deadlineDate: plan.deadlineDate,
+    rank: rankBetween(lastRank(d.projects.values()), null), completedAt: null, archivedAt: null, health: null, fieldIds: plan.fieldIds.map((x) => canon(d, x)),
+    templateId: tpl.id, templateVersion: tpl.version, attachments: [], deletedAt: null, updatedAt: at,
+    sections: plan.sections.map((s) => ({ id: `k:${s.key}` as Ref, key: s.key, name: s.name, rank: s.rank })),
+  };
+  d.projects.set(String(project.id), project);
+  d.keys.set(key, String(project.id));
+  for (const s of plan.sections) d.keys.set(s.key, `k:${s.key}`);
+  const people = (refs: Task['people']) => refs.filter((p) => !!find(d, d.people, p.personId));
+  for (const t of plan.tasks) {
+    const task = newTask(d, t.key, {
+      ...t.fields, people: people(t.fields.people ?? []), status: 'open', projectId: project.id,
+      sectionId: t.sectionKey ? (`k:${t.sectionKey}` as Ref) : null, parentId: t.parentKey ? (`k:${t.parentKey}` as Ref) : null,
+    }, at, 'template');
+    setTask(d, withChecklist({ ...task, dependsOn: t.dependsOn.map((k) => `k:${k}` as Ref) }, t.checklist.map((c) => ({ id: `k:${c.key}` as Ref, key: c.key, text: c.text, done: false, rank: c.rank }))));
+    d.keys.set(t.key, String(task.id));
+    addTags(d, task.tags);
+  }
+  d.templates.set(String(tpl.id), { ...tpl, lastUsedAt: at });
 }
 
 // ── routines, occurrences, progress and timers ────────────────────────────
@@ -566,6 +703,7 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
         priority: f.priority ?? 'normal', necessity: f.necessity ?? 'must', channel: f.channel ?? null, missedPolicy: f.missedPolicy ?? 'expire',
         template: f.template ?? {}, estimateMin: f.estimateMin ?? null, notify: f.notify ?? null, lastCompletedAt: null, lastOccurrence: null,
         personId: canon(d, f.personId ?? null), prepFor: canon(d, f.prepFor ?? null), originDate: f.originDate ?? null,
+        creates: f.creates ?? 'task', templateId: canon(d, f.templateId ?? null), carryCap: f.carryCap ?? null,
         rules: [{ id: `k:${op.ruleKey}`, key: op.ruleKey, layer: 'base', effectiveFrom: op.rule.startDate, effectiveUntil: null, spec: op.rule }],
         rank: f.rank ?? rankBetween(lastRank(d.routines.values()), null), createdAt: at, updatedAt: at, deletedAt: null, version: 0,
       };
@@ -581,6 +719,7 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
       for (const k of DAY_FIELDS) if (op.changes[k] !== undefined) next[k] = canon(d, op.changes[k] ?? null);
       if (op.changes.personId !== undefined) next.personId = canon(d, op.changes.personId);
       if (op.changes.prepFor !== undefined) next.prepFor = canon(d, op.changes.prepFor);
+      if (op.changes.templateId !== undefined) next.templateId = canon(d, op.changes.templateId);
       putRoutine(next);
       if (op.changes.status === 'ended') {
         for (const t of occurrenceRows(d, r)) if (!t.completedAt && !t.deletedAt && (!t.windowEnd || Date.parse(t.windowEnd) > Date.parse(at))) setTask(d, { ...t, status: 'canceled', completedAt: at });
@@ -691,9 +830,10 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
         case 'progress':
           if (op.amount) setTask(d, withProgress(t, op.amount, at));
           break;
+        case 'keep':
         case 'edit': {
           const ch = op.changes ?? {};
-          const next: Task = { ...t, detached: true };
+          const next: Task = op.action === 'keep' ? { ...t, decidedAt: at, detached: t.detached || Object.keys(ch).length > 0 } : { ...t, detached: true };
           if (ch.title) next.title = ch.title;
           if (ch.description !== undefined) next.description = ch.description;
           if ((ch.scheduledDate || ch.scheduledTime) && ctx) {
@@ -745,6 +885,13 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
 
 // ── undo, shown at once ───────────────────────────────────────────────────
 
+/** The changes that put a task back as it was (custom fields: just the ones the change named). */
+function undoChanges(t: Task, changes: TaskChanges): TaskChanges {
+  const out = pick(t, Object.keys(changes).filter((k) => k !== 'fields')) as TaskChanges;
+  if (changes.fields) out.fields = Object.fromEntries(Object.keys(changes.fields).map((k) => [k, t.fields[k] ?? null]));
+  return out;
+}
+
 let n = 0;
 const localId = () => `00000000-0000-4000-8000-${(++n).toString(16).padStart(12, '0')}`;
 const pick = (t: object, keys: string[]) => Object.fromEntries(keys.map((k) => [k, (t as Record<string, unknown>)[k]]));
@@ -766,7 +913,7 @@ export function previewUndo(before: Data, op: Op): Op[] | undefined {
       for (const ref of refs) {
         const t = find(before, before.tasks, ref);
         if (!t) continue;
-        out.push({ id: id(), type: 'task.update', ref: t.id, changes: pick(t, Object.keys(op.changes)) as TaskChanges, base: {} });
+        out.push({ id: id(), type: 'task.update', ref: t.id, changes: undoChanges(t, op.changes), base: {} });
         if (op.type === 'task.update' && op.completeSubtasks) {
           for (const s of before.tasks.values()) {
             if (sameRef(before, s.parentId, t.id) && !s.deletedAt && !s.completedAt) out.push({ id: id(), type: 'task.update', ref: s.id, changes: { status: s.status as NonNullable<TaskChanges['status']> }, base: {} });
@@ -775,6 +922,26 @@ export function previewUndo(before: Data, op: Op): Op[] | undefined {
       }
       return out;
     }
+    case 'task.updateEach': {
+      const out: Op[] = [];
+      for (const item of op.items) {
+        const t = find(before, before.tasks, item.ref);
+        if (t) out.push({ id: id(), type: 'task.update', ref: t.id, changes: undoChanges(t, item.changes), base: {} });
+      }
+      return out;
+    }
+    case 'field.create': return [{ id: id(), type: 'field.delete', ref: `k:${op.key}` }];
+    case 'field.update': {
+      const f = find(before, before.fields, op.ref);
+      return f ? [{ id: id(), type: 'field.update', ref: op.ref, changes: pick(f, Object.keys(op.changes)) }] : undefined;
+    }
+    case 'template.create': return [{ id: id(), type: 'template.delete', ref: `k:${op.key}` }];
+    case 'template.update': {
+      const t = find(before, before.templates, op.ref);
+      return t ? [{ id: id(), type: 'template.update', ref: op.ref, changes: pick(t, Object.keys(op.changes)), base: {} }] : undefined;
+    }
+    case 'template.instantiate': return [{ id: id(), type: 'project.delete', ref: `k:${op.key}` }];
+    case 'attachment.delete': return [{ id: id(), type: 'attachment.restore', ref: op.ref }];
     case 'task.delete': {
       const ids = descendants(before, op.refs.map((r) => find(before, before.tasks, r)).filter((t): t is Task => !!t && !t.deletedAt).map((t) => String(t.id)));
       return [{ id: id(), type: 'task.restore', refs: ids.map((x) => (/^\d+$/.test(x) ? Number(x) : (x as Ref))) }];

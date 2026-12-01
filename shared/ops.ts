@@ -8,21 +8,29 @@
 // a conflict for you to decide.
 
 import { z } from 'zod';
-import { CHANNELS, GROUP_BYS, NECESSITIES, NOTE_KINDS, PERSON_CATEGORIES, PRESETS, PRIORITIES, PROJECT_STATUSES, ROLES, type Note, type Project, type Area, type Person, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs, type Routine, type RoutineGroup, type RoutinePause, type RunningTimer, OPEN_ENDED, OVERVIEW_WIDGETS, type SyncedSettings } from './tasks/model';
+import { CHANNELS, ContactSchema, GROUP_BYS, HealthOverridesSchema, HealthSchema, LAYOUTS, NECESSITIES, NOTE_KINDS, PERSON_CATEGORIES, PRESETS, PRIORITIES, PROJECT_STATUSES, ROLES, type Note, type Project, type Area, type Person, type Review, type SavedView, type Task, SORT_BYS, TaskFields, type NavPrefs, type Routine, type RoutineGroup, type RoutinePause, type RunningTimer, OPEN_ENDED, OVERVIEW_WIDGETS, type SyncedSettings, ZOOMS } from './tasks/model';
 import { POLICIES, RuleSpecSchema } from './recurrence/rule';
 import { ItemNotifySchema } from './notify';
+import { type CustomField, FIELD_TYPES, FieldNameSchema, FieldOptionsSchema } from './fields';
+import { InstanceInputSchema, type Template, TemplatePayloadSchema } from './templates/model';
 
 const uuid = z.uuid();
 /** when the change was made on the device (offline changes arrive later); the server keeps it within reason */
 const base = { id: uuid, at: z.iso.datetime().optional() };
 const ref = TaskFields.shape.parentId.unwrap().unwrap();
 
+const fieldKey = z.string().regex(/^field:(\d+|k:[0-9a-f-]{36})$/) as unknown as z.ZodType<`field:${string}`>;
 const ProjectFields = z.object({
   name: z.string().trim().min(1, 'A project needs a name.').max(200),
   areaId: ref.nullable(),
   status: z.enum(PROJECT_STATUSES),
   outcome: z.string().max(2000),
+  startDate: TaskFields.shape.startDate.unwrap(),
   deadlineDate: TaskFields.shape.deadlineDate.unwrap(),
+  /** its own attention thresholds (null: yours) */
+  health: HealthOverridesSchema.nullable(),
+  /** the custom fields its views show */
+  fieldIds: z.array(ref).max(20),
   rank: z.string().min(1).max(64),
   /** archive (out of active lists, with its tasks) or restore */
   archived: z.boolean(),
@@ -34,12 +42,20 @@ const AreaFields = z.object({
 const PersonFields = z.object({
   name: z.string().trim().min(1, 'A person needs a name.').max(160), relationship: z.string().max(80), preferredChannel: z.enum(CHANNELS).nullable(),
   category: z.enum(PERSON_CATEGORIES).nullable(), about: z.string().max(20000), keepInTouchDays: z.number().int().min(1).max(730).nullable(), archived: z.boolean(),
+  contacts: z.array(ContactSchema).max(20),
 }).partial();
 const NoteFields = z.object({
   personId: ref.nullable(), taskId: ref.nullable(), projectId: ref.nullable(), kind: z.enum(NOTE_KINDS),
   body: z.string().trim().min(1, 'Write something in the note.').max(20000), notedAt: z.iso.datetime(),
 }).partial();
-const ViewFields = z.object({ name: z.string().trim().min(1, 'Name the view.').max(80), query: z.string().max(1000), groupBy: z.enum(GROUP_BYS), sort: z.enum(SORT_BYS), pinned: z.boolean(), rank: z.string().min(1).max(64) }).partial();
+const ViewFields = z.object({
+  name: z.string().trim().min(1, 'Name the view.').max(80), query: z.string().max(1000), groupBy: z.union([z.enum(GROUP_BYS), fieldKey]), sort: z.union([z.enum(SORT_BYS), fieldKey]),
+  pinned: z.boolean(), rank: z.string().min(1).max(64),
+  layout: z.enum(LAYOUTS), projectId: ref.nullable(),
+  options: z.object({ cardFields: z.array(ref).max(8).optional(), zoom: z.enum(ZOOMS).optional(), showDone: z.boolean().optional() }),
+}).partial();
+const CustomFieldFields = z.object({ name: FieldNameSchema, type: z.enum(FIELD_TYPES), options: FieldOptionsSchema, rank: z.string().min(1).max(64) }).partial();
+const TemplateFields = z.object({ name: z.string().trim().min(1, 'Name the template.').max(200), description: z.string().max(2000), payload: TemplatePayloadSchema }).partial();
 const SectionFields = z.object({ name: z.string().trim().min(1, 'A section needs a name.').max(120), rank: z.string().min(1).max(64) }).partial();
 const ChecklistFields = z.object({ text: z.string().trim().min(1).max(500), done: z.boolean(), rank: z.string().min(1).max(64) }).partial();
 const RoutineFields = z.object({
@@ -54,6 +70,10 @@ const RoutineFields = z.object({
   necessity: z.enum(NECESSITIES),
   channel: z.enum(CHANNELS).nullable(),
   missedPolicy: z.enum(POLICIES),
+  /** a recurring project: each occurrence makes a project from this template */
+  creates: z.enum(['task', 'project']),
+  templateId: ref.nullable(),
+  carryCap: z.number().int().min(1).max(50).nullable(),
   template: z.object({
     checklist: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
     tags: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
@@ -84,6 +104,8 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('task.update'), ref, changes: TaskFields, base: z.record(z.string(), z.unknown()), completeSubtasks: z.boolean().optional() }),
   z.object({ ...base, type: z.literal('task.bulkCreate'), items: z.array(z.object({ key: uuid, parentKey: uuid.nullable(), fields: TaskFields })).min(1).max(200) }),
   z.object({ ...base, type: z.literal('task.bulkUpdate'), refs: z.array(ref).min(1).max(500), changes: TaskFields, bases: z.record(z.string(), z.record(z.string(), z.unknown())) }),
+  /** different changes to several tasks, as one step (a Board move of several cards, a Timeline shift with what waits for it) */
+  z.object({ ...base, type: z.literal('task.updateEach'), items: z.array(z.object({ ref, changes: TaskFields, base: z.record(z.string(), z.unknown()) })).min(1).max(200) }),
   z.object({ ...base, type: z.literal('task.delete'), refs: z.array(ref).min(1).max(500) }),
   z.object({ ...base, type: z.literal('task.restore'), refs: z.array(ref).min(1).max(500) }),
   z.object({ ...base, type: z.literal('checklist.add'), taskRef: ref, key: uuid, text: z.string().trim().min(1).max(500), rank: z.string().min(1).max(64) }),
@@ -110,6 +132,7 @@ export const OpSchema = z.discriminatedUnion('type', [
     z.object({ key: z.literal('overview'), value: z.object({ order: z.array(z.enum(OVERVIEW_WIDGETS)).max(30), hidden: z.array(z.enum(OVERVIEW_WIDGETS)).max(30) }).nullable() }),
     z.object({ key: z.literal('priorities'), value: z.object({ date: civil, refs: z.array(ref).max(3) }).nullable() }),
     z.object({ key: z.literal('reviewedOn'), value: civil.nullable() }),
+    z.object({ key: z.literal('projectHealth'), value: HealthSchema.nullable() }),
   ]) }),
   // routines (docs/recurrence.md)
   z.object({ ...base, type: z.literal('routine.create'), key: uuid, fields: RoutineFields, rule: RuleSpecSchema, ruleKey: uuid }),
@@ -126,7 +149,7 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('pause.create'), key: uuid, routineRef: ref.nullable(), groupRef: ref.nullable(), fields: PauseFields.required({ startsOn: true, endsOn: true }) }),
   z.object({ ...base, type: z.literal('pause.update'), ref, changes: PauseFields }),
   z.object({ ...base, type: z.literal('pause.delete'), ref }),
-  z.object({ ...base, type: z.literal('occurrence.act'), occurrence, action: z.enum(['done', 'reopen', 'skip', 'progress', 'edit']), amount: z.number().min(-100000).max(100000).refine((n) => n !== 0).optional(), changes: OccurrenceChanges.optional() }),
+  z.object({ ...base, type: z.literal('occurrence.act'), occurrence, action: z.enum(['done', 'reopen', 'skip', 'progress', 'edit', 'keep']), amount: z.number().min(-100000).max(100000).refine((n) => n !== 0).optional(), changes: OccurrenceChanges.optional() }),
   // progress toward any measured task, and timers
   z.object({ ...base, type: z.literal('progress.add'), taskRef: ref, amount: z.number().min(-100000).max(100000).refine((n) => n !== 0, 'Add something other than zero.'), note: z.string().max(500).optional() }),
   z.object({ ...base, type: z.literal('timer.start'), taskRef: ref.nullable(), occurrence: occurrence.nullable() }),
@@ -142,6 +165,23 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('task.followedUp'), taskRef: ref, personRef: ref.nullable(), noteKey: uuid, note: z.string().trim().max(20000).optional(), next: TaskFields.shape.followUpDate.unwrap().nullable() }),
   /** an area reviewed: its cadence starts again */
   z.object({ ...base, type: z.literal('area.reviewed'), ref }),
+  // custom fields: definitions (values travel on tasks)
+  z.object({ ...base, type: z.literal('field.create'), key: uuid, fields: CustomFieldFields.required({ name: true, type: true }) }),
+  z.object({ ...base, type: z.literal('field.update'), ref, changes: CustomFieldFields.omit({ type: true }) }),
+  z.object({ ...base, type: z.literal('field.delete'), ref }),
+  // templates
+  z.object({ ...base, type: z.literal('template.create'), key: uuid, fields: TemplateFields.required({ name: true, payload: true }) }),
+  z.object({ ...base, type: z.literal('template.update'), ref, changes: TemplateFields, base: z.record(z.string(), z.unknown()) }),
+  z.object({ ...base, type: z.literal('template.delete'), ref }),
+  /** a project from a template: the version you previewed, your start, deadline, variables and changes */
+  z.object({ ...base, type: z.literal('template.instantiate'), key: uuid, templateRef: ref, version: z.number().int().min(1), input: InstanceInputSchema }),
+  /** the weekly review: where you are, what you picked, done */
+  z.object({ ...base, type: z.literal('review.save'), kind: z.literal('weekly'), period: civil, step: z.string().max(40).optional(),
+    progress: z.object({ seen: z.array(z.string().max(40)).max(20).optional(), priorities: z.array(ref).max(7).optional(), captured: z.number().int().min(0).max(1000).optional() }).optional(),
+    completed: z.boolean().optional() }),
+  // attachments (uploaded with POST /api/attachments; deleting and restoring are ops, so Undo works)
+  z.object({ ...base, type: z.literal('attachment.delete'), ref }),
+  z.object({ ...base, type: z.literal('attachment.restore'), ref }),
   z.object({ ...base, type: z.literal('undo'), batchId: uuid }),
 ]);
 export type Op = z.infer<typeof OpSchema>;
@@ -162,6 +202,9 @@ export interface OpResult {
   people?: Person[];
   notes?: Note[];
   views?: SavedView[];
+  fields?: CustomField[];
+  templates?: Template[];
+  reviews?: Review[];
   nav?: NavPrefs;
   /** settings this change set (only the keys it touched) */
   settings?: Partial<SyncedSettings>;

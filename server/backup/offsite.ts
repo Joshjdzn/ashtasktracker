@@ -60,6 +60,16 @@ export async function putObject(cfg: OffsiteConfig, key: string, body: Buffer, n
   }
 }
 
+/** Fetch an object (null if it isn't there). */
+export async function getObject(cfg: OffsiteConfig, key: string, now = new Date(), fetchImpl: typeof fetch = fetch): Promise<Buffer | null> {
+  const url = `${cfg.endpoint}/${cfg.bucket}/${encodePath(key)}`;
+  const headers = signS3({ method: 'GET', url, region: cfg.region, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, body: Buffer.alloc(0), now });
+  const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(120_000) });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`storage answered ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
 /** Upload the newest snapshot that isn't off-site yet. */
 export async function copyNewestOffsite(db: Db, cfg: OffsiteConfig | null, now: Date, fetchImpl: typeof fetch = fetch)
   : Promise<{ configured: false } | { configured: true; uploaded: number | null; key?: string }> {

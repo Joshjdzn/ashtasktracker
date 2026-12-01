@@ -15,13 +15,15 @@ import { parseCapture } from '../../shared/capture/parse';
 import { fieldsFromCapture } from '../../shared/capture/fields';
 import { logicalDate } from '../../shared/time/logicalday';
 import { civilOf } from '../../shared/time/zone';
-import { loadAreas, loadNav, loadNotes, loadPeople, loadProjects, loadSettings, loadTasks, loadViews, resolveRef } from '../tasks/load';
+import { loadAreas, loadFields, loadNav, loadNotes, loadPeople, loadProjects, loadReviews, loadSettings, loadTasks, loadTemplates, loadViews, resolveRef } from '../tasks/load';
 import { runOps } from '../ops/run';
 import { loadGroups, loadPauses, loadRoutines, loadTimer, resolveRoutineRef } from '../routines/load';
 import '../tasks/specs';
 
 /** Recently finished work stays on the device (Done today, quick undo); older work is in the archive. */
 const KEEP_DONE_DAYS = 14;
+/** Weekly reviews a device keeps: this one and the last few (to resume, and to say when you last did one). */
+const KEEP_REVIEW_DAYS = 35;
 /** Deltas overlap by this much, so a slow transaction that committed late is never missed. */
 const OVERLAP_SECONDS = 60;
 const ARCHIVE_PAGE = 60;
@@ -39,11 +41,11 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const u = await ctx.db.one<{ epoch: string; now: string }>(`SELECT sync_epoch AS epoch, now() AS now FROM users WHERE id = $1`, [userId]);
     const full = !q.since || q.epoch !== u!.epoch;
     const since = q.since ? new Date(Date.parse(q.since) - OVERLAP_SECONDS * 1000).toISOString() : null;
-    const [tasks, projects, areas, people, views, tags, nav, routines, groups, pauses, timer, settings, notes] = await Promise.all([
+    const [tasks, projects, areas, people, views, tags, nav, routines, groups, pauses, timer, settings, notes, fields, templates, reviews] = await Promise.all([
       full ? loadTasks(ctx.db, userId, `deleted_at IS NULL AND (completed_at IS NULL OR completed_at > now() - make_interval(days => ${KEEP_DONE_DAYS}))`)
-        : loadTasks(ctx.db, userId, 'updated_at > $2', [since]),
+        : loadTasks(ctx.db, userId, 'updated_at > $2 OR id IN (SELECT task_id FROM attachments WHERE updated_at > $2 AND task_id IS NOT NULL)', [since]),
       full ? loadProjects(ctx.db, userId, 'deleted_at IS NULL')
-        : loadProjects(ctx.db, userId, 'updated_at > $2 OR id IN (SELECT project_id FROM project_sections WHERE updated_at > $2)', [since]),
+        : loadProjects(ctx.db, userId, 'updated_at > $2 OR id IN (SELECT project_id FROM project_sections WHERE updated_at > $2) OR id IN (SELECT project_id FROM attachments WHERE updated_at > $2)', [since]),
       full ? loadAreas(ctx.db, userId, 'deleted_at IS NULL') : loadAreas(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadPeople(ctx.db, userId, 'deleted_at IS NULL') : loadPeople(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadViews(ctx.db, userId, 'deleted_at IS NULL') : loadViews(ctx.db, userId, 'updated_at > $2', [since]),
@@ -55,9 +57,12 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
       loadTimer(ctx.db, userId),
       loadSettings(ctx.db, userId),
       full ? loadNotes(ctx.db, userId, 'deleted_at IS NULL') : loadNotes(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadFields(ctx.db, userId, 'deleted_at IS NULL') : loadFields(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadTemplates(ctx.db, userId, 'deleted_at IS NULL') : loadTemplates(ctx.db, userId, 'updated_at > $2', [since]),
+      full ? loadReviews(ctx.db, userId, `period_start > (now() - make_interval(days => ${KEEP_REVIEW_DAYS}))::date`) : loadReviews(ctx.db, userId, 'updated_at > $2', [since]),
     ]);
     return {
-      tasks, projects, areas, people, notes, views, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, settings, cursor: u!.now, epoch: u!.epoch, full,
+      tasks, projects, areas, people, notes, views, fields, templates, reviews, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, settings, cursor: u!.now, epoch: u!.epoch, full,
     } satisfies WorkingSet;
   });
 
@@ -113,6 +118,40 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
         ORDER BY t.completed_at DESC LIMIT 200`, [userId, id]);
     const tasks = ids.length ? await loadTasks(ctx.db, userId, 'id = ANY($2::bigint[])', [ids.map((r) => Number(r.id))]) : [];
     return { tasks: tasks.sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '')) };
+  });
+
+  // Kept and cancelled commitments, all of them (the device keeps two weeks): newest first, a page at a time,
+  // by words in the title, by person, by which side owes, and kept or cancelled.
+  app.get('/api/commitments/history', async (req) => {
+    const { userId } = requireScope(req, 'read');
+    const q = parse(z.object({
+      q: z.string().trim().max(200).optional(), person: z.string().max(40).optional(),
+      side: z.enum(['mine', 'theirs']).optional(), state: z.enum(['fulfilled', 'cancelled']).optional(),
+      before: z.string().regex(/^[^~]{10,40}~\d{1,18}$/, 'That page link is out of date.').optional(),
+    }), req.query);
+    const [beforeAt, beforeId] = q.before ? q.before.split('~') : [null, null];
+    if (beforeAt && Number.isNaN(Date.parse(beforeAt))) throw badRequest('That page link is out of date.');
+    const personId = q.person ? await resolveRef(ctx.db, userId, 'people', /^\d+$/.test(q.person) ? Number(q.person) : (q.person as `k:${string}`)) : null;
+    const self = await ctx.db.one<{ id: number }>(`SELECT id FROM people WHERE user_id = $1 AND is_self`, [userId]);
+    // which roles make a commitment, by side: what you owe (promised, asked of you) and what you're owed (handed off, owed to you)
+    const roles = q.side === 'mine' ? ['promised_to', 'requester'] : q.side === 'theirs' ? ['responsible', 'waiting_on'] : ['promised_to', 'requester', 'responsible', 'waiting_on'];
+    const statuses = q.state === 'fulfilled' ? ['done'] : q.state === 'cancelled' ? ['canceled', 'skipped'] : ['done', 'canceled', 'skipped'];
+    const words = q.q ? `%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+    const ids = await ctx.db.query<{ id: number }>(
+      `SELECT t.id FROM tasks t
+        WHERE t.user_id = $1 AND t.deleted_at IS NULL AND t.kind <> 'occurrence' AND t.completed_at IS NOT NULL AND t.status = ANY($2::text[])
+          AND EXISTS (SELECT 1 FROM task_people p WHERE p.task_id = t.id AND p.role = ANY($3::text[]) AND p.person_id IS DISTINCT FROM $4
+                       AND ($5::bigint IS NULL OR p.person_id = $5))
+          AND ($6::text IS NULL OR t.title ILIKE $6 OR word_similarity($7, t.title) > 0.45)
+          AND ($8::timestamptz IS NULL OR (t.completed_at, t.id) < ($8::timestamptz, $9::bigint))
+        ORDER BY t.completed_at DESC, t.id DESC LIMIT ${ARCHIVE_PAGE + 1}`,
+      [userId, statuses, roles, self?.id ?? null, personId, words, q.q ?? '', beforeAt, beforeId]);
+    const page = ids.slice(0, ARCHIVE_PAGE).map((r) => Number(r.id));
+    const tasks = page.length ? await loadTasks(ctx.db, userId, 'id = ANY($2::bigint[])', [page]) : [];
+    const order = new Map(page.map((id, i) => [id, i]));
+    tasks.sort((a, b) => order.get(Number(a.id))! - order.get(Number(b.id))!);
+    const last = tasks[tasks.length - 1];
+    return { tasks, next: ids.length > ARCHIVE_PAGE && last ? `${last.completedAt}~${String(last.id)}` : null };
   });
 
   app.get('/api/tasks/:ref/history', async (req) => {
