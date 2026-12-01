@@ -209,7 +209,7 @@ describe('a whole day', () => {
     const tracked = await t.db.one<{ min: number }>(`SELECT (sum(extract(epoch FROM ended_at - started_at)) / 60)::float8 AS min FROM time_entries WHERE task_id = $1`, [ids['Submit the expense report']!]);
     expect(tracked!.min).toBe(50);
     // iMessage's morning session wasn't done in its window; Texts and WhatsApp were
-    const occ = await t.db.query<{ title: string; status: string }>(`SELECT title, status FROM tasks WHERE user_id = $1 AND occurrence_key = '2026-12-08T10:00' ORDER BY title`, [userId]);
+    const occ = await t.db.query<{ title: string; status: string }>(`SELECT title, status FROM tasks WHERE user_id = $1 AND occurrence_key = '2026-12-08T10:00' ORDER BY title COLLATE "C"`, [userId]);
     expect(occ.map((o) => `${o.title}: ${o.status}`)).toEqual(['Texts: done', 'WhatsApp: done', 'iMessage: missed']);
   });
 });
