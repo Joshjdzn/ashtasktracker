@@ -22,7 +22,7 @@ import { Picker } from '../components/Picker';
 import { Popover, usePopover } from '../components/Popover';
 import { Rows } from '../components/Lists';
 import { Button, Dialog, Field, PageHead, Panel } from '../components/ui';
-import { dayLabel, longDate } from '../format';
+import { dayInline, dayLabel, longDate } from '../format';
 
 const isOpen = (t: Task) => !TERMINAL.has(t.status) && t.status !== 'someday';
 
@@ -143,7 +143,7 @@ export function ReviewPage() {
                 <li key={String(t.id)}>
                   <button className={`star-btn ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => star(t)} disabled={!on && stars.length >= 3} aria-label={`${on ? 'Unpick' : 'Pick'} ${t.title}`}><Star aria-hidden /></button>
                   <span className="rv-title">{t.title}</span>
-                  <span className="dim small">{t.scheduledDate === tomorrow ? 'tomorrow' : t.deadlineDate ? `due ${dayLabel(t.deadlineDate, day.today).toLowerCase()}` : ''}</span>
+                  <span className="dim small">{t.scheduledDate === tomorrow ? 'tomorrow' : t.deadlineDate ? `due ${dayInline(t.deadlineDate, day.today)}` : ''}</span>
                 </li>
               );
             })}

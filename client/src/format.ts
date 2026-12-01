@@ -76,6 +76,12 @@ export function dayLabel(date: string, today: string): string {
   return `${MONTHS[m - 1]} ${d}${y !== parts(today).y ? `, ${y}` : ''}`;
 }
 
+/** dayLabel mid-sentence: "due tomorrow", but "due Fri" and "due Nov 28". */
+export function dayInline(date: string, today: string): string {
+  const label = dayLabel(date, today);
+  return Math.abs(dayDiff(date, today)) <= 1 ? label.toLowerCase() : label;
+}
+
 /** "Tomorrow", "Friday, Dec 12" — for headings. */
 export function dayHeading(date: string, today: string): string {
   const diff = dayDiff(date, today);

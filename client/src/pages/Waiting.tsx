@@ -19,7 +19,7 @@ import { liveTasks } from '../store/select';
 import { useOpenTask } from '../components/TaskRow';
 import { NudgeButton } from '../components/Nudge';
 import { Empty, PageHead, Panel } from '../components/ui';
-import { dayLabel } from '../format';
+import { dayInline } from '../format';
 
 export function WaitingPage() {
   const data = useData();
@@ -76,8 +76,8 @@ function WaitingRow({ t }: { t: Task }) {
           {who.map((p) => <Link key={String(p!.id)} className="mchip lavender" to={`/people/${String(p!.id)}`} onClick={(e) => e.stopPropagation()}>{p!.name}</Link>)}
           {bucket && bucket !== 'together' && <span className="mchip plain">{BUCKET_LABEL[bucket]}</span>}
           <span className={`mchip ${sig.long ? 'salmon' : 'plain'}`}>{days === 0 ? 'Since today' : `Waiting ${days} ${days === 1 ? 'day' : 'days'}`}</span>
-          {t.expectedBy && <span className={`mchip ${t.expectedBy < day.today ? 'red' : ''}`}>{t.expectedBy < day.today ? 'Was expected' : 'Expected'} {dayLabel(t.expectedBy, day.today).toLowerCase()}</span>}
-          {t.followUpDate && <span className={`mchip ${due ? 'salmon' : 'cyan'}`}><CalendarClock aria-hidden />Follow up {dayLabel(t.followUpDate, day.today).toLowerCase()}{t.followUpEveryDays ? `, then every ${t.followUpEveryDays} days` : ''}</span>}
+          {t.expectedBy && <span className={`mchip ${t.expectedBy < day.today ? 'red' : ''}`}>{t.expectedBy < day.today ? 'Was expected' : 'Expected'} {dayInline(t.expectedBy, day.today)}</span>}
+          {t.followUpDate && <span className={`mchip ${due ? 'salmon' : 'cyan'}`}><CalendarClock aria-hidden />Follow up {dayInline(t.followUpDate, day.today)}{t.followUpEveryDays ? `, then every ${t.followUpEveryDays} days` : ''}</span>}
         </span>
       </button>
       <span className="wr-actions">

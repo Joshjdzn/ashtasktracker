@@ -8,7 +8,7 @@ import { type Commitment, STATE_LABEL } from '../../../shared/tasks/commitments'
 import { useActions } from '../store/actions';
 import { find } from '../store/local';
 import { useData, useDay } from '../store/react';
-import { dayLabel, dayOfInstant } from '../format';
+import { dayInline, dayOfInstant } from '../format';
 import { NudgeButton } from './Nudge';
 import { useOpenTask } from './TaskRow';
 
@@ -34,10 +34,10 @@ function CommitmentRow({ c, showPerson }: { c: Commitment; showPerson: boolean }
         <span className="tmeta">
           {who && <Link className={`mchip ${c.side === 'mine' ? 'pink' : 'lavender'}`} to={`/people/${String(who.id)}`} onClick={(e) => e.stopPropagation()}>{who.name}</Link>}
           <span className="mchip plain">{KIND[c.bucket]}</span>
-          <span className={`mchip ${TONE[c.state]}`}>{STATE_LABEL[c.state]}{c.state === 'fulfilled' && c.task.completedAt ? ` ${dayLabel(dayOfInstant(c.task.completedAt, day), day.today).toLowerCase()}` : ''}</span>
-          {c.due && <span className={`mchip ${c.state === 'overdue' ? 'red' : ''}`}>{c.side === 'mine' ? 'Due' : 'Expected'} {dayLabel(c.due, day.today).toLowerCase()}</span>}
-          {c.movedFrom && <span className="mchip yellow">Moved from {dayLabel(c.movedFrom, day.today).toLowerCase()}</span>}
-          {open && c.task.followUpDate && <span className={`mchip ${c.task.followUpDate <= day.today ? 'salmon' : 'cyan'}`}>Follow up {dayLabel(c.task.followUpDate, day.today).toLowerCase()}</span>}
+          <span className={`mchip ${TONE[c.state]}`}>{STATE_LABEL[c.state]}{c.state === 'fulfilled' && c.task.completedAt ? ` ${dayInline(dayOfInstant(c.task.completedAt, day), day.today)}` : ''}</span>
+          {c.due && <span className={`mchip ${c.state === 'overdue' ? 'red' : ''}`}>{c.side === 'mine' ? 'Due' : 'Expected'} {dayInline(c.due, day.today)}</span>}
+          {c.movedFrom && <span className="mchip yellow">Moved from {dayInline(c.movedFrom, day.today)}</span>}
+          {open && c.task.followUpDate && <span className={`mchip ${c.task.followUpDate <= day.today ? 'salmon' : 'cyan'}`}>Follow up {dayInline(c.task.followUpDate, day.today)}</span>}
         </span>
       </button>
       {open && (

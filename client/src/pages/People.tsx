@@ -26,7 +26,7 @@ import { NotesLog } from '../components/Notes';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
 import { Button, Empty, PageHead, Panel } from '../components/ui';
-import { dayLabel, dayOfInstant, initials, shortDay } from '../format';
+import { dayInline, dayOfInstant, initials, shortDay } from '../format';
 import { NameEdit } from './Projects';
 
 const toRef = (s: string): Ref => (/^\d+$/.test(s) ? Number(s) : (s as Ref));
@@ -101,7 +101,7 @@ export function PeoplePage() {
         {(soon.length > 0 || catchUp.length > 0) && (
           <div className="people-heads">
             {soon.map(({ p, r, next }) => (
-              <Link key={String(r.id)} to={`/people/${String(p.id)}`} className="mchip lavender btnish"><Cake aria-hidden />{r.title}: {next === day.today ? 'today' : dayLabel(next!, day.today).toLowerCase()}</Link>
+              <Link key={String(r.id)} to={`/people/${String(p.id)}`} className="mchip lavender btnish"><Cake aria-hidden />{r.title}: {next === day.today ? 'today' : dayInline(next!, day.today)}</Link>
             ))}
             {catchUp.map((p) => <Link key={String(p.id)} to={`/people/${String(p.id)}`} className="mchip cyan btnish">Catch up with {p.name}</Link>)}
           </div>
@@ -188,8 +188,8 @@ export function PersonPage() {
           {p.relationship && <span className="mchip plain">{p.relationship}</span>}
           <span className="mchip pink tnum">You owe {mineOpen.length}</span>
           <span className="mchip lavender tnum">They owe {theirsOpen.length}</span>
-          {dates[0]?.next && <span className="mchip lavender"><CalendarHeart aria-hidden />{dates[0].r.title} {dates[0].next === day.today ? 'today' : dayLabel(dates[0].next, day.today).toLowerCase()}</span>}
-          {catchUp && <span className="mchip cyan">Time to catch up{last ? ` (last ${dayLabel(last, day.today).toLowerCase()})` : ''}</span>}
+          {dates[0]?.next && <span className="mchip lavender"><CalendarHeart aria-hidden />{dates[0].r.title} {dates[0].next === day.today ? 'today' : dayInline(dates[0].next, day.today)}</span>}
+          {catchUp && <span className="mchip cyan">Time to catch up{last ? ` (last ${dayInline(last, day.today)})` : ''}</span>}
         </div>
 
         <Panel title="Notes" sub={`A dated log: what was said, a call, a decision. Nothing needs to become a task.`}>
@@ -320,7 +320,7 @@ function AboutPanel({ p, last }: { p: Person; last: string | null }) {
           <select id="kit" className="select compact" value={p.keepInTouchDays ?? ''} onChange={(e) => act.person.update(p, { keepInTouchDays: e.target.value ? Number(e.target.value) : null }, 'Saved')}>
             {KEEP_IN_TOUCH.map(([d, l]) => <option key={l} value={d ?? ''}>{l}</option>)}
           </select>
-          <span className="dim small">{last ? `Last in touch ${dayLabel(last, day.today).toLowerCase()}` : 'No notes or finished tasks with them yet'}</span>
+          <span className="dim small">{last ? `Last in touch ${dayInline(last, day.today)}` : 'No notes or finished tasks with them yet'}</span>
         </div>
       </div>
     </Panel>

@@ -20,7 +20,7 @@ import { Lane, Rows } from '../components/Lists';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
 import { Button, Empty, PageHead } from '../components/ui';
-import { dayLabel, dayOfInstant } from '../format';
+import { dayInline, dayOfInstant } from '../format';
 import { FLAG_SHORT, NameEdit, ProgressLine, flagText } from './Projects';
 
 /** Ecosystem accents, in order: a new area takes the next one. */
@@ -170,10 +170,10 @@ function AreaReview({ a, due, nextOn, projects, flags, open, waiting }: {
       </div>
       {!a.reviewEveryDays ? <p className="dim small">Choose how often to look over {a.name}, and it’ll come due here (and in Overview).</p> : (
         <>
-          <p className="muted small">{a.lastReviewedAt ? `Last reviewed ${dayLabel(dayOfInstant(a.lastReviewedAt, day), day.today).toLowerCase()}` : 'Not reviewed yet'}{!due && nextOn ? `; next ${dayLabel(nextOn, day.today).toLowerCase()}` : ''}.</p>
+          <p className="muted small">{a.lastReviewedAt ? `Last reviewed ${dayInline(dayOfInstant(a.lastReviewedAt, day), day.today)}` : 'Not reviewed yet'}{!due && nextOn ? `; next ${dayInline(nextOn, day.today)}` : ''}.</p>
           {due && (
             <ul className="review-checks">
-              {look.map((p) => <li key={String(p.id)}><TriangleAlert aria-hidden /><span><Link to={`/projects/${String(p.id)}`}>{p.name}</Link>: {flags.get(String(p.id))!.map((f) => flagText(f, day.today)).join('; ')}</span></li>)}
+              {look.map((p) => <li key={String(p.id)}><TriangleAlert aria-hidden /><span><Link to={`/projects/${String(p.id)}`}>{p.name}</Link>: {flags.get(String(p.id))!.map((f) => flagText(f, day.today)).join(' · ')}</span></li>)}
               {overdue.length > 0 && <li>{overdue.length} overdue task{overdue.length === 1 ? '' : 's'}: {overdue.slice(0, 3).map((t) => `“${t.title}”`).join(', ')}{overdue.length > 3 ? '…' : ''}</li>}
               {untouched.length > 0 && <li>{untouched.length} task{untouched.length === 1 ? '' : 's'} with no date, untouched for a month: {untouched.slice(0, 3).map((t) => `“${t.title}”`).join(', ')}{untouched.length > 3 ? '…' : ''}</li>}
               {waiting.length > 0 && <li>{waiting.length} waiting on others</li>}

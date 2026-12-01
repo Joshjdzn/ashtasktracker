@@ -21,7 +21,7 @@ import { NotesLog } from '../components/Notes';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
 import { Button, Empty, PageHead } from '../components/ui';
-import { clock, dayHeading, dayLabel, minutesLabel, dayOfInstant } from '../format';
+import { clock, dayHeading, dayInline, dayLabel, minutesLabel, dayOfInstant } from '../format';
 
 const STATUS_LABEL: Record<(typeof PROJECT_STATUSES)[number], string> = { planning: 'Planning', active: 'Active', on_hold: 'On hold', done: 'Done' };
 const toRef = (s: string): Ref => (/^\d+$/.test(s) ? Number(s) : (s as Ref));
@@ -30,8 +30,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** A project's attention flag in words. */
 export function flagText(f: ProjectFlag, today: string): string {
   switch (f.rule) {
-    case 'overdue': return `Its deadline was ${dayLabel(f.date!, today).toLowerCase()}`;
-    case 'milestone': return `Milestone “${f.title}” was due ${dayLabel(f.date!, today).toLowerCase()}`;
+    case 'overdue': return `Its deadline was ${dayInline(f.date!, today)}`;
+    case 'milestone': return `Milestone “${f.title}” was due ${dayInline(f.date!, today)}`;
     case 'at_risk': return `Due ${f.days === 0 ? 'today' : `in ${plural(f.days!, 'day')}`}, ${f.open} of ${f.total} tasks still open`;
     case 'stalled': return `Nothing’s happened on it for ${plural(f.days!, 'day')}`;
     case 'no_next': return f.open ? `Nothing you can do now: ${f.open === 1 ? 'the open task is' : `all ${f.open} open tasks are`} waiting on someone or something` : 'Nothing left to do: add the next step, or mark it done';
@@ -208,7 +208,7 @@ export function ProjectPage() {
       />
       <div className="stack s4">
         {archived && (
-          <div className="device-alert" role="status"><Archive aria-hidden /><div><b>Archived {dayLabel(dayOfInstant(p.archivedAt!, day), day.today).toLowerCase()}.</b><p>It and its tasks are out of your lists. Restoring brings everything back as it was.</p></div>
+          <div className="device-alert" role="status"><Archive aria-hidden /><div><b>Archived {dayInline(dayOfInstant(p.archivedAt!, day), day.today)}.</b><p>It and its tasks are out of your lists. Restoring brings everything back as it was.</p></div>
             <Button icon={<ArchiveRestore aria-hidden />} onClick={() => act.project.archive(p, false)}>Restore</Button></div>
         )}
         <div className="panel project-head">

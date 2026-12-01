@@ -23,6 +23,7 @@ import { notifyUser } from '../server/notify/engine';
 import { createSnapshot } from '../server/backup/snapshot';
 import { restoreBackup } from '../server/backup/restore';
 import type { FetchFn } from '../server/notify/webpush';
+import { dayInline } from '../client/src/format';
 import { Clock, call, signInFully, testApp } from './helpers';
 
 type OpIn = z.input<typeof OpSchema>;
@@ -335,6 +336,16 @@ describe('areas', () => {
     expect(areaReviewDue(reviewed, '2026-12-31', 'America/New_York').due).toBe(true);
     await undo(rev!);
     expect((await t.db.one<{ at: string | null }>(`SELECT last_reviewed_at AS at FROM areas WHERE id = $1`, [a.id]))!.at).toBeNull();
+  });
+});
+
+describe('dates mid-sentence', () => {
+  it('lowercases only today, tomorrow and yesterday, never a weekday or a month', () => {
+    const today = '2026-12-01'; // a Tuesday
+    expect(['2026-12-01', '2026-12-02', '2026-11-30'].map((d) => `Due ${dayInline(d, today)}`)).toEqual(['Due today', 'Due tomorrow', 'Due yesterday']);
+    expect(`Follow up ${dayInline('2026-12-04', today)}`).toBe('Follow up Fri');
+    expect(`Last in touch ${dayInline('2026-11-28', today)}`).toBe('Last in touch Nov 28');
+    expect(`Moved from ${dayInline('2027-01-05', today)}`).toBe('Moved from Jan 5, 2027');
   });
 });
 

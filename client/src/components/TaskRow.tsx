@@ -14,7 +14,7 @@ import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { childCounts } from '../store/select';
 import { useData } from '../store/react';
-import { dayLabel, minutesLabel, timeLabel, whenLabel } from '../format';
+import { dayInline, dayLabel, minutesLabel, timeLabel, whenLabel } from '../format';
 import { quickDates } from './DatePanel';
 import { Menu, Popover, usePopover } from './Popover';
 import { useSelection, visibleRows } from './Selection';
@@ -113,10 +113,10 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
     if (task.status === 'someday') chips.push(<span key="sm" className="mchip"><Sofa aria-hidden />Someday</span>);
     if (task.status === 'waiting') chips.push(<span key="wt" className="mchip lavender"><Hourglass aria-hidden />Waiting{task.waitingFor ? `: ${task.waitingFor}` : ''}</span>);
     if (d.blocked) chips.push(<span key="bl" className="mchip"><Lock aria-hidden />Waits for another task</span>);
-    if (task.followUpDate) chips.push(<span key="fu" className={`mchip ${task.followUpDate <= day.today ? 'salmon' : 'cyan'}`}><CalendarClock aria-hidden />Follow up {dayLabel(task.followUpDate, day.today).toLowerCase()}</span>);
-    if (task.expectedBy) chips.push(<span key="ex" className={`mchip ${task.expectedBy < day.today ? 'red' : ''}`}><Hourglass aria-hidden />Expected {dayLabel(task.expectedBy, day.today).toLowerCase()}</span>);
+    if (task.followUpDate) chips.push(<span key="fu" className={`mchip ${task.followUpDate <= day.today ? 'salmon' : 'cyan'}`}><CalendarClock aria-hidden />Follow up {dayInline(task.followUpDate, day.today)}</span>);
+    if (task.expectedBy) chips.push(<span key="ex" className={`mchip ${task.expectedBy < day.today ? 'red' : ''}`}><Hourglass aria-hidden />Expected {dayInline(task.expectedBy, day.today)}</span>);
   } else if (task.completedAt && task.status === 'done') {
-    chips.push(<span key="dn" className="mchip mint"><Check aria-hidden />Done {dayLabel(task.completedAt.slice(0, 10) <= day.today ? task.completedAt.slice(0, 10) : day.today, day.today).toLowerCase()}</span>);
+    chips.push(<span key="dn" className="mchip mint"><Check aria-hidden />Done {dayInline(task.completedAt.slice(0, 10) <= day.today ? task.completedAt.slice(0, 10) : day.today, day.today)}</span>);
   } else if (task.status === 'canceled') chips.push(<span key="cn" className="mchip"><Ban aria-hidden />Canceled</span>);
   if (!opts.hideProject && project) chips.push(<span key="pj" className="mchip plain"><Folder aria-hidden />{project.name}{section ? ` › ${section.name}` : ''}</span>);
   else if (!opts.hideProject && area) chips.push(<span key="ar" className="mchip plain"><i className="dot" style={{ background: area.color }} aria-hidden />{area.name}</span>);
