@@ -223,19 +223,36 @@ occurrence opens at the rollover.
 
 ## 10. Recurring projects
 
-A routine with `creates='project'` and a project `template_id`: when an
-occurrence materialises, the engine also instantiates the template inside the
-same transaction:
+**Built in Phase 5** (`server/routines/engine.ts` `spawnProject`,
+`server/projects/instantiate.ts`, `shared/templates/plan.ts`). A routine with
+`creates='project'` and a project `template_id`: when an occurrence
+materialises (`insertOccurrence`, by the job or by acting on a planned one),
+the engine also makes the template's project inside the same transaction:
 
-- Variables come from the occurrence: `{{date}}`, `{{month}}` ("December"),
-  `{{year}}`, `{{quarter}}`, `{{period_start}}`, `{{period_end}}`.
-- Task dates in the template are relative to the occurrence ("+3d", "period end − 2d").
-- The occurrence's `spawned_project_id` points at the new project. The
-  occurrence completes when the project completes (or by hand, which asks
-  whether to complete the project too).
-- Idempotent through the occurrence key. A re-run never creates a second project.
-- Missed policy: *ask* by default. An unfinished monthly project is surfaced
-  in the weekly review rather than silently piling up.
+- **Its period:** the project starts on the occurrence's date and runs to
+  the day before the next occurrence (for *after completion*, to the end of the
+  occurrence's window). That is its deadline unless the template sets its own.
+- **Variables** come from the occurrence: `{{date}}`, `{{month}}`
+  ("December"), `{{year}}`, `{{quarter}}`, `{{period_start}}`,
+  `{{period_end}}`, and the template's own with their defaults.
+- **Dates** in the template are relative to the start or the deadline ("2
+  days after the start", "3 days before the deadline"), months first, so month
+  ends and clock changes come out right.
+- The occurrence's `spawned_project_id` points at the project, and the project
+  records the template **version** it came from. Editing the template changes
+  only projects made later.
+- **Done:** finishing the project finishes the occurrence in the same step. Done
+  by hand with steps still open asks first (E44).
+- **Idempotent:** the occurrence key is unique, and every row of the project
+  has a key derived from the occurrence's (`derivedKey`), so a re-run, two job
+  runs at once or a device acting on it can't make a second project.
+  Dependencies stay inside their own project.
+- **Missed policies** for projects (`PROJECT_POLICIES`): *ask* (the default),
+  *carry each* (with an optional `carry_cap`), *shift* and *expire* (which
+  archives the unfinished project whole, restorable). *Keep the latest* is
+  refused: it would close one month's project into the next.
+- `test/phase5.test.ts` (recurring projects, the ask policy) covers E43 and
+  E44's rules, after completion, overlapping windows and each policy.
 
 ## 11. Materialisation lifecycle
 
@@ -276,13 +293,17 @@ upserts it first (same key), then applies the action.
 |---|---|---|---|---|
 | **expire** (default) | → `missed` | History only. **Never in Today.** | Message and email checks, habits, goals | Communication, Habit/goal |
 | **carry_one** | Stays open. When the next opens, the old one becomes missed (`carried_into_id`) and the new one carries `missed_count + 1`. **Never more than one open.** | *"Water plants · overdue since Tue · 2 missed"* | Chores, maintenance | Chore, Maintenance |
-| **carry_each** | Stays open and overdue against its own deadline. The next opens beside it. Past `carry_cap`, an *ask* suggestion appears. | Each one | Payments, obligations | Bill |
+| **carry_each** | Stays open and overdue against its own deadline. The next opens beside it. Past `carry_cap` (optional, 1–50), you're asked about the oldest. | Each one | Payments, obligations | Bill |
 | **shift** | Stays open, and nothing new opens while it's overdue. Done late, the schedule restarts from that day ("every 3 days" counts from when you did it); nothing in between is ever recorded as missed. | The one item | Deep cleans, haircuts | — |
-| **ask** | *Deferred to Phase 5, with recurring projects* (it needs Inbox suggestions). Stays open, plus an Inbox suggestion: **Do it now** · **Skip** · **Move to…** | The item plus the suggestion | Your choice per routine | Recurring project |
+| **ask** (Phase 5) | Stays open, untouched, and you're asked (Inbox and the weekly review): **Keep it** (on a new day if you like) · **Done** · **Skip** · **Cancel**; for a project, keep going, finish it or archive it. Keeping it records `decided_at`, so it isn't asked again for that time. | The item; the next still comes on schedule | Your choice per routine | Recurring project |
 
 In the app these read **Expire**, **Keep the latest** (`carry_one`), **Carry
 each forward** (`carry_each`) and **Shift the schedule** (`shift`), each with a
-one-line explanation in the editor. `carry_cap` isn't built (no *ask* yet).
+one-line explanation in the editor, and **Ask me** (`ask`). Questions are
+derived from the data (`shared/recurrence/ask.ts`): an *ask* occurrence whose
+window ended undone and isn't decided, or the oldest past a `carry_cap`.
+There is no questions table, so they show on every device and go once
+answered.
 
 A reminder fires at most once per occurrence. *expire* never notifies about a
 miss. Overdue notifies once. **Adherence** = done ÷ (done + missed); skipped and

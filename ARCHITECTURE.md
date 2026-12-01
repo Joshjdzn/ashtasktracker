@@ -86,7 +86,7 @@ checks the core values.
 
 ## 4. Where things live
 
-Built in Phases 0–4, plus (marked) where later phases add theirs:
+Built in Phases 0–5, plus (marked) where later phases add theirs:
 
 ```
 shared/                 domain rules for both sides (no imports from server/ or client/)
@@ -95,18 +95,28 @@ shared/                 domain rules for both sides (no imports from server/ or 
   ops.ts                OpSchema: every change a device can make, OpResult, MAX_OPS_PER_REQUEST
   changelog.ts          What's new entries
   rank.ts               fractional rank keys (rankBetween, ranksBetween)
+  keys.ts               derivedKey(): the same uuid from the same parts on any device (template instantiation)
+  fields.ts             custom fields: each type's value check, display, sort order and filter match
+  attachments.ts        file limits (25 MB a file, 1 GB an account), safe names and types
   capture/              parse.ts (one line → task fields and chips), bulk.ts (a pasted list), fields.ts (parsed → fields)
   tasks/                model.ts (Task, Project… and TaskFields; Overview widgets, synced settings), state.ts (derived
                         state, Today's lanes, attention), filter.ts (the filter language, sort, group),
                         commitments.ts (who owes what: one bucket per person, the Waiting On model, the ledger and its
-                        states, wait signals), projects.ts (progress, next actions, the five attention rules, area reviews)
-  people/dates.ts       important dates as routines: the yearly rule, the prep's flex window, 'day' reminders
+                        states, wait signals), projects.ts (progress, next actions, the five attention rules and their
+                        thresholds, area reviews), board.ts (columns, a move as field changes, ranks), timeline.ts (what
+                        each task draws as from its own dates, why it may slip, what a moved date pushes)
+  templates/            model.ts (a template's payload, relative dates, versions), plan.ts (template + your choices →
+                        the exact project, sections and tasks to make; templateFromProject)
+  review/weekly.ts      the weekly review's content and steps (derived; it changes nothing)
+  people/               dates.ts (important dates as routines: the yearly rule, the prep's flex window, 'day' reminders),
+                        contact.ts (a drafted follow-up, and links that open it in your own app)
   notify.ts             notification settings (zod, defaults), a task's or routine's own reminders, quiet hours
   outbox-seal.ts        sealing changes left on a device after the server signs it out (WebCrypto; §8)
   search/fuzzy.ts       trigram similarity, like pg_trgm, for search on the device
   recurrence/           the engine (docs/recurrence.md): rule.ts (RuleSpec, zod, policies), expand.ts (slots, keys),
                         window.ts, next.ts (after completion), plan.ts (slots + windows), agenda.ts (rows + what's
-                        planned for a range of days, pauses, the first-run rule), progress.ts, describe.ts, parse.ts, rrule.ts
+                        planned for a range of days, pauses, the first-run rule), progress.ts, describe.ts, parse.ts,
+                        rrule.ts, ask.ts (the *ask* policy's questions, derived from the data)
 server/
   index.ts              start: config → db → migrate → owner → startup snapshot → jobs → listen
   app.ts                buildApp(): headers + CSP, CSRF + Origin, auth → req.auth, routes, the built client, errors;
@@ -120,6 +130,8 @@ server/
   crypto/seal.ts        AES-256-GCM sealing of stored secrets (HKDF from SESSION_SECRET)
   outbox.ts             each account's key pair for sealed changes, and opening them for that account (§8)
   people/               handlers.ts (notes, Nudge, area reviews), notes.ts (making a note; "Replied" on a finished reply)
+  projects/             handlers.ts (custom field, template, review and attachment ops), instantiate.ts (a planned project
+                        made exactly once, from a template or a recurring routine)
   notify/               engine.ts (planUser, dispatchUser, notifyUser: §12), webpush.ts (RFC 8291 encryption,
                         RFC 8292 VAPID, the push-service allowlist), discord.ts, settings.ts (load and save, sealed webhook)
   activity/             record.ts (history in batches, diff), undo.ts (writeWithHistory, conflict-safe undoBatch; EntitySpec)
@@ -131,11 +143,13 @@ server/
                         occurrence, progress and timer ops)
   jobs/                 runner.ts (period-keyed runs in job_runs under advisory locks), index.ts (JOBS)
   backup/               crypto.ts (ATB1 file format), snapshot.ts (BACKUP_TABLES / NOT_BACKED_UP, createSnapshot),
-                        restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload)
+                        restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload
+                        and download), blobs.ts (attachment content: stored once, kept for backups, copied off-site, §13)
   routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices,
                         outbox/unseal), tokens.ts, backups.ts, data.ts (ops, sync, search, history, a routine's history,
-                        archive, capture, a project's history, everything finished with a person), notify.ts (history,
-                        read, act, settings, Discord, push subscriptions, test)
+                        archive, capture, a project's history, everything finished with a person, the commitment
+                        history a page at a time), notify.ts (history, read, act, settings, Discord, push subscriptions,
+                        test), attachments.ts (upload, and serving a file only to you: §13)
 client/
   index.html, public/   manifest, icons
   sw.js                 the service worker template (precache, offline pages, push, notification buttons, a replaced
@@ -155,17 +169,22 @@ client/
                         TaskRow, Lists, TaskDetail (panel / sheet), QuickAdd (capture + bulk), Palette (⌘K), Popover,
                         Picker, DatePanel, MovePicker, Selection, BulkBar, Conflicts, Occurrences (row, session card,
                         the occurrence sheet), Timer (the running timer, start/stop on a task), Notes (a notes log),
-                        Nudge (the follow-up dialog), Commitments (ledger rows)
+                        Nudge (the follow-up dialog, with a drafted message), Commitments (ledger rows), ProjectViews
+                        (List, Board or Timeline, filters, saved views), Board, Timeline, ProjectSettings (health
+                        thresholds, save as a template), FieldValues (fields and a span on a task), Attachments,
+                        Questions (an *ask* routine's questions)
   src/pages/            SignIn, Today, Inbox, Upcoming, Tasks (and saved views), Projects, Areas, People, Archive,
                         Settings (profile, navigation, security, devices, this device, tokens, backups, notifications),
                         WhatsNew, Routines (list, a routine, Away Mode), RoutineEditor, Communications, Overview,
                         Review (end of day), Waiting (Waiting On), Focus, Notifications (history), NotifySettings,
-                        Share, Commitments (the ledger); People (the person hub), Projects and Areas were rebuilt in
-                        Phase 4; every page after Phase 1's loads as its own chunk (React.lazy), precached (D26)
+                        Share, Commitments (the ledger), Templates (list, a template, make a project), FieldSettings
+                        (your fields, project health), WeeklyReview; People (the person hub), Projects and Areas were
+                        rebuilt in Phase 4; every page after Phase 1's (and People, Areas, the Board and the Timeline)
+                        loads as its own chunk (React.lazy), precached (D26)
   src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens)
 test/                   vitest: unit and API suites (PGlite, or real PostgreSQL with TEST_DATABASE_URL); fixtures/
 e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks, security, routines, phase3,
-                        settle-in, workday) and phone (phone, workday) specs, on the production build; helpers.ts
+                        settle-in, studio, workday) and phone (phone, workday) specs, on the production build; helpers.ts
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
@@ -215,7 +234,7 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 
 ## 7. Data
 
-The full target model is [docs/schema.sql](docs/schema.sql): 48 tables,
+The full target model is [docs/schema.sql](docs/schema.sql): 49 tables,
 validated by [docs/schema-checks.sql](docs/schema-checks.sql) (60 checks, all
 passing on Postgres 16) plus a two-session race showing dependency cycles are
 refused even under concurrency. Each phase moves its tables into
@@ -233,12 +252,16 @@ refused even under concurrency. Each phase moves its tables into
 | **`channel` on tasks** | A task with a channel is a reply owed (the Communications page) |
 | **Measures on occurrences** (`measure`, `target_amount`, `progress_amount`, `progress_entries`) | Count, duration and quantity goals, with partial progress kept |
 | **Versioned rules with an override layer** | "This and future" without rewriting history; temporary exceptions end by themselves |
-| **Recurring projects** (`routines.creates='project'`, `template_id`, `tasks.spawned_project_id`) | Monthly or quarterly projects from templates, idempotently |
+| **Recurring projects** (`routines.creates='project'`, `template_id`, `tasks.spawned_project_id`) | Monthly or quarterly projects from templates, idempotently: the occurrence makes the project in the same transaction, every row's key derived from the occurrence's (D47, D48) |
+| **Templates are versioned, append-only** (`templates.payload` is the current one; `template_versions` keeps each; `projects.template_id` + `template_version`) | A project names the exact version that made it, and changing a template never rewrites a project already made (D46) |
+| **Custom fields**: definitions in `custom_fields`, values in `task_field_values (task_id, field_id, value jsonb)` | A value belongs to its task: it syncs, records history and is backed up with it. Each type is checked by `shared/fields.ts` on both sides, so filters and sorts behave the same on the device and the server (D45) |
+| **Spans of work** (`tasks.start_date`, `end_date`, `CHECK end ≥ start`) | Only you set them; the Timeline draws a bar only from these (D44) |
+| **Review progress** (`reviews`, one row per kind and week) | The weekly review resumes on another device; its content is derived each time (D50) |
 | **Appointment links** with `moves[]`, `on_move`, `on_cancel`, `pinned_at` | Configurable relative behaviour (product.md §11) |
 | **Integrity in the database**: cycle triggers (serialised by advisory locks), shape CHECKs, partial unique indexes | Holds whichever code path writes |
 | **Fractional-index `rank` keys** | Reorder by writing one row |
 | **Full-text search + `pg_trgm`** | Typo-tolerant search and duplicate detection without another service |
-| **Attachments in Postgres** (deduplicated, 25 MB cap) | Backups are complete by construction. Object storage later if needed (past ~1 GB). |
+| **Attachments in Postgres**: content once per account by SHA-256 (`blobs`), rows that name it (`attachments`, on a task or a project); 25 MB a file, 1 GB an account | No second storage service. Snapshots carry the rows, not the bytes, and content is kept while any snapshot could need it (§13, D51). Object storage later if needed (past ~1 GB). |
 
 **Idempotency, everywhere it matters:** task `idempotency_key` (per user) ·
 `request_keys` (any replayed POST answers with its first response) ·
@@ -495,6 +518,18 @@ reminders, or have none (`tasks.notify`, `routines.notify`).
   **Keep a copy of `BACKUP_ENCRYPTION_KEY` in your password manager:** without
   it, the off-site copies can't be read. Each file records the key's ID, and a
   restore with the wrong key fails clearly.
+- **Attachment content** (Phase 5) is not inside the snapshots, so they stay
+  small: a snapshot carries the attachment rows, which name their content by
+  SHA-256. Each snapshot marks the content its rows name (`last_backed_up_at`),
+  and content no attachment names any more is deleted (by the trash job) only
+  once it is older than the oldest snapshot kept, with a day's grace, so
+  restoring any kept snapshot finds every file. Off-site, the nightly job
+  uploads each file once, encrypted with `BACKUP_ENCRYPTION_KEY` (the same ATB1
+  format) under a name derived by HMAC from its hash and that key (the provider
+  can't tell which files you have). After a restore into a new database,
+  missing content is fetched back from there. A downloaded snapshot file holds
+  the rows only (the files themselves come back from the database or the
+  bucket).
 - **Restore:** a stored snapshot or an uploaded file → TOTP re-auth → the
   present is snapshotted first → decrypt and verify (a tampered file is
   refused) → one transaction replaces the data, in foreign-key order → counts
@@ -535,7 +570,9 @@ settable in Settings, where they're stored sealed.
 - **Concurrency** (real Postgres only): two processes, one job run per key.
 - **E2E:** sign-in, TOTP enrolment, settings, phone layout, design tokens, no
   external requests, PWA shell offline, every lazy page offline, sealed changes
-  after a session ends, and a whole day on desktop and phone (`workday.spec.ts`).
+  after a session ends, and a whole day on desktop and phone (`workday.spec.ts`);
+  Phase 5's projects as they'd really go on desktop (`studio.spec.ts`) and the
+  Board, Timeline, template preview and weekly review on a phone.
 - **A whole day on the server** (`test/day.test.ts`): the real jobs every five
   minutes for a day, against mock push and Discord, with every delivered
   message checked.
@@ -589,3 +626,15 @@ settable in Settings, where they're stored sealed.
 | D40 | Archiving a project sets `archived_at` (its status is untouched); its tasks leave every list except the project's own page, and restoring brings them back | Decided |
 | D41 | Areas have an optional review cadence; one never reviewed is due at once; "Reviewed" goes through history like any change | Decided |
 | D42 | Finishing a reply (a task with a channel, for or from someone) logs "Replied" on them in the same batch | Decided |
+| D43 | List, Board and Timeline are three layouts of one project page over the same tasks in the store. A Board move writes ordinary fields (status, section, a person, a custom field, rank) as one op, so every layout shows it at once; several cards move as one `task.updateEach` (one Undo). On a phone the Move menu replaces dragging, and a long press selects | Decided |
+| D44 | The Timeline draws only dates you gave: a start and end make a bar, a single date a dot (planned) or a flag (deadline), a milestone a diamond. Nothing gets an invented duration, and tasks without dates are listed apart. "Likely to slip" is derived (past its deadline, planned after it, after the project's, or waiting on something later or overdue) | Decided |
+| D45 | Custom fields: eight types, checked by one module on both sides; values ride on the task (a `fields` patch with a conflict per field); filter syntax `field:Name<op>value`, and sort and group by a field. A project chooses which fields its views show, so ordinary creation never asks for them | Decided |
+| D46 | Templates are append-only versions; a project records the template and version that made it; editing a template never changes a project already made (recurring ones included) | Decided |
+| D47 | Making a project from a template is deterministic: each row's key derives from the project's key (`derivedKey`), so the device (offline) and the server make identical rows, and a retry or a second device makes nothing twice | Decided |
+| D48 | A recurring project is a routine whose occurrence makes a project (the same engine and missed policies); finishing the project finishes the occurrence; *expire* archives an unfinished one; *carry each* keeps up to `carry_cap`; each project has its own history | Decided |
+| D49 | The *ask* policy's questions are derived from the data (an unfinished occurrence past its window, not yet decided), answered by `occurrence.act` *keep* (`decided_at`) or done, skip or cancel; there is no questions table | Decided |
+| D50 | The weekly review's content is derived (`weeklyReview()`), and only where you are (step, steps seen, picked priorities) is stored, by week, synced; it changes nothing by itself, and each change made from it is an ordinary undoable op | Decided |
+| D51 | Attachments: content-addressed per account, outside the snapshots, kept while any snapshot could need it, copied off-site encrypted under HMAC names; served only to you (session or token), as a download by default; images inline only on request, under a sandbox CSP, never cached, with no public or permanent URLs | Decided |
+| D52 | Project health thresholds: your defaults are a synced setting; a project can override them or turn a rule off (`projects.health`) | Decided (R25, yours) |
+| D53 | Contact details live on the person (`people.contacts`); a follow-up is drafted on the device and opened in your app by a link (`sms:`, WhatsApp, `mailto:`, `tel:`); nothing is ever sent by Ash Tasks | Decided (R23, R26, yours) |
+| D54 | Kept and cancelled commitments come from the server a page at a time (search, person, side, state, a cursor); the device keeps two weeks for offline | Decided (yours) |

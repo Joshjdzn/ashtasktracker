@@ -555,6 +555,40 @@ replaces the earlier criteria (the original five are folded in: #1 → 4, #2 →
     with concurrent edits, offline changes, archive and a backup restore, on
     both databases, desktop and phone.
 
+**Status: built, awaiting your review (12/1/2026).** All ten criteria pass,
+with one refinement (#3: dragging on the Timeline is for a mouse, trackpad or
+keyboard; on a phone a task's dates change in its sheet). Whether the weekly
+review fits in fifteen minutes (#7) is for you to judge on a real week.
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✅ | `e2e/studio.spec.ts` (the studio): a drag, a keyboard move and a *Move to…* on the Board, then the List and the Timeline show the same (finished, in progress, a span as a bar). `e2e/phone.spec.ts`: two cards planned for tomorrow from the Board are on the Timeline and leave *No dates yet*. Offline: `test/phase5.test.ts` (the device makes what the server makes): fields, a template made and used offline with changes, a Board move of several cards and a saved view give the same rows on the device and the server, matched by key. |
+| 2 | ✅ | `shared/tasks/board.ts` groups by section, status, priority, person or a single-select field; a move is a change to the task, and its place a rank between its new neighbours (`test/phase5.test.ts`, the Board). Three cards moved are one Undo. Two devices: different cards both land; the same card sent two ways comes back as a conflict. Desktop drag, Alt+arrows (announced), *Move to…* and Undo: `e2e/studio.spec.ts`. Phone: *Move to…*, *Add a card* in a column, a long press selects two and the bar plans them for tomorrow (`e2e/phone.spec.ts`). A filter by a field saved as a view of the project (`e2e/studio.spec.ts`); a board grouped by a field made offline (`test/phase5.test.ts`). |
+| 3 | ✅ (refined) | `shared/tasks/timeline.ts`, `test/phase5.test.ts` (the Timeline): only a task's own dates are placed, and one with none is left off and listed apart; why something may slip (overdue, planned after its deadline or the project's, waiting on something later or overdue); a move names what waits for it and would start too early, and asks *Move them too* or *Just this one*. Arrows join a task to what it waits for; days, weeks or months. `e2e/studio.spec.ts`: a span drawn as a bar, *No dates yet*. **Refined:** dragging on the Timeline is for a mouse, trackpad or the keyboard; on a phone a task's dates change in its sheet. |
+| 4 | ✅ | `test/phase5.test.ts` (templates). **From scratch:** sections, subtasks, a checklist, a milestone, dependencies, people and roles, a currency field, reminders, an estimate and priority, an optional step left out, variables; made once however often; one Undo. **From a project** (a trip to Lisbon): the same structure again, from a new start. **Dates:** months first, so 1/31 plus a month is 2/28 (2/29 in 2028); from the deadline backwards; a 9:00 step either side of the March clock change lands at 9:00 local. **The preview** (`e2e/studio.spec.ts`): a step left out and one renamed for this project; the template stays as it was. |
+| 5 | ✅ | `test/phase5.test.ts` (recurring projects): one project per month however often the job runs, and overlapping windows each get their own, once; after completion, the next comes two weeks after the last is finished, once, with its dependencies; tasks dated within the month; each project records its template version, and a template change reaches only later months; *expire* archives an unfinished month whole (restorable); *shift* makes nothing new until it's done; *ask* asks and does nothing more; *carry each* past its limit asks about the oldest. A device acting on an occurrence goes through the same insert, keyed by the occurrence, so it can't make a second. Dependencies stay inside their project (their keys derive from it). `e2e/studio.spec.ts`: *Monthly finances*, made from scratch and set to repeat, makes its project. |
+| 6 | ✅ | `test/phase5.test.ts` (custom fields): each of the eight types checked on the device and the server; a value names only its field, and Undo puts back just that; two devices setting different fields both land, the same field is a conflict; removing a choice clears the values that used it, in one undoable step; filter (`field:Amount>100`), sort and group. `e2e/studio.spec.ts`: a select field made in Settings, set on a task, filtered on, a view saved. Creating still needs only a title (quick add everywhere). |
+| 7 | ✅ | `test/phase5.test.ts` (the weekly review's content): a realistic week (done, slipped, due, waiting, promises, routines and a weekly goal, an area due), and empty steps skipped; your place is kept by week, so another device resumes at the same step. `e2e/studio.spec.ts`: a step on one device, the same step on the other, finished. Each change made from it is an ordinary op (undoable); the review changes nothing by itself. Fifteen minutes is yours to judge. |
+| 8 | ✅ | `test/phase5.test.ts` (attachments): uploaded to a task and opened only signed in, as a download (images inline only on request, under a sandbox, never cached); the same file twice stored once; too large, empty or not yours refused; deleting undoable; a backup carries the rows and the content outlives it; files go off-site once, encrypted under names the provider can't read, and come back after a restore into a new database. `e2e/studio.spec.ts`: a file attached, removed, and back with Undo. |
+| 9 | ✅ | `test/phase5.test.ts`: contact details checked and undoable; a drafted follow-up opens in Messages, WhatsApp or email, their preferred way first, and nothing is sent; health with your thresholds, a project's own and a rule turned off; *Kept and cancelled* a page at a time, newest first, by words, person, side and state. `e2e/studio.spec.ts`: a phone number on a person, the draft and its links, the whole history. |
+| 10 | ✅ | **The studio** (`e2e/studio.spec.ts`), **the apartment** on a phone ("Set up the flat", `e2e/phone.spec.ts`; Phase 4's moving-in still passes), **monthly finances** (an *admin* routine making projects), **travel** (the Lisbon trip as a template), **recurring admin** (the *ask* and *carry each* policies). Concurrent edits: two devices on one Board, fields and templates. Offline: the device-and-server test. Archive: an expired month. Restore: fields, values, templates with versions, project views, recurring routines, reviews and attachments with their content (`test/phase5.test.ts`, a backup restore). Both databases; desktop and phone. |
+
+**Your Phase 5 brief (12/1), and where each is proven**
+
+| Asked | Where |
+|---|---|
+| The same tasks, milestones, sections and dependencies in List, Board and Timeline; a change in one shows in the others at once | One store, three layouts (D43). #1 |
+| Board: grouping you choose, drag between and within, inline creation, bulk selection and editing, filters, saved configurations, a phone alternative to drag | #2 |
+| Timeline: scheduled dates and deadlines, an optional start and end, milestones, dependencies, zoom, overdue and likely delays, undated tasks handled clearly; no invented durations or dates | #3, D44 |
+| Templates from a project and from scratch: sections and nesting, checklists, milestones, relative dates and deadlines, dependencies, people and roles, estimates, priorities, reminders, optional items, custom fields; a preview whose changes don't touch the template | #4, D46, D47 |
+| Recurring projects through the existing engine: scheduled and after completion, missed policies including *ask*, own history, template changes never rewriting what's made; duplicates, unfinished ones, overlapping windows, offline, versions, dependencies | #5, D48, D49 |
+| Custom fields (eight types) in filters, sorting and views; ordinary creation not complicated; no separate unstructured database | #6, D45 |
+| Weekly review: accomplishments, unfinished and overdue, deadlines, projects and stalled, waiting and follow-ups, promises, routines and weekly goals, areas, next week's priorities; complements the end of day; nothing changed silently | #7, D50. Calendar and suggestion steps join it in Phases 6 and 7 (R31). |
+| Attachments: limits, private storage, authenticated access, backup and restore, no permanent public URLs | #8, D51 |
+| Contact details (R26), drafted messages that are never sent (R23), health thresholds (R25), the whole commitment history (R27) | #9, D52–D54 |
+| Progressive disclosure, visual identity, offline, conflict-safe undo, shortcuts, quick capture, mobile | Fields and spans hide behind *More*; Board and Timeline load only when opened (the main bundle stays under its limit); every change is an op (offline, Undo, history); phone checks at 390 px with 44 px targets (`e2e/phone.spec.ts`) |
+| Testing: drag ordering and concurrent edits, view consistency, cycles and blocked tasks, templates, month ends and DST, recurring duplicates, unfinished occurrences, history after template changes, field validation and filtering, weekly review accuracy, offline sync, archive and restore; both databases, desktop and phone | `test/phase5.test.ts` (37 tests), `e2e/studio.spec.ts` (5), `e2e/phone.spec.ts` (the Phase 5 phone test), on PGlite and Postgres 16 |
+
 ### Phase 6: Calendar and Google
 
 **Scope:** calendar views, drag-to-block, local events, the Google spike and
@@ -609,10 +643,10 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 |---|---|---|---|---|
 | R1 | Off-site backup: a real encrypted backup uploaded to your bucket, downloaded, decrypted and restored (Phase 0 #10) | Phase 0 | When you deploy | **Open**: needs your bucket (§2 #2) |
 | R2 | Notes log: dated notes on a task or person | Phase 1 | Phase 4 | **Done**: notes on people, tasks and projects (`test/phase4.test.ts`, `e2e/settle-in.spec.ts`) |
-| R3 | Attachments | Phase 1 | Phase 5 | In progress (Phase 5 #8) |
-| R4 | Drag to reorder within a list (with the Board) | Phase 1 | Phase 5 | In progress (with the Board, Phase 5 #2) |
+| R3 | Attachments | Phase 1 | Phase 5 | **Done**: Phase 5 #8 (`test/phase5.test.ts`, `e2e/studio.spec.ts`) |
+| R4 | Drag to reorder within a list (with the Board) | Phase 1 | Phase 5 | **Done** with the Board: drag within and between columns, Alt+arrows, *Move up/down* (Phase 5 #2); a project's List shows the same order. Dragging rows in the List itself is R28. |
 | R5 | *Replied* logs a note on the person (Phase 2 #5) | Phase 2 | Phase 4 (with R2) | **Done**: finishing a reply logs it, in the same Undo (`test/phase4.test.ts`) |
-| R6 | Recurring projects (E43, E44), the *ask* missed policy and `carry_cap` | Phase 2 | Phase 5 | In progress (Phase 5 #5) |
+| R6 | Recurring projects (E43, E44), the *ask* missed policy and `carry_cap` | Phase 2 | Phase 5 | **Done**: Phase 5 #5 (`test/phase5.test.ts`) |
 | R7 | Overview (Phase 2 #8) | Phase 2 | Phase 3 | **Done**: `e2e/phase3.spec.ts`; first paint measured (Phase 3 table) |
 | R8 | End of day review (Phase 2 #7) | Phase 2 | Phase 3 | **Done** (Undo per decision): `e2e/phase3.spec.ts`, `e2e/workday.spec.ts` |
 | R9 | Focus mode | Phase 2 | Phase 3 | **Done**: `e2e/phase3.spec.ts`, `test/phase3.test.ts` |
@@ -629,11 +663,16 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R20 | Calendar-change and suggestion notifications | Phase 3 scope | Phases 6 and 7 | Open |
 | R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | **Done**: Nudge logs on the person and the task |
 | R22 | An independent review of the whole Web Push implementation, beyond the RFC 8291 vector (your request 12/1) | Phase 3 | Phase 8 (#6) | Open |
-| R23 | *Nudge* opening their app with a drafted message (the plan's S8). Your brief defines Nudge as recording the follow-up, sending nothing; a deep link would need their phone number or address kept here | Phase 4 scope | Proposed: later, if you want it | **Approved 12/1**: in progress (Phase 5 #9) |
-| R24 | Templates, recurring projects (with R6), Board and Timeline, custom fields, the weekly review | Phase 5 | Phase 5 | In progress (Phase 5 #1–7) |
-| R25 | A project's stall threshold per project (`stall_after_days`) and capacity-based "deadline at risk" (fixed at 14 days and "a week, more than half open" for now) | Phase 4 | Phase 5 or later, if wanted | **Approved 12/1**: in progress (Phase 5 #9) |
-| R26 | Contact details on a person (phones, emails), needed only for R23 | Phase 4 | With R23 | **Approved 12/1**: in progress (Phase 5 #9) |
-| R27 | *Kept and cancelled* with the whole history: server pages, search and filters (the device keeps two weeks) | Phase 4 | Phase 5 | In progress (Phase 5 #9) |
+| R23 | *Nudge* opening their app with a drafted message (the plan's S8). Your brief defines Nudge as recording the follow-up, sending nothing; a deep link would need their phone number or address kept here | Phase 4 scope | Phase 5 | **Done** (approved 12/1): Phase 5 #9. Nothing is sent; a link only opens your app. Opening Messages or WhatsApp on your phone is a real-device check (with R15). |
+| R24 | Templates, recurring projects (with R6), Board and Timeline, custom fields, the weekly review | Phase 5 | Phase 5 | **Done**: Phase 5 #1–7 |
+| R25 | A project's stall threshold per project (`stall_after_days`) and capacity-based "deadline at risk" (fixed at 14 days and "a week, more than half open" for now) | Phase 4 | Phase 5 | **Done** (approved 12/1): your defaults in Settings → Projects, a project's own in its settings (Phase 5 #9). Capacity-based risk waits for the calendar (R19). |
+| R26 | Contact details on a person (phones, emails), needed only for R23 | Phase 4 | With R23 | **Done** (approved 12/1): phones, emails, links and handles, with a preferred way (Phase 5 #9) |
+| R27 | *Kept and cancelled* with the whole history: server pages, search and filters (the device keeps two weeks) | Phase 4 | Phase 5 | **Done**: Phase 5 #9; offline it shows the two weeks the device keeps, and says so |
+| R28 | Dragging rows in a project's List (only the Board is dragged; the List shows the Board's order) | Phase 5 | Later, if you want it | Open (proposed) |
+| R29 | Attachment files' off-site round trip on your real bucket: uploaded, listed under their keyed names, fetched back after a restore into a new database (tested against a fake S3 in CI) | Phase 5 | When you deploy, with R1 | **Open**: needs your bucket (§2 #2) |
+| R30 | A downloaded backup file holds the attachment rows, not the files (they come back from the database or the bucket); a full export with files is Phase 8's export | Phase 5 | Phase 8 (export) | Open |
+| R31 | The weekly review's calendar step (next week's appointments) and suggestions step | Phase 5 brief | Phases 6 and 7 | Open |
+| R32 | Starter templates (moving, a trip, monthly finances) offered when you have none | Phase 5 | Later, if you want them | Open (proposed) |
 
 ## 5. What's verified where
 

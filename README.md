@@ -18,25 +18,30 @@ application with its own database.
 | [docs/plan.md](docs/plan.md) | Decisions made, what still needs you, the nine phases and their acceptance criteria, and the register of everything deferred or open |
 | [docs/setup.md](docs/setup.md) | What only you can set up: deploying with its address, push on each device, Discord, the iPhone Shortcut, sharing from Android, and the real-world checks to record |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it's built and why: React vs server-rendered, the design system, data, offline sync, undo, jobs, calendar, notifications, backups, security |
-| [docs/schema.sql](docs/schema.sql) | The target data model (48 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (60 checks) |
+| [docs/schema.sql](docs/schema.sql) | The target data model (49 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (60 checks) |
 | [CLAUDE.md](CLAUDE.md) | Working rules for anyone (or any agent) changing the code |
 
 ## Status
 
-- **Phases 0–2 are built and approved:**
+- **Phases 0–4 are built and approved:**
   - sign-in with mandatory two-step verification, devices, API tokens,
     conflict-safe undo, background jobs, encrypted backups;
   - tasks, capture (bulk too) and offline sync;
-  - routines, Today and Communications.
-- **Phase 3 is built and awaiting review:**
-  - the Overview, the end-of-day review and Focus mode;
-  - recorded time;
-  - people, hand-offs and follow-ups with a Waiting On page;
-  - notifications (in the app, Web Push, Discord);
-  - unsaved changes sealed when a session ends;
-  - sharing from other apps and the install card.
+  - routines, Today and Communications;
+  - the Overview, End of day, Focus, recorded time, notifications (in the
+    app, Web Push, Discord), sharing from other apps;
+  - people and their notes, the commitments ledger, Nudge, important dates,
+    projects with honest progress, areas and their reviews.
+- **Phase 5 is built and awaiting review:**
+  - a project as a List, a Board or a Timeline, with saved views;
+  - templates (from a project or from scratch, previewed before use) and
+    recurring projects;
+  - your own fields on tasks; files on tasks and projects;
+  - the weekly review;
+  - contact details with drafted follow-ups (never sent), project health
+    thresholds, and the whole commitment history.
 - **Results:** per acceptance criterion in
-  [docs/plan.md](docs/plan.md#phase-3-notifications-pwa-and-capture-from-anywhere),
+  [docs/plan.md](docs/plan.md#phase-5-projects-templates-and-the-weekly-review),
   which also tracks everything deferred or still open (§4).
 - **What you set up yourself:** [docs/setup.md](docs/setup.md).
 

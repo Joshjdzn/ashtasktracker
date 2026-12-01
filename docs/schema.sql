@@ -143,10 +143,11 @@ CREATE TABLE projects (
   start_date        date,
   target_date       date,
   deadline_date     date,
-  default_view      text NOT NULL DEFAULT 'list' CHECK (default_view IN ('list','board','calendar','timeline')),
-  board_columns     text NOT NULL DEFAULT 'sections' CHECK (board_columns IN ('sections','status')),
   progress_weighting text NOT NULL DEFAULT 'count' CHECK (progress_weighting IN ('count','estimate')),
-  stall_after_days  integer NOT NULL DEFAULT 14 CHECK (stall_after_days > 0),
+  health            jsonb,                      -- Phase 5: this project's own health thresholds, or rules off (null: your defaults)
+  fields            jsonb NOT NULL DEFAULT '[]', -- Phase 5: the custom fields its views show
+  template_id       bigint,                     -- Phase 5: the template that made it (FK below, after templates)
+  template_version  integer,                    --   and which version (never updated when the template changes)
   rank              text COLLATE "C" NOT NULL DEFAULT 'm',
   last_activity_at  timestamptz NOT NULL DEFAULT now(),
   completed_at      timestamptz,
@@ -180,7 +181,7 @@ CREATE TABLE people (
   nickname            text,
   is_self             boolean NOT NULL DEFAULT false,   -- the user, so "me" is a person like anyone else
   relationship        text,                             -- "Mom", "Landlord", "Accountant"
-  contact             jsonb NOT NULL DEFAULT '{}',      -- {"phones":[…],"emails":[…],"whatsapp":"+1…"}
+  contacts            jsonb NOT NULL DEFAULT '[]',      -- Phase 5: [{"kind":"phone","value":"+1 555 0100","label":"Mobile"}] (phone, email, link, handle)
   preferred_channel   text CHECK (preferred_channel IN ('text','imessage','whatsapp','email','call','discord','other')),
   category            text CHECK (category IN ('family','friend','work','contractor','service','other')),   -- optional
   birthday            date,                             -- year 1904 = year unknown (leap year, so 2/29 fits)
@@ -219,15 +220,22 @@ CREATE TABLE locations (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 
+-- Built in Phase 5 (server/db/migrations/010_project_tools.ts). A value lives with its task (task_field_values),
+-- checked against its field's type by shared/fields.ts on both sides.
 CREATE TABLE custom_fields (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  id           bigserial PRIMARY KEY,
-  name         text NOT NULL,
-  type         text NOT NULL CHECK (type IN ('text','number','money','date','select','url','checkbox')),
-  options      jsonb NOT NULL DEFAULT '{}',     -- select choices, currency…
-  rank         text COLLATE "C" NOT NULL DEFAULT 'm',
-  archived_at  timestamptz
+  id          bigserial PRIMARY KEY,
+  client_key  uuid,
+  name        text NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+  type        text NOT NULL CHECK (type IN ('text','number','currency','date','checkbox','select','multi_select','url')),
+  options     jsonb NOT NULL DEFAULT '{}',      -- choices (select, multi_select), currency code, decimals
+  rank        text COLLATE "C" NOT NULL DEFAULT 'm',
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  deleted_at  timestamptz,
+  UNIQUE (user_id, client_key)
 );
+CREATE UNIQUE INDEX custom_fields_name ON custom_fields (user_id, lower(name)) WHERE deleted_at IS NULL;
 
 -- ── Routines: definitions, rule versions, groups, pauses ───────────────────
 -- Built in Phase 2 (server/db/migrations/006_routines.ts); columns for later
@@ -269,8 +277,8 @@ CREATE TABLE routines (
   template_id           bigint,                 -- Phase 5 (FK added after templates): a recurring project template
   estimate_min          integer CHECK (estimate_min >= 0),
   missed_policy         text NOT NULL DEFAULT 'expire'
-                        CHECK (missed_policy IN ('expire','carry_one','carry_each','shift','ask')),   -- 'ask' arrives in Phase 5
-  carry_cap             integer CHECK (carry_cap > 0),            -- Phase 5, with 'ask'
+                        CHECK (missed_policy IN ('expire','carry_one','carry_each','shift','ask')),   -- 'ask': Phase 5
+  carry_cap             integer CHECK (carry_cap > 0 AND carry_cap <= 50),   -- Phase 5: how many unfinished ones carry_each keeps
   notify                jsonb,                                    -- Phase 3: default / its own reminders / none, and escalation (shared/notify.ts)
   template              jsonb NOT NULL DEFAULT '{}',
                         -- copied onto each occurrence as it materialises:
@@ -370,6 +378,9 @@ CREATE TABLE tasks (
   available_time       time,
   available_tz         text,
   available_at         timestamptz,             -- resolved instant (the logical-day start when untimed)
+  -- a span of work (Phase 5): only you set it; the Timeline draws a bar from it and nothing else
+  start_date           date,
+  end_date             date,
   estimate_min         integer CHECK (estimate_min >= 0),
   actual_min           integer CHECK (actual_min >= 0),    -- cache of time_entries, or entered at completion
   energy               text CHECK (energy IN ('low','medium','high')),
@@ -401,6 +412,7 @@ CREATE TABLE tasks (
   progress_amount      numeric NOT NULL DEFAULT 0 CHECK (progress_amount >= 0),
   unit                 text,
   spawned_project_id   bigint REFERENCES projects(id) ON DELETE SET NULL,  -- a recurring project's occurrence
+  decided_at           timestamptz,             -- Phase 5: when you answered an *ask* routine's question about it
   -- completion
   completed_at         timestamptz,             -- set for done / skipped / canceled / missed
   outcome              text,
@@ -428,6 +440,7 @@ CREATE TABLE tasks (
   CHECK (available_time IS NULL OR available_date IS NOT NULL),
   CHECK (measure = 'check' OR target_amount IS NOT NULL),
   CHECK (window_end IS NULL OR window_start IS NULL OR window_end > window_start),
+  CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date),
   CHECK ((status IN ('done','skipped','canceled','missed')) = (completed_at IS NOT NULL)),
   UNIQUE (routine_id, occurrence_key),          -- the idempotency guarantee for materialisation
   UNIQUE (user_id, idempotency_key)
@@ -560,34 +573,36 @@ CREATE INDEX notes_project ON notes (project_id, noted_at) WHERE project_id IS N
 CREATE INDEX notes_body_trgm ON notes USING gin (body gin_trgm_ops);
 CREATE TRIGGER notes_touch BEFORE UPDATE ON notes FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
--- Attachments: files stored in Postgres (deduplicated by hash) or, later, object storage; or plain links.
+-- Attachments (built in Phase 5): content stored once per account by its SHA-256 (blobs), outside the snapshots,
+-- kept while any snapshot could need it and copied off-site encrypted (ARCHITECTURE.md §13); the rows that name it.
+-- Links are plain URLs in a task's notes; object storage is for later, past ~1 GB (D9).
 CREATE TABLE blobs (
-  id          bigserial PRIMARY KEY,
-  sha256      bytea NOT NULL UNIQUE,
-  bytes       bytea NOT NULL,
-  size_bytes  integer NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),   -- 25 MB cap in the database
-  created_at  timestamptz NOT NULL DEFAULT now()
+  id                 bigserial PRIMARY KEY,
+  user_id            bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sha256             text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  bytes              bytea NOT NULL,
+  size_bytes         integer NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),   -- 25 MB a file
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  last_backed_up_at  timestamptz,                -- the newest snapshot whose rows name it
+  offsite_at         timestamptz,                -- uploaded to the bucket
+  UNIQUE (user_id, sha256)
 );
 
 CREATE TABLE attachments (
   id          bigserial PRIMARY KEY,
+  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_key  uuid,
   task_id     bigint REFERENCES tasks(id) ON DELETE CASCADE,
   project_id  bigint REFERENCES projects(id) ON DELETE CASCADE,
-  person_id   bigint REFERENCES people(id) ON DELETE CASCADE,
-  kind        text NOT NULL CHECK (kind IN ('file','link')),
-  title       text NOT NULL DEFAULT '',
-  url         text,                              -- links
-  filename    text,
-  mime        text,
-  size_bytes  integer,
-  blob_id     bigint REFERENCES blobs(id) ON DELETE RESTRICT,
-  storage     text NOT NULL DEFAULT 'db' CHECK (storage IN ('db','object')),
-  object_key  text,
+  filename    text NOT NULL CHECK (length(filename) BETWEEN 1 AND 255),
+  mime        text NOT NULL CHECK (length(mime) BETWEEN 1 AND 255),
+  size_bytes  integer NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),
+  sha256      text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),   -- its content in blobs (same user)
   created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
   deleted_at  timestamptz,
-  CHECK (num_nonnulls(task_id, project_id, person_id) = 1),
-  CHECK (kind <> 'link' OR url IS NOT NULL),
-  CHECK (kind <> 'file' OR blob_id IS NOT NULL OR object_key IS NOT NULL)
+  CHECK (num_nonnulls(task_id, project_id) = 1),
+  UNIQUE (user_id, client_key)
 );
 CREATE INDEX attachments_task ON attachments (task_id) WHERE task_id IS NOT NULL;
 
@@ -827,24 +842,41 @@ CREATE TABLE saved_views (
   query       text NOT NULL DEFAULT '' CHECK (length(query) <= 1000),   -- the filter language as typed (shared/tasks/filter.ts), never SQL
   sort        text NOT NULL DEFAULT 'smart',
   group_by    text NOT NULL DEFAULT 'none',
-  layout      text NOT NULL DEFAULT 'list' CHECK (layout IN ('list','board','calendar','timeline')),
+  layout      text NOT NULL DEFAULT 'list' CHECK (layout IN ('list','board','calendar','timeline')),   -- 'calendar' is later
+  project_id  bigint REFERENCES projects(id) ON DELETE CASCADE,   -- Phase 5: a view that belongs to one project
+  options     jsonb NOT NULL DEFAULT '{}',      -- Phase 5: the Board's card fields, the Timeline's zoom
   pinned      boolean NOT NULL DEFAULT false,
   rank        text COLLATE "C" NOT NULL DEFAULT 'm',
   created_at  timestamptz NOT NULL DEFAULT now(),
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
 
+-- Built in Phase 5 for projects (server/db/migrations/010_project_tools.ts); other kinds and link defaults later.
 CREATE TABLE templates (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id            bigserial PRIMARY KEY,
-  name          text NOT NULL,
-  kind          text NOT NULL CHECK (kind IN ('task','project','checklist','routine')),
-  payload       jsonb NOT NULL,                  -- the shape to create, with {{variables}} ({{date}}, {{month}}…)
-  link_defaults jsonb NOT NULL DEFAULT '{}',     -- appointment-relative defaults for tasks made from it
+  client_key    uuid,
+  name          text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+  description   text NOT NULL DEFAULT '' CHECK (length(description) <= 2000),
+  kind          text NOT NULL DEFAULT 'project' CHECK (kind IN ('project')),   -- later: 'task','checklist','routine'
+  payload       jsonb NOT NULL,                  -- sections, steps, relative dates, people, fields; {{month}}, {{year}}… in names
+  version       integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  last_used_at  timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now(),
-  last_used_at  timestamptz
+  deleted_at    timestamptz,
+  UNIQUE (user_id, client_key)
 );
+
+-- every version a template has had (append-only), so a project names the exact one that made it
+CREATE TABLE template_versions (
+  template_id  bigint NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+  version      integer NOT NULL CHECK (version >= 1),
+  payload      jsonb NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (template_id, version)
+);
+ALTER TABLE projects ADD CONSTRAINT projects_template_fk FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL;
 
 ALTER TABLE routines ADD CONSTRAINT routines_template_fk FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL;
 ALTER TABLE routines ADD CONSTRAINT routines_project_needs_template CHECK (creates = 'task' OR template_id IS NOT NULL);
@@ -903,15 +935,17 @@ CREATE TABLE automation_runs (
   UNIQUE (automation_id, subject_key)
 );
 
+-- Built in Phase 5 for the weekly review (its content is derived; only where you are is stored).
 CREATE TABLE reviews (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id            bigserial PRIMARY KEY,
-  kind          text NOT NULL CHECK (kind IN ('daily','weekly')),
-  period_start  date NOT NULL,
+  kind          text NOT NULL CHECK (kind IN ('weekly')),   -- later perhaps 'daily'
+  period_start  date NOT NULL,                   -- the week's first day
+  step          text NOT NULL DEFAULT '' CHECK (length(step) <= 40),
+  progress      jsonb NOT NULL DEFAULT '{}',     -- {"seen":[…],"priorities":[…],"captured":n}, so a review can be resumed
   started_at    timestamptz NOT NULL DEFAULT now(),
   completed_at  timestamptz,
-  progress      jsonb NOT NULL DEFAULT '{}',     -- step → state, so a review can be resumed
-  notes         text NOT NULL DEFAULT '',
+  updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, kind, period_start)
 );
 

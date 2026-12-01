@@ -89,9 +89,9 @@ and hidden until set.
 | Group | Fields |
 |---|---|
 | What | title, description (markdown), notes log (timestamped entries), checklist, subtasks, attachments and links |
-| When (three independent dates; §4.2) | **available from**, **scheduled** (date, optional time, optional duration = a time block), **deadline** (date, optional time) |
+| When (three independent dates; §4.2) | **available from**, **scheduled** (date, optional time, optional duration = a time block), **deadline** (date, optional time); optionally a **start and end** (a span of work, drawn as a bar on a project's Timeline; Phase 5) |
 | Importance | priority (urgent, high, normal, low); **necessity** (must, optional, or automatic, §5.2); estimate; actual (timer, or typed at completion) |
-| Where it belongs | project and section, area, tags (including `@contexts` like `@phone`, `@errands`), location, custom fields (e.g. *Amount*) |
+| Where it belongs | project and section, area, tags (including `@contexts` like `@phone`, `@errands`), location, **custom fields** (your own: text, number, currency, date, checkbox, a choice, several choices, a link; e.g. *Amount*, *Room*, *Paid*; Phase 5) |
 | People | any number of people per role: **requester** · **promised to** · **responsible** (default: you) · **involved** · **waiting on** |
 | Communication | **channel** (text, iMessage, WhatsApp, email, call, Discord, other): makes it a response owed (§6) |
 | Links | dependencies (with optional lag), appointment links (§11), reminders |
@@ -318,10 +318,11 @@ Built in Phases 3 and 4. Adding someone takes a name; everything else is there
 when you need it.
 
 - **Profile:** name; optional category (family, friends, work, contractors,
-  services, other); relationship ("Landlord"); preferred channel; a few lines
-  *about them*; optional *keep in touch* (every two weeks, month, three or six
-  months), which says when it's time to catch up, counting from your last
-  note or anything done with them.
+  services, other); relationship ("Landlord"); preferred channel; **contact
+  details** (phones, emails, links and handles, each with a label; Phase 5);
+  a few lines *about them*; optional *keep in touch* (every two weeks, month,
+  three or six months), which says when it's time to catch up, counting from
+  your last note or anything done with them.
 - **Roles** (several people per role): requester · promised to · responsible ·
   involved · waiting on · for (doing it for them).
 - **Six things kept apart**, each task listed **once** per person, by the
@@ -349,6 +350,9 @@ when you need it.
   ways, derived from your tasks (no double entry). Each is outstanding,
   **overdue**, **moved** (renegotiated: "moved from Dec 5"), **kept** or
   **cancelled**. Yours can be marked kept from there; theirs can be nudged.
+  *Kept and cancelled* reads the whole history from the server, a page at a
+  time, by words, person, side and state (offline, it shows the two weeks the
+  device keeps, and says so).
 - **Waiting On** is derived: status *waiting*, plus every open task whose
   responsible person isn't you.
   - Its sections: *Follow up today* · *You handed off* · *Owed to you* ·
@@ -358,9 +362,12 @@ when you need it.
     marked.
 - **Nudge** (*Followed up*): records that you followed up, with an optional
   note of what was said, and when to follow up next. The note goes in their
-  log and the task's. It **sends nothing** and makes no task. (Opening their
-  app with a drafted message would need their number or address kept here;
-  plan.md R23.)
+  log and the task's. It **sends nothing** and makes no task.
+  - With their contact details kept, Nudge also **drafts a short message**
+    about the task ("Hi Sam, just checking in about the van. Any news?"),
+    yours to change. *Copy* it, or open it in **Messages, WhatsApp or email**
+    (their preferred way first), or call. A link only opens your app with the
+    text ready: **you** send it, or don't (Phase 5, R23).
 - **Replied:** finishing a reply (a task with a channel, for or from
   someone) logs "Replied" on them.
 - **Important dates** (birthday, anniversary, any date), each a yearly
@@ -399,7 +406,9 @@ when you need it.
   - stalled (nothing for 14 days);
   - no next action (everything waiting or blocked, or nothing left).
 
-  A healthy project shows nothing.
+  A healthy project shows nothing. The thresholds (14 days, a week, half)
+  are your defaults in Settings → Projects; a project can have its own or turn a
+  rule off (Phase 5, R25).
 - **Archive** a project: it and its tasks leave every list, kept whole;
   restore from its page or the Archive's *Projects* tab brings it back as it
   was.
@@ -415,11 +424,50 @@ when you need it.
     waiting on others.
   - *Reviewed* starts the clock again.
   - Overview names areas due for review.
-- **Templates** (Phase 5): task, checklist, project or routine, with
-  variables (`{{date}}`, `{{month}}`, `{{destination}}`) and default
-  appointment-link behaviour. Seed templates cover common life events
-  (moving, travel packing, doctor visit, tax season, hosting). Board,
-  Timeline and recurring projects come with them.
+- **Project views** (Phase 5): the same tasks as a **List**, a **Board** or a
+  **Timeline**; a change in one is in the others at once.
+  - *Board:* columns by section, status, priority, person or a choice field;
+    drag a card between or within columns (or Alt+arrows, or its *Move to…*
+    menu, which is the phone's way); *Add a card* in a column; select several
+    (⌘/Ctrl-click, or a long press) and change them together; cards can show
+    your fields.
+  - *Timeline:* days, weeks or months. A span of work is a bar, a planned day
+    a dot, a deadline a flag, a milestone a diamond; arrows join a task to
+    what it waits for. What's overdue or likely to slip says why. Tasks
+    without dates are listed apart and never given one; nothing gets a
+    made-up length. Moving a task that others wait for asks whether to move
+    them too.
+  - A filter, a grouping and a layout can be **saved as a view** of the
+    project.
+- **Custom fields** (Phase 5): made once in Settings → Fields, chosen per
+  project, set from a task's *More*. They work in filters
+  (`field:Amount>100`, `field:Room="Control room"`), sorting, Board columns
+  and cards. Creating a task still needs only a title.
+- **Files** (Phase 5): up to 25 MB each on a task or a project (1 GB in all),
+  stored privately with your data and opened only when you're signed in;
+  there are no public links. Removing one can be undone.
+- **Templates** (Phase 5, for projects): save a project as one, or start from
+  scratch.
+  - Sections and subtasks, checklists, milestones, dependencies, people and
+    roles, estimates, priorities, reminders, your fields, optional steps, and
+    variables (`{{month}}`, `{{year}}`, your own like `{{room}}`).
+  - Dates count from the project's **start** or its **deadline** ("2 days
+    before the deadline"; "1 month after the start, less 1 day"), right across
+    month ends and clock changes.
+  - **Make a project** shows every step with its dates first. Leave a step
+    out, rename it or change a date for this project only; the template stays
+    as it was.
+  - Editing a template makes a new version; projects already made keep the
+    version they came from.
+  - Other kinds (a task, a checklist, a routine), appointment-link defaults
+    and starter templates are later (plan.md R32).
+- **Recurring projects** (Phase 5): a routine can make a project from a
+  template each time (*Monthly finances*, *Quarterly taxes*), on a schedule or
+  after the last one's done. Each month's project is its own, with its own
+  history. Finishing the project finishes that time. An unfinished one
+  follows the routine's choice: **ask me** (the default: it's listed in the
+  Inbox and the weekly review to keep, finish, skip or cancel), carry each
+  (up to a limit), shift, or let it go (archived whole, restorable).
 - **Scale guard:** no resource levelling, no Gantt baselines, no portfolio
   dashboards. Projects stay personal-sized.
 
@@ -464,18 +512,29 @@ reminder can be switched off). **Nothing moves unless you choose it.**
 6. **That's my day** records that you've reviewed it, so the evening
    reminder doesn't come. Undo works on every decision.
 
-**Weekly** (fifteen minutes at most; resumable on any device; a step is
-skipped when there's nothing in it):
+**Weekly** (built in Phase 5; about fifteen minutes; from End of day's
+*Weekly review*, or Today's prompt at the start of a week; your place is kept, so another device resumes at the same
+step; a step is skipped when there's nothing in it). It complements the end
+of day, and **nothing changes unless you change it** (each change can be
+undone):
 
-1. Inbox to zero
-2. Overdue and carried over: reschedule, someday or drop
-3. Commitments ledger: anything you owe that's slipping
-4. Waiting On: nudges due
-5. Projects: each active one has a next action
-6. Areas due for review
-7. Next week: appointments, deadlines, load against capacity
-8. Suggestions waiting
-9. *"Anything on your mind that isn't here?"* (bulk capture)
+1. **What you got done** in the last seven days, and projects finished
+2. **Your Inbox:** give each a day, a place, or let it go
+3. **Unfinished and overdue:** past their deadline, planned for an earlier
+   day, and any routine asking what to do with an unfinished time
+4. **Due in the next week**
+5. **Your projects:** progress, what needs a look and why, the next actions
+6. **Waiting on others:** follow-ups due, past when expected, waiting two
+   weeks or more
+7. **What you owe**
+8. **Routines and weekly goals:** done, not done in its window, skipped,
+   progress toward a weekly goal
+9. **Areas due a review**
+10. **Next week's priorities:** up to five, shown at the top of Today all week
+11. *"Anything else on your mind?"* (one line each, into the Inbox)
+
+Next week's appointments and load against capacity join step 4 with the
+calendar (Phase 6), and suggestions waiting with Phase 7 (plan.md R31).
 
 ## 13. Navigation, views and search
 
