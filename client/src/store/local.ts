@@ -23,7 +23,7 @@ import type { WindowCtx } from '../../../shared/recurrence/window';
 import { planFor, plannedTask } from '../../../shared/recurrence/agenda';
 import { resolve } from '../../../shared/time/zone';
 import type { CustomField, FieldValue } from '../../../shared/fields';
-import type { Template } from '../../../shared/templates/model';
+import { InstanceInputSchema, type Template, TemplatePayloadSchema } from '../../../shared/templates/model';
 import { planProject } from '../../../shared/templates/plan';
 import type { Review } from '../../../shared/tasks/model';
 
@@ -546,7 +546,7 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     case 'template.create': {
       if (d.keys.has(op.key)) return;
       const t: Template = {
-        id: `k:${op.key}`, key: op.key, name: op.fields.name, description: op.fields.description ?? '', kind: 'project', payload: op.fields.payload, version: 1,
+        id: `k:${op.key}`, key: op.key, name: op.fields.name, description: op.fields.description ?? '', kind: 'project', payload: withDefaults(op.fields.payload), version: 1,
         lastUsedAt: null, createdAt: at, updatedAt: at, deletedAt: null,
       };
       d.templates.set(String(t.id), t);
@@ -556,7 +556,7 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     case 'template.update': {
       const t = find(d, d.templates, op.ref);
       if (!t) return;
-      d.templates.set(String(t.id), { ...t, ...op.changes, ...(op.changes.payload ? { version: t.version + 1 } : {}), updatedAt: at });
+      d.templates.set(String(t.id), { ...t, ...op.changes, ...(op.changes.payload ? { payload: withDefaults(op.changes.payload), version: t.version + 1 } : {}), updatedAt: at });
       return;
     }
     case 'template.delete': {
@@ -604,9 +604,15 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
   }
 }
 
+/** A template's steps with every default filled in, as the server stores them (an op carries them as you wrote them). */
+function withDefaults(p: Template['payload']): Template['payload'] {
+  const r = TemplatePayloadSchema.safeParse(p);
+  return r.success ? r.data : p;
+}
+
 /** A project from a template, made here as the server will make it (the same keys, from planProject). */
 function makeProject(d: Data, tpl: Template, key: string, input: Extract<Op, { type: 'template.instantiate' }>['input'], at: string) {
-  const plan = planProject(tpl.payload, input, key);
+  const plan = planProject(tpl.payload, InstanceInputSchema.parse(input), key);
   const project: Project = {
     id: `k:${key}`, key, name: plan.name, areaId: canon(d, plan.areaId), status: 'active', outcome: plan.outcome, startDate: plan.startDate, deadlineDate: plan.deadlineDate,
     rank: rankBetween(lastRank(d.projects.values()), null), completedAt: null, archivedAt: null, health: null, fieldIds: plan.fieldIds.map((x) => canon(d, x)),

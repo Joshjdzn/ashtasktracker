@@ -326,6 +326,25 @@ describe('recurring projects', () => {
     expect((await t.db.one<{ s: string }>(`SELECT status AS s FROM tasks WHERE routine_id = $1 AND occurrence_key = '2026-12-01'`, [routine.id]))!.s).toBe('done');
   });
 
+  it('overlapping windows: each occurrence has its own project, once, however often the job runs', async () => {
+    at('2027-06-01T15:00:00Z');
+    const tpl = (await run({ type: 'template.create', key: randomUUID(), fields: { name: 'Prep', payload: { name: 'Prep for {{date}}', items: [{ key: 'a', title: 'Shop', deadline: { from: 'start', days: 0, months: 0, time: null } }] } } }))[0]!.templates![0]!;
+    // every 3 days, each open from 5 days before: windows overlap
+    const r = (await run({ type: 'routine.create', key: randomUUID(), ruleKey: randomUUID(), rule: spec({ startDate: '2027-06-03', freq: 'daily', interval: 3, untimedWindow: 'flex', windowBeforeDays: 5, windowAfterDays: 0 }),
+      fields: { title: 'Prep', creates: 'project', templateId: tpl.id, missedPolicy: 'carry_each' } }))[0]!.routines![0]!;
+    for (const d of ['2027-06-01T15:00:00Z', '2027-06-02T15:00:00Z', '2027-06-03T15:00:00Z', '2027-06-04T15:00:00Z']) {
+      at(d);
+      await materializeUser(t.db, userId, clock.now());
+      await materializeUser(t.db, userId, clock.now());
+    }
+    const rows = await t.db.query<{ k: string; n: number }>(
+      `SELECT o.occurrence_key AS k, count(p.id)::int AS n FROM tasks o LEFT JOIN projects p ON p.id = o.spawned_project_id WHERE o.routine_id = $1 GROUP BY 1 ORDER BY 1`, [r.id]);
+    expect(rows.length).toBeGreaterThanOrEqual(2);
+    expect(rows.every((x) => x.n === 1)).toBe(true);
+    const names = await t.db.query<{ name: string }>(`SELECT name FROM projects WHERE template_id = $1 ORDER BY name`, [tpl.id]);
+    expect(new Set(names.map((x) => x.name)).size).toBe(names.length);
+  });
+
   it('expire archives an unfinished month (kept whole, restorable); shift makes nothing new until it’s done; keep-the-latest isn’t offered', async () => {
     at('2027-02-01T15:00:00Z');
     const tpl = (await run({ type: 'template.create', key: randomUUID(), fields: { name: 'Bills', payload: { name: 'Bills {{month}}', items: [{ key: 'pay', title: 'Pay bills' }] } } }))[0]!.templates![0]!;
@@ -369,6 +388,93 @@ describe('the ask policy', () => {
     const occ = (k: string) => mk({ title: 'Pay', kind: 'occurrence', routineId: 3, occurrenceKey: k, windowStart: `${k}T09:00:00Z`, windowEnd: `${k}T23:00:00Z` });
     const list = [occ('2027-04-01'), occ('2027-04-02'), occ('2027-04-03')];
     expect(questions([r], list, new Date('2027-04-04T12:00:00Z')).map((q) => `${q.why} ${q.task.occurrenceKey} ${q.open}`)).toEqual(['cap 2027-04-01 3']);
+  });
+});
+
+// ── offline: the device's guess is what the server makes ─────────────────
+
+describe('offline, the device makes what the server makes', () => {
+  it('fields, a template made and used offline with changes, a Board move of several cards, a saved view: the same rows, matched by key, no duplicates', async () => {
+    const { project, emptyData, find: findIn } = await import('../client/src/store/local');
+    const AT = '2026-12-01T15:00:00.000Z';
+    const f = randomUUID(), tk = randomUUID(), pk = randomUUID(), vk = randomUUID();
+    const payload = {
+      name: 'Trip to {{destination}}', deadline: { from: 'start' as const, months: 0, days: 9, time: null }, variables: [{ name: 'destination', label: 'Where', default: 'Lisbon' }],
+      sections: [{ key: 'before', name: 'Before' }], fieldIds: [`k:${f}`],
+      items: [
+        { key: 'pass', sectionKey: 'before', title: 'Check passport', deadline: { from: 'start', months: 0, days: 2, time: null }, fields: { [`k:${f}`]: 'yes' } },
+        { key: 'pack', title: 'Pack', deadline: { from: 'deadline', months: 0, days: -1, time: null }, dependsOn: ['pass'], checklist: ['Chargers', 'Adapters'] },
+        { key: 'socks', parentKey: 'pack', title: 'Socks' },
+        { key: 'snacks', title: 'Snacks', optional: true },
+      ],
+    };
+    const ops = [
+      { id: randomUUID(), at: AT, type: 'field.create' as const, key: f, fields: { name: 'Booked', type: 'text' as const } },
+      { id: randomUUID(), at: AT, type: 'template.create' as const, key: tk, fields: { name: 'A trip', payload: payload as never } },
+      { id: randomUUID(), at: AT, type: 'template.instantiate' as const, key: pk, templateRef: `k:${tk}` as const, version: 1, input: { start: '2027-05-03', variables: { destination: 'Porto' }, overrides: { snacks: { exclude: true }, pass: { title: 'Renew passport' } } } },
+    ];
+    const local1 = project(emptyData(), ops.map((op) => ({ op, at: AT })));
+    const made = [...local1.tasks.values()];
+    const k = (title: string) => made.find((x) => x.title === title)!.key!;
+    const more = [
+      { id: randomUUID(), at: AT, type: 'task.updateEach' as const, items: [
+        { ref: `k:${k('Renew passport')}` as const, changes: { sectionId: null, rank: 'y1' }, base: {} },
+        { ref: `k:${k('Pack')}` as const, changes: { sectionId: `k:${[...local1.projects.values()][0]!.sections[0]!.key}` as const, rank: 'y2' }, base: {} },
+      ] },
+      { id: randomUUID(), at: AT, type: 'view.create' as const, key: vk, fields: { name: 'Trip board', layout: 'board' as const, projectId: `k:${pk}` as const, groupBy: 'section' as const, sort: 'manual' as const } },
+    ];
+    const all = [...ops, ...more];
+    const local = project(emptyData(), all.map((op) => ({ op, at: AT })));
+    const results = await runOps(t.db, userId, all, { now: () => new Date(AT) });
+    expect(results.every((r) => r.ok), JSON.stringify(results.find((r) => !r.ok))).toBe(true);
+    await runOps(t.db, userId, [{ ...ops[2]!, id: randomUUID() }], { now: () => new Date(AT) }); // sent again: nothing new
+    const serverProject = (await loadProjects(t.db, userId, 'client_key = $2', [pk]))[0]!;
+    const serverTasks = await loadTasks(t.db, userId, 'project_id = $2', [serverProject.id]);
+    const localProject = findIn(local, local.projects, `k:${pk}`)!;
+    const localTasks = [...local.tasks.values()].filter((x) => String(x.projectId) === `k:${pk}`);
+    const sectionName = (sections: { id: unknown; key: string | null; name: string }[], ref: unknown) => sections.find((x) => String(x.id) === String(ref) || `k:${x.key}` === String(ref))?.name ?? null;
+    const shape = (tasks: Task[], sections: { id: unknown; key: string | null; name: string }[]) => {
+      const byId = new Map(tasks.map((x) => [String(x.id), x.key]));
+      return tasks.map((x) => ({
+        key: x.key, title: x.title, deadline: x.deadlineDate, section: sectionName(sections, x.sectionId), parent: x.parentId == null ? null : byId.get(String(x.parentId)) ?? String(x.parentId).slice(2),
+        dependsOn: x.dependsOn.map((d) => byId.get(String(d)) ?? String(d).slice(2)), checklist: x.checklist.map((c) => [c.key, c.text]), values: Object.values(x.fields), rank: x.rank,
+      })).sort((p, q) => p.key!.localeCompare(q.key!));
+    };
+    expect(shape(localTasks, localProject.sections)).toEqual(shape(serverTasks, serverProject.sections));
+    expect([localProject.name, localProject.deadlineDate, localProject.sections.map((x) => [x.key, x.name])]).toEqual([serverProject.name, serverProject.deadlineDate, serverProject.sections.map((x) => [x.key, x.name])]);
+    expect(serverProject.name).toBe('Trip to Porto');
+    expect(serverTasks.map((x) => x.title).sort()).toEqual(['Pack', 'Renew passport', 'Socks']);
+  });
+});
+
+// ── concurrency: two devices on one Board ─────────────────────────────────
+
+describe('two devices on one Board', () => {
+  it('different cards moved at once both land; the same card moved to two places comes back as a conflict, never overwritten', async () => {
+    const p = await project('Kitchen refit');
+    await run({ type: 'section.create', projectRef: p.id, key: randomUUID(), fields: { name: 'Doing' } }, { type: 'section.create', projectRef: p.id, key: randomUUID(), fields: { name: 'Done' } });
+    const [doing, donesec] = (await loadProjects(t.db, userId, 'id = $2', [p.id]))[0]!.sections;
+    const a = await task('Tiles', { projectId: p.id }), b = await task('Taps', { projectId: p.id });
+    // two devices, each with what it saw: A moves Tiles, B moves Taps, at the same time
+    const [ra, rb] = await Promise.all([
+      runOps(t.db, userId, [{ id: randomUUID(), type: 'task.update', ref: a.id, changes: { sectionId: doing!.id }, base: { sectionId: null } }], { now: clock.now }),
+      runOps(t.db, userId, [{ id: randomUUID(), type: 'task.update', ref: b.id, changes: { sectionId: donesec!.id }, base: { sectionId: null } }], { now: clock.now }),
+    ]);
+    expect([ra![0]!.ok, rb![0]!.ok]).toEqual([true, true]);
+    expect([(await fresh(a.id)).sectionId, (await fresh(b.id)).sectionId]).toEqual([doing!.id, donesec!.id]);
+    // both move Tiles (each from where it saw it): the second is a conflict
+    await run({ type: 'task.update', ref: a.id, changes: { sectionId: donesec!.id }, base: { sectionId: doing!.id } });
+    const [late] = await run({ type: 'task.update', ref: a.id, changes: { sectionId: null }, base: { sectionId: doing!.id } });
+    expect(late!.conflicts?.[0]).toMatchObject({ field: 'sectionId', theirs: donesec!.id });
+    expect((await fresh(a.id)).sectionId).toBe(donesec!.id);
+  });
+
+  it('a dependency loop is refused, in a project made from a template too', async () => {
+    const tpl = (await run({ type: 'template.create', key: randomUUID(), fields: { name: 'Chain', payload: { name: 'Chain', items: [{ key: 'a', title: 'A' }, { key: 'b', title: 'B', dependsOn: ['a'] }] } } }))[0]!.templates![0]!;
+    const [m] = await run({ type: 'template.instantiate', key: randomUUID(), templateRef: tpl.id, version: 1, input: { start: '2027-01-04', variables: {}, overrides: {} } });
+    const ts = m!.tasks!;
+    const A = ts.find((x) => x.title === 'A')!, B = ts.find((x) => x.title === 'B')!;
+    expect(await refused({ type: 'dependency.add', taskRef: A.id, dependsOnRef: B.id })).toMatch(/loop/);
   });
 });
 
@@ -658,6 +764,46 @@ describe('references on the device', () => {
     expect(projectById(d).get(12)?.name).toBe('Studio');
     expect(projectById(d).get('k:f1e2d3c4-0000-4000-8000-000000000001')?.name).toBe('Studio');
     expect(taskById(d).get(41)?.title).toBe('x');
+  });
+});
+
+// ── a backup restore ──────────────────────────────────────────────────────
+
+describe('a backup restore', () => {
+  it('brings back fields and values, templates with their versions, project views, recurring routines, reviews and attachments (with their content)', async () => {
+    const { createSnapshot } = await import('../server/backup/snapshot');
+    const { restoreBackup } = await import('../server/backup/restore');
+    const tk = await task('Restore me', { fields: {} });
+    await t.app.inject({ method: 'POST', url: `/api/attachments?task=${tk.id}&name=receipt.pdf&key=${randomUUID()}`, payload: Buffer.from('%PDF receipt'),
+      headers: { 'content-type': 'application/octet-stream', 'x-file-type': 'application/pdf', 'x-ash-tasks': '1', cookie: `ash_tasks_session=${cookie}` } });
+    const before = await call(t.app, { url: '/api/sync', cookie });
+    await createSnapshot(t.db, t.config, 'manual', { force: true });
+    const file = Buffer.from((await t.db.one<{ data: Buffer }>(`SELECT data FROM backups ORDER BY id DESC LIMIT 1`))!.data);
+    // after the backup: a field, a template and the attachment change
+    await run({ type: 'field.create', key: randomUUID(), fields: { name: 'After the backup', type: 'text' } });
+    const tpl = (before.json.templates as { id: number; version: number; payload: unknown }[])[0]!;
+    await run({ type: 'template.update', ref: tpl.id, changes: { name: 'Renamed after' }, base: {} });
+    const att = (before.json.tasks as Task[]).find((x) => x.title === 'Restore me')!.attachments[0]!;
+    await run({ type: 'attachment.delete', ref: att.id });
+    await restoreBackup(t.db, t.config, file, userId);
+    const after = await call(t.app, { url: '/api/sync', cookie });
+    const pick = (ws: Record<string, unknown>) => ({
+      fields: (ws.fields as { name: string; type: string }[]).map((f) => `${f.name}:${f.type}`).sort(),
+      templates: (ws.templates as { name: string; version: number }[]).map((x) => `${x.name} v${x.version}`).sort(),
+      views: (ws.views as { name: string; layout: string; projectId: number | null }[]).map((v) => `${v.name}|${v.layout}|${v.projectId ? 'project' : ''}`).sort(),
+      routines: (ws.routines as { title: string; creates: string; missedPolicy: string }[]).map((r) => `${r.title}|${r.creates}|${r.missedPolicy}`).sort(),
+      reviews: (ws.reviews as { periodStart: string; step: string }[]).map((r) => `${r.periodStart}|${r.step}`).sort(),
+      values: (ws.tasks as Task[]).filter((x) => Object.keys(x.fields).length).map((x) => `${x.title}|${JSON.stringify(x.fields)}`).sort(),
+      files: (ws.tasks as Task[]).flatMap((x) => x.attachments.map((f) => `${x.title}|${f.name}|${f.size}`)).sort(),
+      projects: (ws.projects as Project[]).map((x) => `${x.name}|${x.templateVersion ?? ''}|${x.fieldIds.length}|${x.startDate ?? ''}`).sort(),
+    });
+    expect(pick(after.json)).toEqual(pick(before.json));
+    // the content is still there to open
+    const got = await t.app.inject({ method: 'GET', url: `/api/attachments/${att.id}`, headers: { cookie: `ash_tasks_session=${cookie}` } });
+    expect(got.statusCode).toBe(200);
+    expect(got.rawPayload.toString()).toBe('%PDF receipt');
+    // and a template's versions came back with it
+    expect((await t.db.query(`SELECT version FROM template_versions WHERE template_id = $1`, [tpl.id])).length).toBeGreaterThanOrEqual(tpl.version);
   });
 });
 
