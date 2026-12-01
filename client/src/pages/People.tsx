@@ -14,7 +14,6 @@ import { dayReminder } from '../../../shared/notify';
 import { plan } from '../../../shared/recurrence/plan';
 import { pausesFor, versionsOf } from '../../../shared/recurrence/agenda';
 import { addDays, daysBetween } from '../../../shared/time/civil';
-import { civilOf } from '../../../shared/time/zone';
 import { api } from '../api';
 import { useActions } from '../store/actions';
 import { canon, find, sameRef } from '../store/local';
@@ -27,7 +26,7 @@ import { NotesLog } from '../components/Notes';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
 import { Button, Empty, PageHead, Panel } from '../components/ui';
-import { dayLabel, initials, shortDay } from '../format';
+import { dayLabel, dayOfInstant, initials, shortDay } from '../format';
 import { NameEdit } from './Projects';
 
 const toRef = (s: string): Ref => (/^\d+$/.test(s) ? Number(s) : (s as Ref));
@@ -57,11 +56,11 @@ function datesOf(data: ReturnType<typeof useData>, p: Person, day: ReturnType<ty
 }
 
 /** When you were last in touch: the latest note with them, or something done with them. */
-function lastContact(data: ReturnType<typeof useData>, p: Person, zone: string): string | null {
+function lastContact(data: ReturnType<typeof useData>, p: Person, day: { tz: string; rollover: string }): string | null {
   let last: string | null = null;
   for (const n of noteList(data)) if (n.personId != null && sameRef(data, n.personId, p.id)) { last = n.notedAt; break; }
   for (const t of storedTasks(data)) if (t.completedAt && t.people.some((x) => sameRef(data, x.personId, p.id)) && (!last || t.completedAt > last)) last = t.completedAt;
-  return last ? civilOf(new Date(last), zone).date : null;
+  return last ? dayOfInstant(last, day) : null;
 }
 
 export function PeoplePage() {
@@ -76,7 +75,7 @@ export function PeoplePage() {
   const live = liveTasks(data);
   const used = PERSON_CATEGORIES.filter((c) => people.some((p) => p.category === c));
   const shown = people.filter((p) => (cat === null || (cat === 'none' ? !p.category : p.category === cat)) && (!q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase())));
-  const catchUp = people.filter((p) => { if (!p.keepInTouchDays) return false; const l = lastContact(data, p, day.tz); return !l || daysBetween(l, day.today) >= p.keepInTouchDays; });
+  const catchUp = people.filter((p) => { if (!p.keepInTouchDays) return false; const l = lastContact(data, p, day); return !l || daysBetween(l, day.today) >= p.keepInTouchDays; });
   const soon = people.flatMap((p) => datesOf(data, p, day).filter((d) => d.next && daysBetween(day.today, d.next) <= 30).map((d) => ({ p, ...d })));
   return (
     <>
@@ -172,7 +171,7 @@ export function PersonPage() {
   const mineOpen = L.mine.filter(open), theirsOpen = L.theirs.filter(open);
   const others = (['for', 'followup', 'together'] as const).filter((k) => b.by[k].length);
   const dates = datesOf(data, p, day);
-  const last = lastContact(data, p, day.tz);
+  const last = lastContact(data, p, day);
   const catchUp = p.keepInTouchDays && (!last || daysBetween(last, day.today) >= p.keepInTouchDays);
   return (
     <>

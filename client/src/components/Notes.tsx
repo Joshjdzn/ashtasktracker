@@ -12,7 +12,7 @@ import { searchScore } from '../../../shared/search/fuzzy';
 import { useActions } from '../store/actions';
 import { find } from '../store/local';
 import { useData, useDay } from '../store/react';
-import { clock, dayLabel } from '../format';
+import { clock, dayLabel, dayOfInstant } from '../format';
 import { Button } from './ui';
 import { useOpenTask } from './TaskRow';
 
@@ -77,7 +77,7 @@ function NoteItem({ n, showLinks }: { n: Note; showLinks: boolean }) {
       <div className="note-main">
         <div className="note-head">
           <span className="note-kind-label">{NOTE_KIND_LABEL[n.kind]}</span>
-          <time className="dim small" dateTime={n.notedAt}>{dayLabel(local.date, day.today)} · {clock(n.notedAt, day.tz)}</time>
+          <time className="dim small" dateTime={n.notedAt}>{dayLabel(dayOfInstant(n.notedAt, day), day.today)} · {clock(n.notedAt, day.tz)}</time>
           {person && <Link className="mchip pink" to={`/people/${String(person.id)}`}>{person.name}</Link>}
           {task && <button className="mchip plain btnish" onClick={() => openTask(task.id)}>{task.title}</button>}
         </div>

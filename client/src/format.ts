@@ -3,6 +3,10 @@
 
 import { zoneAbbr } from '../../shared/time/zone';
 import { parts } from '../../shared/time/civil';
+import { logicalDate } from '../../shared/time/logicalday';
+
+/** The day (your logical day, rolling over at your rollover time) an instant falls on: for "today", "yesterday" labels. */
+export const dayOfInstant = (at: string | Date, day: { tz: string; rollover: string }) => logicalDate(new Date(at), day.tz, day.rollover);
 
 /** "Tuesday, December 1" for a civil date. */
 export function longDate(date: string): string {

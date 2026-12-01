@@ -15,7 +15,7 @@ import { useData, useDay, useStore } from '../store/react';
 import { Rows } from '../components/Lists';
 import { useCaptureScope } from '../components/QuickAdd';
 import { Button, Empty, ErrorState, Loading, PageHead } from '../components/ui';
-import { ago, dayLabel } from '../format';
+import { ago, dayLabel, dayOfInstant } from '../format';
 import { projectList, tasksByProject } from '../store/select';
 import { canon } from '../store/local';
 
@@ -62,7 +62,7 @@ export function ArchivePage() {
                 return (
                   <li key={String(p.id)}>
                     <Link className="tt" to={`/projects/${String(p.id)}`}>{p.name}</Link>
-                    <span className="dim small">{p.archivedAt ? `Archived ${dayLabel(p.archivedAt.slice(0, 10), day.today).toLowerCase()}` : 'Archived'} · {open} open of {list.length}</span>
+                    <span className="dim small">{p.archivedAt ? `Archived ${dayLabel(dayOfInstant(p.archivedAt, day), day.today).toLowerCase()}` : 'Archived'} · {open} open of {list.length}</span>
                     <Button variant="sm" icon={<ArchiveRestore aria-hidden />} onClick={() => act.project.archive(p, false)}>Restore</Button>
                   </li>
                 );

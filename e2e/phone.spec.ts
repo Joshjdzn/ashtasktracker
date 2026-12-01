@@ -5,7 +5,7 @@ import { noSidewaysScroll } from './helpers';
 test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) => {
   for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',
     '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new', '/routines', '/routines/new',
-    '/routines/new?preset=communication', '/communications', '/focus', '/overview', '/review', '/waiting', '/notifications', '/settings/notifications', '/settings/this-device',
+    '/routines/new?preset=communication', '/communications', '/focus', '/overview', '/review', '/waiting', '/notifications', '/settings/notifications', '/settings/this-device', '/commitments', '/archive?view=projects',
     `/share?text=${encodeURIComponent('A long shared note with a link https://example.com/a/very/long/path/that/should/wrap/rather/than/scroll/sideways?q=1')}`]) {
     await page.goto(path);
     await expect(page.locator('h1')).toBeVisible();
@@ -127,4 +127,35 @@ test('routines on a phone: the editor, the session card and its ticks fit and ar
     expect(b!.height).toBeGreaterThanOrEqual(44);
     expect(b!.width).toBeGreaterThanOrEqual(44);
   }
+});
+
+test('a person, a project and an area on a phone: everything fits, and Nudge and notes are easy to use', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New task' }).first().tap();
+  const box = page.getByRole('dialog', { name: 'Add a task' }).getByRole('textbox', { name: 'New task' });
+  await box.fill('Ask @Rafa to bring the ladder follow up today +"Paint the hallway" ^Home');
+  await box.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.me-card .sync, .sync').first()).toBeAttached();
+  await page.goto('/people');
+  await page.getByRole('link', { name: /^Rafa/ }).first().tap();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Rafa');
+  await noSidewaysScroll(page);
+  const notes = page.locator('main').getByRole('region', { name: 'Notes', exact: true });
+  await notes.getByRole('textbox', { name: 'New note' }).fill('Has a long ladder and a van.');
+  await notes.getByRole('button', { name: 'Add' }).tap();
+  await expect(notes).toContainText('Has a long ladder');
+  await page.locator('main').getByRole('region', { name: 'Rafa owes you' }).getByRole('button', { name: 'Followed up' }).tap();
+  const dlg = page.getByRole('dialog', { name: 'You followed up with Rafa' });
+  await expect(dlg).toBeVisible();
+  await noSidewaysScroll(page);
+  for (const b of await dlg.getByRole('radio').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+  await dlg.getByRole('button', { name: 'Save' }).tap();
+  await page.goto('/projects');
+  await page.getByRole('link', { name: /Paint the hallway/ }).first().tap();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Paint the hallway');
+  await noSidewaysScroll(page);
+  await page.goto('/areas');
+  await page.getByRole('link', { name: /^Home/ }).first().tap();
+  await noSidewaysScroll(page);
 });

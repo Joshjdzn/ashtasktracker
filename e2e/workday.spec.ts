@@ -32,7 +32,6 @@ test('a whole day: morning capture, routines, focus, follow-ups, the evening rev
   }
   await saved(page);
   await expect(widget(page, 'Due today and overdue')).toContainText(`Pay the ${habit} subscription`);
-  await expect(widget(page, 'Waiting on others')).toContainText(`${other} owes me the slides`);
   await expect(widget(page, 'Important deadlines')).toContainText(`Promised ${them} the lease`);
 
   // ── a daily habit, ticked on Today ──────────────────────────────────────

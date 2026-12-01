@@ -20,7 +20,7 @@ import { Lane, Rows } from '../components/Lists';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
 import { Button, Empty, PageHead } from '../components/ui';
-import { dayLabel } from '../format';
+import { dayLabel, dayOfInstant } from '../format';
 import { FLAG_SHORT, NameEdit, ProgressLine, flagText } from './Projects';
 
 /** Ecosystem accents, in order: a new area takes the next one. */
@@ -107,7 +107,7 @@ export function AreaPage() {
   const waiting = open.filter((t) => { const b = bucketOf(t, null, day.selfId); return b === 'delegated' || b === 'owed' || t.status === 'waiting'; });
   const routines = routineList(data).filter((r) => r.areaId != null && sameRef(data, r.areaId, a.id) && r.status === 'active');
   const since = addDays(day.today, -14);
-  const done = tasks.filter((t) => t.status === 'done' && t.completedAt && civilOf(new Date(t.completedAt), day.tz).date >= since).sort((x, y) => y.completedAt!.localeCompare(x.completedAt!));
+  const done = tasks.filter((t) => t.status === 'done' && t.completedAt && dayOfInstant(t.completedAt, day) >= since).sort((x, y) => y.completedAt!.localeCompare(x.completedAt!));
   const flags = new Map(projects.map((p) => [String(p.id), projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId })]));
   const review = areaReviewDue(a, day.today, day.tz);
   return (
@@ -170,7 +170,7 @@ function AreaReview({ a, due, nextOn, projects, flags, open, waiting }: {
       </div>
       {!a.reviewEveryDays ? <p className="dim small">Choose how often to look over {a.name}, and it’ll come due here (and in Overview).</p> : (
         <>
-          <p className="muted small">{a.lastReviewedAt ? `Last reviewed ${dayLabel(civilOf(new Date(a.lastReviewedAt), day.tz).date, day.today).toLowerCase()}` : 'Not reviewed yet'}{!due && nextOn ? `; next ${dayLabel(nextOn, day.today).toLowerCase()}` : ''}.</p>
+          <p className="muted small">{a.lastReviewedAt ? `Last reviewed ${dayLabel(dayOfInstant(a.lastReviewedAt, day), day.today).toLowerCase()}` : 'Not reviewed yet'}{!due && nextOn ? `; next ${dayLabel(nextOn, day.today).toLowerCase()}` : ''}.</p>
           {due && (
             <ul className="review-checks">
               {look.map((p) => <li key={String(p.id)}><TriangleAlert aria-hidden /><Link to={`/projects/${String(p.id)}`}>{p.name}</Link>: {flags.get(String(p.id))!.map((f) => flagText(f, day.today)).join('; ')}</li>)}

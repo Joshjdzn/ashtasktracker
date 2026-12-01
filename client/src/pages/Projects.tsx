@@ -21,7 +21,7 @@ import { NotesLog } from '../components/Notes';
 import { Menu, Popover, usePopover } from '../components/Popover';
 import { CaptureBox, useCaptureScope } from '../components/QuickAdd';
 import { Button, Empty, PageHead } from '../components/ui';
-import { clock, dayHeading, dayLabel, minutesLabel } from '../format';
+import { clock, dayHeading, dayLabel, minutesLabel, dayOfInstant } from '../format';
 
 const STATUS_LABEL: Record<(typeof PROJECT_STATUSES)[number], string> = { planning: 'Planning', active: 'Active', on_hold: 'On hold', done: 'Done' };
 const toRef = (s: string): Ref => (/^\d+$/.test(s) ? Number(s) : (s as Ref));
@@ -208,7 +208,7 @@ export function ProjectPage() {
       />
       <div className="stack s4">
         {archived && (
-          <div className="device-alert" role="status"><Archive aria-hidden /><div><b>Archived {dayLabel(p.archivedAt!.slice(0, 10), day.today).toLowerCase()}.</b><p>It and its tasks are out of your lists. Restoring brings everything back as it was.</p></div>
+          <div className="device-alert" role="status"><Archive aria-hidden /><div><b>Archived {dayLabel(dayOfInstant(p.archivedAt!, day), day.today).toLowerCase()}.</b><p>It and its tasks are out of your lists. Restoring brings everything back as it was.</p></div>
             <Button icon={<ArchiveRestore aria-hidden />} onClick={() => act.project.archive(p, false)}>Restore</Button></div>
         )}
         <div className="panel project-head">
@@ -312,7 +312,7 @@ function ProjectHistory({ p }: { p: Project }) {
         : error ? <p className="muted small">{error}</p>
           : !lines ? <p className="muted small">Loading…</p>
             : !lines.length ? <p className="muted small">Nothing yet.</p>
-              : <ol className="history-list">{lines.map((l, i) => <li key={i} className={l.undone ? 'undone' : ''}><span>{verb(l)}{l.undone ? ' (undone)' : ''}</span><time className="dim small">{dayLabel(l.at.slice(0, 10), day.today)} {clock(l.at, day.tz)}</time></li>)}</ol>)}
+              : <ol className="history-list">{lines.map((l, i) => <li key={i} className={l.undone ? 'undone' : ''}><span>{verb(l)}{l.undone ? ' (undone)' : ''}</span><time className="dim small">{dayLabel(dayOfInstant(l.at, day), day.today)} {clock(l.at, day.tz)}</time></li>)}</ol>)}
     </section>
   );
 }
