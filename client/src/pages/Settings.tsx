@@ -1,7 +1,7 @@
 // Settings, like a phone's: a menu, then one page per area. Phase 0 areas:
 // Profile & time, Security, Devices, API tokens, Backups.
 
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArchiveRestore, ArrowDown, ArrowUp, BellRing, Clock3, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react';
@@ -14,6 +14,7 @@ import { useData, useStore, useSyncState } from '../store/react';
 import { Button, Dialog, Empty, ErrorState, Field, FormError, Loading, PageHead, Panel, fieldProps, useFieldId, useToast } from '../components/ui';
 import { ago, bytes, deviceName, stamp } from '../format';
 import { useReauth } from '../reauth';
+import { canPromptInstall, isIos, isStandalone, onInstallChange, promptInstall } from '../install';
 import { downloadText } from './SignIn';
 import { NotifySettingsPage } from './NotifySettings';
 
@@ -329,10 +330,27 @@ function ThisDevice() {
           <span>This device’s copy</span><b>{s.memoryOnly ? 'Not kept (private window?)' : s.copyStale ? 'Couldn’t be updated: storage is full. It will open with older data offline.' : 'Up to date'}</b>
         </div>
       </Panel>
+      <InstallPanel />
       <Panel title="Signing out" sub="Signing out removes this device’s copy of your tasks. If your session ends by itself (or is signed out from another device), the copy is removed too, and any changes not yet saved are kept until you sign back in.">
         <p className="dim small">If a different account signs in on this device, everything kept for the previous account is removed.</p>
       </Panel>
     </>
+  );
+}
+
+/** Installing the app here: the browser's prompt where there is one, the steps on an iPhone, or that it's done. */
+function InstallPanel() {
+  const [, redraw] = useState(0);
+  useEffect(() => onInstallChange(() => redraw((n) => n + 1)), []);
+  const toast = useToast();
+  const install = async () => { if (await promptInstall()) toast({ kind: 'ok', message: 'Installed. Open Ash Tasks from your home screen or dock.' }); };
+  return (
+    <Panel title="The app" sub="Installed, Ash Tasks opens in its own window, works offline from its own icon, and (on an iPhone) can send you push notifications.">
+      {isStandalone() ? <p className="muted">You’re using the installed app.</p>
+        : canPromptInstall() ? <Button variant="primary" icon={<Download aria-hidden />} onClick={() => void install()}>Install Ash Tasks</Button>
+          : isIos() ? <p className="muted">In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. Open Ash Tasks from there to turn on notifications.</p>
+            : <p className="muted">Your browser can install it from its menu: look for <b>Install Ash Tasks</b> or <b>Add to Home screen</b>.</p>}
+    </Panel>
   );
 }
 

@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 8,
+    date: '2026-12-01',
+    title: 'Share to Ash Tasks, and install it',
+    body:
+      'Once Ash Tasks is installed on an Android phone (or in Chrome on a computer), it appears in the Share menu: share a page, a message or a note and its first line opens in quick add, with the rest and the link in the task’s notes. Settings → This device can install the app where your browser allows it, and says how on an iPhone (Safari’s Share → Add to Home Screen, which is also what notifications need there).',
+  },
+  {
     id: 7,
     date: '2026-12-01',
     title: 'Unsaved changes are locked when you’re signed out',

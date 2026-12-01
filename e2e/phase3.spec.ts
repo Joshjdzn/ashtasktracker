@@ -163,3 +163,19 @@ test('notifications: the bell, the history with each channel’s outcome, settin
   await page.getByRole('button', { name: 'Disconnect' }).click();
   await expect(page.getByText('Discord webhook …5678')).toHaveCount(0);
 });
+
+test('shared from another app: the first line to quick add, the rest and the link in its notes', async ({ page }) => {
+  await page.goto(`/share?title=${encodeURIComponent('Read the lease renewal letter')}&text=${encodeURIComponent('From the landlord, page 2 matters')}&url=${encodeURIComponent('https://example.com/lease.pdf')}`);
+  await expect(page.getByRole('heading', { name: 'Add what you shared', level: 1 })).toBeVisible();
+  const box = page.locator('main').getByRole('textbox', { name: 'New task' });
+  await expect(box).toHaveValue('Read the lease renewal letter');
+  await expect(page.locator('.share-notes')).toContainText('https://example.com/lease.pdf');
+  await box.press('Enter');
+  await expect(page.getByText('Added to Inbox')).toBeVisible();
+  await saved(page);
+  const ws = await (await page.request.get('/api/sync')).json() as { tasks: { title: string; description: string }[] };
+  expect(ws.tasks.find((t) => t.title === 'Read the lease renewal letter')!.description).toBe('From the landlord, page 2 matters\nhttps://example.com/lease.pdf');
+  // and installing: this browser has no prompt to offer, so it says where to look
+  await page.goto('/settings/this-device');
+  await expect(page.getByRole('region', { name: 'The app' })).toContainText(/Install Ash Tasks|Add to Home/);
+});

@@ -9,6 +9,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import type { AuthStatus, Bootstrap } from '../../shared/api';
 import { api, ApiError, queryClient } from './api';
+import './install'; // listens for the browser's install prompt from the first moment (it's sent once)
 import { forgetCopy, sealRetained, waitingByAccount } from './store/store';
 import { AppShell } from './components/Shell';
 import { Button, Empty, ErrorState, Loading, ToastProvider } from './components/ui';
@@ -37,6 +38,7 @@ const WaitingPage = lazy(() => import('./pages/Waiting').then((m) => ({ default:
 const NotificationsPage = lazy(() => import('./pages/Notifications').then((m) => ({ default: m.NotificationsPage })));
 const FocusPage = lazy(() => import('./pages/Focus').then((m) => ({ default: m.FocusPage })));
 const WhatsNewPage = lazy(() => import('./pages/WhatsNew').then((m) => ({ default: m.WhatsNewPage })));
+const SharePage = lazy(() => import('./pages/Share').then((m) => ({ default: m.SharePage })));
 const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
 
 // The last profile this device saw, so the app can open offline (with this
@@ -135,6 +137,7 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="overview" element={later(<OverviewPage />)} />
         <Route path="review" element={later(<ReviewPage />)} />
         <Route path="waiting" element={later(<WaitingPage />)} />
+        <Route path="share" element={later(<SharePage />)} />
         <Route path="*" element={<Empty title="That page doesn’t exist" action={<Link className="btn" to="/">Go to Today</Link>} />} />
       </Route>
     </Routes>

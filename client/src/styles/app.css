@@ -561,6 +561,8 @@ kbd { font: 600 11px/1 var(--font-ui); padding: 3px 6px; border-radius: 6px; bac
 dialog.capture-dialog, dialog.palette { margin: 11vh auto auto; width: min(660px, calc(100vw - 24px)); max-height: calc(100vh - 13vh - 12px); overflow: visible; }
 .capture-body { padding: 14px; display: flex; flex-direction: column; gap: 12px; max-height: inherit; overflow-y: auto; }
 .capture { display: flex; flex-direction: column; gap: 8px; position: relative; }
+.share-notes { padding: 12px 14px; border-radius: 14px; background: var(--row); display: flex; flex-direction: column; gap: 4px; }
+.share-notes p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--text-2); font-size: 13px; line-height: 1.5; }
 .capture-field { display: flex; align-items: center; gap: 4px; background: var(--row); border-radius: 16px; padding: 4px 4px 4px 14px; border: 1px solid transparent; transition: border-color var(--t), box-shadow var(--t); }
 .capture-field:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent); }
 .capture-ic { width: 18px; height: 18px; color: var(--text-3); flex: none; }

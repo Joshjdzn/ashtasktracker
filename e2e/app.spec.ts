@@ -62,7 +62,7 @@ test('devices list this browser, and backups list the startup snapshot', async (
 test('is installable, and opens offline from this device’s copy', async ({ page, context }) => {
   await page.goto('/');
   const manifest = await (await page.request.get('/manifest.webmanifest')).json();
-  expect(manifest).toMatchObject({ name: 'Ash Tasks', display: 'standalone', start_url: '/' });
+  expect(manifest).toMatchObject({ name: 'Ash Tasks', display: 'standalone', start_url: '/', share_target: { action: '/share', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } } });
   for (const icon of manifest.icons as { src: string }[]) expect((await page.request.get(icon.src)).ok()).toBe(true);
   // wait for the service worker to take control
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });

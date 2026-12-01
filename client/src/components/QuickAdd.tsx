@@ -78,7 +78,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
 
 // ── the dialog ────────────────────────────────────────────────────────────
 
-interface Added { ref: Ref; opId: string; title: string; where: string }
+export interface Added { ref: Ref; opId: string; title: string; where: string }
 
 function QuickAddDialog({ scope, initial, onClose }: { scope: CaptureScope | null; initial: string | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);

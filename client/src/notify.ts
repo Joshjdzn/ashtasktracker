@@ -5,6 +5,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { NotificationView, NotifySettings } from '../../shared/notify';
 import { api } from './api';
+import { isIos, isStandalone } from './install';
 
 export interface NotifyState {
   settings: NotifySettings;
@@ -22,13 +23,11 @@ export function useNotifications() {
 
 export type PushHere = 'unsupported' | 'ios-install' | 'denied' | 'off' | 'on';
 
-const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
-const standalone = () => window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 
 /** Can this device get push, and is it on? (On an iPhone, only once the app is added to the Home Screen.) */
 export async function pushHere(): Promise<{ state: PushHere; endpoint: string | null }> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    return { state: isIos() && !standalone() ? 'ios-install' : 'unsupported', endpoint: null };
+    return { state: isIos() && !isStandalone() ? 'ios-install' : 'unsupported', endpoint: null };
   }
   if (Notification.permission === 'denied') return { state: 'denied', endpoint: null };
   const reg = await navigator.serviceWorker.getRegistration();
