@@ -74,7 +74,7 @@ export function AreasPage() {
           {areas.filter((a) => !a.archivedAt).map((a) => {
             const c = areaContents(data, a);
             const review = areaReviewDue(a, day.today, day.tz);
-            const flagged = c.projects.filter((p) => projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId }).length).length;
+            const flagged = c.projects.filter((p) => projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId, health: data.settings.projectHealth }).length).length;
             return (
               <Link key={String(a.id)} to={`/areas/${String(a.id)}`} className="project-card">
                 <div className="pc-top"><i className="dot lg" style={{ background: a.color }} aria-hidden /><b>{a.name}</b>{review.due && <span className="mchip yellow"><CalendarCheck aria-hidden />Review due</span>}</div>
@@ -108,7 +108,7 @@ export function AreaPage() {
   const routines = routineList(data).filter((r) => r.areaId != null && sameRef(data, r.areaId, a.id) && r.status === 'active');
   const since = addDays(day.today, -14);
   const done = tasks.filter((t) => t.status === 'done' && t.completedAt && dayOfInstant(t.completedAt, day) >= since).sort((x, y) => y.completedAt!.localeCompare(x.completedAt!));
-  const flags = new Map(projects.map((p) => [String(p.id), projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId })]));
+  const flags = new Map(projects.map((p) => [String(p.id), projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId, health: data.settings.projectHealth })]));
   const review = areaReviewDue(a, day.today, day.tz);
   return (
     <>

@@ -1,7 +1,9 @@
 // Reading the store: lists in their display order, and indexes built once per
 // change (cached on the data object, so a hundred rows don't each scan every task).
 
-import type { Area, Note, Person, Project, Routine, RoutineGroup, RoutinePause, SavedView, Task } from '../../../shared/tasks/model';
+import type { Area, Note, Person, Project, Ref, Routine, RoutineGroup, RoutinePause, SavedView, Task } from '../../../shared/tasks/model';
+import type { CustomField } from '../../../shared/fields';
+import type { Template } from '../../../shared/templates/model';
 import { type Data, canon } from './local';
 
 function cached<T>(fn: (d: Data) => T): (d: Data) => T {
@@ -14,6 +16,26 @@ function cached<T>(fn: (d: Data) => T): (d: Data) => T {
 }
 
 const byRank = (a: { rank: string }, b: { rank: string }) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
+
+/**
+ * Records by reference, the way tasks name them: the server id (a number), or
+ * "k:<key>" for one made here (both, once the server has it). The device's own
+ * maps are keyed by strings, which a number never finds.
+ */
+function byRef<T extends { id: Ref; key: string | null }>(m: Map<string, T>): Map<Ref, T> {
+  const out = new Map<Ref, T>();
+  for (const r of m.values()) {
+    out.set(r.id, r);
+    if (r.key) out.set(`k:${r.key}`, r);
+  }
+  return out;
+}
+export const taskById = cached((d): Map<Ref, Task> => byRef(d.tasks));
+export const projectById = cached((d): Map<Ref, Project> => byRef(d.projects));
+export const areaById = cached((d): Map<Ref, Area> => byRef(d.areas));
+export const personById = cached((d): Map<Ref, Person> => byRef(d.people));
+export const fieldList = cached((d): CustomField[] => [...d.fields.values()].filter((f) => !f.deletedAt).sort(byRank));
+export const templateList = cached((d): Template[] => [...d.templates.values()].filter((t) => !t.deletedAt).sort((x, y) => x.name.localeCompare(y.name)));
 
 /** Projects you've archived (by id as a string): their tasks leave your lists until you restore them. */
 export const archivedProjectIds = cached((d): Set<string> => new Set([...d.projects.values()].filter((p) => p.archivedAt || p.status === 'archived').map((p) => String(p.id))));

@@ -8,7 +8,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlarmClock, ArrowLeft, Ban, BellRing, CalendarClock, CalendarDays, Check, ChevronDown, CircleDashed, Clock3, Crosshair, Diamond, Flag, Folder, Gauge, Hash, History, Hourglass, Inbox, Link2,
-  ListChecks, Lock, MessageCircle, MoreHorizontal, NotebookText, Plus, Sofa, Sun, Sunrise, Timer, Trash2, Undo2, Users, X,
+  ListChecks, Lock, MessageCircle, MoreHorizontal, NotebookText, Plus, Sofa, Sun, Sunrise, Timer, Trash2, Undo2, Users, X, CalendarRange, SlidersHorizontal, Paperclip,
 } from 'lucide-react';
 import { CHANNELS, CHANNEL_LABEL, PRIORITIES, ROLES, ROLE_LABEL, type Ref, type Role, type Task, TERMINAL } from '../../../shared/tasks/model';
 import { derive } from '../../../shared/tasks/state';
@@ -16,7 +16,9 @@ import { api } from '../api';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
-import { childIndex, liveTasks, noteList, peopleList } from '../store/select';
+import { childIndex, fieldList, liveTasks, noteList, peopleList, taskById } from '../store/select';
+import { FieldValues, SpanRow, fieldsFor } from './FieldValues';
+import { Attachments } from './Attachments';
 import { NotesLog } from './Notes';
 import { ago, dayHeading, minutesLabel, stamp, timeLabel } from '../format';
 import { useBoot } from './Shell';
@@ -30,7 +32,7 @@ import { DEFAULT_ITEM_NOTIFY, type ItemNotify, type Reminder, offsetText } from 
 import { focusPath } from '../pages/Focus';
 
 type FieldKey = 'scheduled' | 'deadline' | 'available' | 'place' | 'tags' | 'people' | 'checklist' | 'subtasks' | 'notes'
-  | 'priority' | 'necessity' | 'channel' | 'estimate' | 'waiting' | 'depends' | 'followup';
+  | 'priority' | 'necessity' | 'channel' | 'estimate' | 'waiting' | 'depends' | 'followup' | 'span' | 'fields' | 'files';
 
 /** The open task, from ?task=… in the address. */
 export function TaskPanel() {
@@ -77,7 +79,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
   const day = useDay();
   const act = useActions();
   const phone = usePhone();
-  const d = useMemo(() => derive(task, day, data.tasks as Map<Ref, Task>), [task, day, data.tasks]);
+  const d = useMemo(() => derive(task, day, taskById(data)), [task, day, data]);
   const q = quickDates(day.today, day.weekStart);
   const [shown, setShown] = useState<Set<FieldKey>>(() => new Set());
   const [more, setMore] = useState(false);
@@ -105,6 +107,9 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
       case 'waiting': return task.status === 'waiting' || !!task.waitingFor;
       case 'followup': return !!task.followUpDate || task.people.some((p) => p.role === 'responsible' || p.role === 'waiting_on');
       case 'depends': return task.dependsOn.length > 0;
+      case 'span': return !!(task.startDate || task.endDate);
+      case 'fields': return fieldsFor(task, fieldList(data), (find(data, data.projects, task.projectId)?.fieldIds ?? []).map(String)).length > 0;
+      case 'files': return task.attachments.length > 0;
     }
   };
   const closed = TERMINAL.has(task.status);
@@ -130,6 +135,9 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
     { k: 'waiting', label: 'Waiting for', icon: <Hourglass aria-hidden /> },
     { k: 'followup', label: 'Follow up', icon: <CalendarClock aria-hidden /> },
     { k: 'depends', label: 'Waits for a task', icon: <Lock aria-hidden /> },
+    { k: 'span', label: 'Start and end', icon: <CalendarRange aria-hidden /> },
+    ...(fieldList(data).length ? [{ k: 'fields' as const, label: 'Fields', icon: <SlidersHorizontal aria-hidden /> }] : []),
+    ...(task.kind !== 'occurrence' ? [{ k: 'files' as const, label: 'Files', icon: <Paperclip aria-hidden /> }] : []),
   ];
   const missing = adders.filter((a) => !has(a.k));
   const missingMore = extras.filter((a) => !has(a.k));
@@ -167,6 +175,7 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
         {has('scheduled') && task.scheduledTime && <DurationRow task={task} />}
         {has('deadline') && <DateRow task={task} kind="deadline" autoOpen={shown.has('deadline') && !task.deadlineDate} />}
         {has('available') && <DateRow task={task} kind="available" autoOpen={shown.has('available') && !task.availableDate} />}
+        {has('span') && <SpanRow task={task} />}
         {has('place') && <PlaceRow task={task} autoOpen={shown.has('place') && task.projectId == null && task.areaId == null} />}
         {has('tags') && <TagsRow task={task} autoOpen={shown.has('tags') && !task.tags.length} />}
         {has('people') && <PeopleRow task={task} autoOpen={shown.has('people') && !task.people.length} />}
@@ -184,6 +193,8 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
         {has('depends') && <DependsRow task={task} autoOpen={shown.has('depends') && !task.dependsOn.length} />}
       </div>
 
+      {has('fields') && <FieldValues task={task} extra={shown.has('fields')} />}
+      {has('files') && <Attachments on={{ taskId: task.id }} files={task.attachments} compact />}
       {has('checklist') && <Checklist task={task} focus={shown.has('checklist') && !task.checklist.length} />}
       {has('subtasks') && <Subtasks task={task} list={subtasks} focus={shown.has('subtasks') && !subtasks.length} />}
       {has('notes') && <NotesEdit task={task} focus={shown.has('notes') && !task.description} />}

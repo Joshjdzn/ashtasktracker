@@ -7,12 +7,14 @@ import { memo, useMemo, useRef, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   AlarmClock, ArrowRightLeft, Ban, CalendarClock, CalendarDays, Check, CircleDashed, Clock3, Flag, Folder, Hourglass, Lock, MessageCircle,
-  MoreHorizontal, NotebookText, Sofa, Sun, Sunrise, Timer, Trash2, Users, Diamond } from 'lucide-react';
+  MoreHorizontal, NotebookText, Sofa, Sun, Sunrise, Timer, Trash2, Users, Diamond, Paperclip } from 'lucide-react';
 import { CHANNEL_LABEL, type Ref, type Task } from '../../../shared/tasks/model';
 import { derive, type Attention, type DayContext } from '../../../shared/tasks/state';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
-import { childCounts } from '../store/select';
+import { childCounts, taskById } from '../store/select';
+import { type CustomField, formatValue } from '../../../shared/fields';
+import { valueOf } from '../../../shared/tasks/filter';
 import { useData } from '../store/react';
 import { dayInline, dayLabel, minutesLabel, timeLabel, whenInline, whenLabel } from '../format';
 import { quickDates } from './DatePanel';
@@ -21,10 +23,14 @@ import { useSelection, visibleRows } from './Selection';
 import { MoveMenu } from './MovePicker';
 
 export interface RowOpts {
+  /** custom fields to show as chips (a project's view chooses them) */
+  fields?: CustomField[];
   /** hide the date chip when the list is already about that day */
   hideDate?: boolean;
   /** hide the project chip inside that project */
   hideProject?: boolean;
+  /** hide the section chip inside that section */
+  hideSection?: boolean;
   reason?: Attention['reason'];
   depth?: number;
   /** the Inbox: Today, Tomorrow and Move right on the row (desktop) */
@@ -57,7 +63,7 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
   const selected = sel.has(id);
   const current = new URLSearchParams(loc.search).get('task');
   const active = current != null && sameRef(data, current as Ref, task.id);
-  const d = useMemo(() => derive(task, day, data.tasks as Map<Ref, Task>), [task, day, data.tasks]);
+  const d = useMemo(() => derive(task, day, taskById(data)), [task, day, data]);
   const done = task.status === 'done';
   const closed = done || task.status === 'canceled' || task.status === 'skipped';
 
@@ -120,7 +126,7 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
   } else if (task.status === 'canceled') chips.push(<span key="cn" className="mchip"><Ban aria-hidden />Canceled</span>);
   if (!opts.hideProject && project) chips.push(<span key="pj" className="mchip plain"><Folder aria-hidden />{project.name}{section ? ` › ${section.name}` : ''}</span>);
   else if (!opts.hideProject && area) chips.push(<span key="ar" className="mchip plain"><i className="dot" style={{ background: area.color }} aria-hidden />{area.name}</span>);
-  else if (opts.hideProject && section) chips.push(<span key="sc" className="mchip plain">{section.name}</span>);
+  else if (opts.hideProject && section && !opts.hideSection) chips.push(<span key="sc" className="mchip plain">{section.name}</span>);
   for (const p of people.slice(0, 3)) chips.push(<span key={`p${String(p.personId)}${p.role}`} className={`mchip ${p.role === 'waiting_on' || p.role === 'responsible' ? 'lavender' : p.role === 'promised_to' || p.role === 'requester' ? 'pink' : 'plain'}`}><Users aria-hidden />{personPhrase(p.name, p.role)}</span>);
   if (people.length > 3) chips.push(<span key="pp" className="mchip plain">+{people.length - 3}</span>);
   if (task.channel) chips.push(<span key="ch" className="mchip pink"><MessageCircle aria-hidden />{CHANNEL_LABEL[task.channel]}</span>);
@@ -128,6 +134,11 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
   if (task.checklist.length) chips.push(<span key="cl" className="mchip plain tnum">{checklistDone}/{task.checklist.length}</span>);
   if (subtasks.all) chips.push(<span key="st" className="mchip plain tnum"><CircleDashed aria-hidden />{subtasks.open ? `${subtasks.open} of ${subtasks.all} left` : `${subtasks.all} done`}</span>);
   if (task.estimateMin && !closed) chips.push(<span key="es" className="mchip plain">~{minutesLabel(task.estimateMin)}</span>);
+  for (const f of opts.fields ?? []) {
+    const v = valueOf(task, f);
+    if (v !== undefined) chips.push(<span key={`f${String(f.id)}`} className="mchip plain" title={f.name}>{f.type === 'checkbox' ? `${f.name}: ${formatValue(f, v)}` : formatValue(f, v)}</span>);
+  }
+  if (task.attachments.length) chips.push(<span key="at" className="mchip plain tnum"><Paperclip aria-hidden />{task.attachments.length}</span>);
   const timing = !!data.timer && sameRef(data, data.timer.taskId, task.id);
   if (timing) chips.push(<span key="tm" className="mchip cyan"><Timer aria-hidden />Timing</span>);
   else if (task.trackedMin > 0) chips.push(<span key="tr" className="mchip plain" title="Time recorded"><Timer aria-hidden />{minutesLabel(task.trackedMin)}</span>);

@@ -16,6 +16,8 @@ import { DEFAULT_HEALTH, healthOf, projectFlags } from '../shared/tasks/projects
 import { TemplatePayloadSchema, type TemplatePayloadInput } from '../shared/templates/model';
 import { describeRel, planProject, resolveRel, templateFromProject } from '../shared/templates/plan';
 import { derivedKey } from '../shared/keys';
+import { changesForMove, fixedColumns, rankAt } from '../shared/tasks/board';
+import { dependentsOf, moveConflicts, place, shiftDates, slipReasons, timelineRange } from '../shared/tasks/timeline';
 import { spec } from '../shared/recurrence/rule';
 import { runOps } from '../server/ops/run';
 import { loadProjects, loadTasks, loadTemplates } from '../server/tasks/load';
@@ -279,7 +281,7 @@ describe('templates', () => {
 // ── recurring projects ────────────────────────────────────────────────────
 
 describe('recurring projects', () => {
-  const finances = { name: 'Monthly finances: {{month}} {{year}}', items: [
+  const finances: TemplatePayloadInput = { name: 'Monthly finances: {{month}} {{year}}', items: [
     { key: 'statements', title: 'Download statements', scheduled: { from: 'start', days: 2, months: 0, time: null } },
     { key: 'reconcile', title: 'Reconcile accounts', deadline: { from: 'deadline', days: -3, months: 0, time: null }, dependsOn: ['statements'] },
     { key: 'budget', title: 'Set next month’s budget', deadline: { from: 'deadline', days: 0, months: 0, time: null }, dependsOn: ['reconcile'] },
@@ -303,7 +305,7 @@ describe('recurring projects', () => {
     expect(dec.map((x) => `${x.title} ${x.scheduledDate ?? x.deadlineDate}`).sort()).toEqual(['Download statements 2026-12-03', 'Reconcile accounts 2026-12-28', 'Set next month’s budget 2026-12-31']);
     expect(dec.find((x) => x.title === 'Set next month’s budget')!.dependsOn).toEqual([dec.find((x) => x.title === 'Reconcile accounts')!.id]);
     // the template gains a step; January has it, December doesn't
-    await run({ type: 'template.update', ref: tpl.id, changes: { payload: { ...finances, items: [...finances.items, { key: 'receipts', title: 'File receipts' }] } }, base: { version: 1 } });
+    await run({ type: 'template.update', ref: tpl.id, changes: { payload: { ...finances, items: [...finances.items!, { key: 'receipts', title: 'File receipts' }] } }, base: { version: 1 } });
     at('2027-01-01T12:00:00Z');
     await Promise.all([materializeUser(t.db, userId, clock.now()), materializeUser(t.db, userId, clock.now())].map((p) => p.catch(() => null)));
     await materializeUser(t.db, userId, clock.now());
@@ -503,6 +505,79 @@ describe('contact details, thresholds and board views', () => {
     const view = v!.views![0]!;
     const fieldId = (await t.db.one<{ id: number }>(`SELECT id FROM custom_fields WHERE client_key = $1`, [fkey]))!.id;
     expect(view).toMatchObject({ layout: 'board', projectId: p.id, groupBy: `field:${fieldId}`, sort: 'manual', pinned: false, options: { cardFields: [fieldId], zoom: 'week' } });
+  });
+});
+
+// ── the Board and the Timeline (pure) ─────────────────────────────────────
+
+describe('the Board (pure)', () => {
+  const room = { id: 8, key: null, name: 'Room', type: 'select' as const, options: { choices: [{ id: 'k', label: 'Kitchen', color: null }, { id: 'b', label: 'Bath', color: null }] }, rank: 'm', deletedAt: null, updatedAt: '' };
+  const tags = { id: 9, key: null, name: 'Trades', type: 'multi_select' as const, options: { choices: [{ id: 'pl', label: 'Plumber', color: null }, { id: 'el', label: 'Electrician', color: null }] }, rank: 'm', deletedAt: null, updatedAt: '' };
+  const c = { fields: [room, tags], selfId: 100 };
+  it('a move between columns is a change to the task itself', () => {
+    const t = mk({ title: 'Tap', status: 'waiting', people: [{ personId: 5, role: 'responsible' }, { personId: 6, role: 'requester' }], fields: { 9: ['pl'] } });
+    expect(changesForMove(t, 'section', '3', '4', c)).toEqual({ sectionId: 4 });
+    expect(changesForMove(t, 'section', '3', '~', c)).toEqual({ sectionId: null });
+    expect(changesForMove(t, 'status', 'waiting', 'doing', c)).toEqual({ status: 'in_progress' });
+    expect(changesForMove(t, 'status', 'waiting', 'todo', c)).toEqual({ status: 'open' });
+    expect(changesForMove(t, 'priority', '2', '0', c)).toEqual({ priority: 'urgent' });
+    // handed to someone else: the delegate changes, the person who asked stays
+    expect(changesForMove(t, 'person', '5', '7', c)).toEqual({ people: [{ personId: 6, role: 'requester' }, { personId: 7, role: 'responsible' }] });
+    expect(changesForMove(t, 'person', '5', '~', c)).toEqual({ people: [{ personId: 6, role: 'requester' }] });
+    expect(changesForMove(t, 'field:8', '~', 'k', c)).toEqual({ fields: { 8: 'k' } });
+    // one of several choices: from that column's choice to this one's, the rest kept
+    expect(changesForMove({ ...t, fields: { 9: ['pl', 'el'] } }, 'field:9', 'pl', 'el', c)).toEqual({ fields: { 9: ['el'] } });
+    expect(changesForMove(t, 'field:9', 'pl', '~', c)).toEqual({ fields: { 9: null } });
+  });
+  it('a card’s place in a column is a rank between its new neighbours', () => {
+    const col = [mk({ title: 'a', rank: 'b' }), mk({ title: 'b', rank: 'd' })];
+    expect(rankAt(col, 0) < 'b').toBe(true);
+    const mid = rankAt(col, 1);
+    expect(mid > 'b' && mid < 'd').toBe(true);
+    expect(rankAt(col, 2) > 'd').toBe(true);
+    expect(fixedColumns('field:8', { fields: [room], sections: [] }).map((x) => x.label)).toEqual(['Kitchen', 'Bath', 'No Room']);
+  });
+});
+
+describe('the Timeline (pure)', () => {
+  const today = '2026-12-01';
+  it('places only the dates a task has; a task with none is left off', () => {
+    expect(place(mk({ title: 'Paint', startDate: '2026-12-03', endDate: '2026-12-05' }))).toMatchObject({ bar: { from: '2026-12-03', to: '2026-12-05' }, dot: null, flag: null });
+    expect(place(mk({ title: 'Call', scheduledDate: '2026-12-02', deadlineDate: '2026-12-04' }))).toMatchObject({ bar: null, dot: '2026-12-02', flag: '2026-12-04' });
+    expect(place(mk({ title: 'Ready', kind: 'milestone', deadlineDate: '2026-12-20' }))).toMatchObject({ diamond: '2026-12-20' });
+    expect(place(mk({ title: 'Someday, maybe' }))).toBeNull();
+  });
+  it('says why something is likely to slip', () => {
+    const order = mk({ title: 'Order panels', deadlineDate: '2026-11-29' });
+    const hang = mk({ title: 'Hang panels', startDate: '2026-12-05', endDate: '2026-12-08', deadlineDate: '2026-12-06', dependsOn: [order.id] });
+    const wire = mk({ title: 'Wire the desk', scheduledDate: '2026-12-07', dependsOn: [hang.id] });
+    const byId = new Map([order, hang, wire].map((x) => [x.id, x]));
+    expect(slipReasons(order, byId, today).map((r) => r.why)).toEqual(['overdue']);
+    expect(slipReasons(hang, byId, today, { deadlineDate: '2026-12-07' }).map((r) => r.why)).toEqual(['after_deadline', 'after_project', 'waits_on_overdue']);
+    expect(slipReasons(wire, byId, today)).toEqual([{ why: 'waits_on_later', on: hang, date: '2026-12-08' }]);
+    expect(slipReasons({ ...wire, status: 'done', completedAt: '2026-12-01T10:00:00Z' }, byId, today)).toEqual([]);
+  });
+  it('a move names what waits for it and would start too early; shifting moves only the dates a task has', () => {
+    const a = mk({ title: 'A', scheduledDate: '2026-12-02' });
+    const b = mk({ title: 'B', scheduledDate: '2026-12-04', dependsOn: [a.id] });
+    const cc = mk({ title: 'C', deadlineDate: '2026-12-10', dependsOn: [b.id] });
+    expect(moveConflicts(a, shiftDates(a, 1), [a, b, cc])).toEqual([]);
+    expect(moveConflicts(a, shiftDates(a, 3), [a, b, cc]).map((x) => x.title)).toEqual(['B']);
+    expect(dependentsOf([a.id], [a, b, cc]).map((x) => x.title)).toEqual(['B', 'C']);
+    expect(shiftDates(cc, -2)).toEqual({ deadlineDate: '2026-12-08' });
+    const r = timelineRange([place(a)!, place(cc)!], today);
+    expect(r.from <= '2026-11-28' && r.to >= '2026-12-14').toBe(true);
+  });
+});
+
+describe('references on the device', () => {
+  it('a project named by its server id is found (the device keys its records by strings)', async () => {
+    const { fromLists } = await import('../client/src/store/local');
+    const { projectById, taskById } = await import('../client/src/store/select');
+    const d = fromLists({ tasks: [mk({ title: 'x', id: 41 })], projects: [proj({ id: 12, key: 'f1e2d3c4-0000-4000-8000-000000000001' })], areas: [], people: [], views: [], tags: [], nav: { order: [], hidden: [], tabs: [] } });
+    expect(projectById(d).get(12)?.name).toBe('Studio');
+    expect(projectById(d).get('k:f1e2d3c4-0000-4000-8000-000000000001')?.name).toBe('Studio');
+    expect(taskById(d).get(41)?.title).toBe('x');
   });
 });
 

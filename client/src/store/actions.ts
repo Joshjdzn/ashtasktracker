@@ -5,7 +5,10 @@
 
 import { useMemo } from 'react';
 import type { Op } from '../../../shared/ops';
-import { OPEN_ENDED, PROJECT_STATUSES, type Note, type NoteKind, type PersonCategory, type NavPrefs, type OverviewPrefs, type Project, type Ref, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
+import { OPEN_ENDED, PROJECT_STATUSES, type Contact, type HealthOverrides, type Note, type NoteKind, type PersonCategory, type NavPrefs, type OverviewPrefs, type Project, type ProjectHealth, type Ref, type ReviewProgress, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
+import type { CustomField, FieldType, FieldOptions, FieldValue } from '../../../shared/fields';
+import type { InstanceInput, Template, TemplatePayloadInput } from '../../../shared/templates/model';
+import { api } from '../api';
 import type { RuleSpec } from '../../../shared/recurrence/rule';
 import { measurePhrase } from '../../../shared/recurrence/describe';
 import { addDays } from '../../../shared/time/civil';
@@ -116,6 +119,12 @@ function actions(store: Store, toast: Toast) {
     const changes: TaskChanges = { ...to };
     const fromInbox = tasks.every((t) => t.status === 'inbox') && (to.projectId || to.areaId || to.parentId);
     return updateMany(tasks, fromInbox ? { ...changes, status: 'open' } : changes, `${tasks.length === 1 ? `Moved ${quote(tasks[0]!.title)}` : `Moved ${plural(tasks.length, 'task')}`} to ${where}`);
+  }
+
+  /** Different changes to several tasks, as one step (a Board move of several cards; a Timeline shift with what waits for it). */
+  function updateEach(items: { task: Task; changes: TaskChanges }[], label: string) {
+    if (items.length === 1) return update(items[0]!.task, items[0]!.changes, label);
+    return run({ type: 'task.updateEach', items: items.map(({ task: t, changes }) => ({ ref: t.id, changes, base: base(t, changes) })) }, label);
   }
 
   function remove(tasks: Task[]) {
@@ -245,12 +254,15 @@ function actions(store: Store, toast: Toast) {
   // ── the library ─────────────────────────────────────────────────────────
 
   const project = {
-    create(fields: { name: string; areaId?: Ref | null; deadlineDate?: string | null; outcome?: string }): Ref {
+    create(fields: { name: string; areaId?: Ref | null; deadlineDate?: string | null; outcome?: string; startDate?: string | null }): Ref {
       const key = uuid();
       run({ type: 'project.create', key, fields }, `Made the project ${quote(fields.name)}`, { quiet: true });
       return `k:${key}`;
     },
-    update(p: Project, changes: { name?: string; areaId?: Ref | null; status?: (typeof PROJECT_STATUSES)[number]; outcome?: string; deadlineDate?: string | null; rank?: string }, label?: string) {
+    update(p: Project, changes: {
+      name?: string; areaId?: Ref | null; status?: (typeof PROJECT_STATUSES)[number]; outcome?: string; deadlineDate?: string | null; startDate?: string | null; rank?: string;
+      health?: HealthOverrides | null; fieldIds?: Ref[];
+    }, label?: string) {
       const b = Object.fromEntries(Object.keys(changes).map((k) => [k, (p as unknown as Record<string, unknown>)[k]]));
       run({ type: 'project.update', ref: p.id, changes, base: b }, label);
     },
@@ -279,7 +291,7 @@ function actions(store: Store, toast: Toast) {
     remove(a: Area) { run({ type: 'area.delete', ref: a.id }, `Removed the area ${quote(a.name)}`); },
   };
 
-  type PersonChanges = { name?: string; relationship?: string; preferredChannel?: Person['preferredChannel']; category?: PersonCategory | null; about?: string; keepInTouchDays?: number | null };
+  type PersonChanges = { name?: string; relationship?: string; preferredChannel?: Person['preferredChannel']; category?: PersonCategory | null; about?: string; keepInTouchDays?: number | null; contacts?: Contact[] };
   const person = {
     create(name: string, fields: Omit<PersonChanges, 'name'> = {}): Ref {
       const key = uuid();
@@ -338,12 +350,12 @@ function actions(store: Store, toast: Toast) {
   function setMilestone(t: Task, on: boolean) { update(t, { kind: on ? 'milestone' : 'task' }, on ? `${quote(t.title)} is a milestone` : `${quote(t.title)} is a task again`); }
 
   const view = {
-    create(fields: Pick<SavedView, 'name' | 'query' | 'groupBy' | 'sort'>): Ref {
+    create(fields: Pick<SavedView, 'name' | 'query' | 'groupBy' | 'sort'> & Partial<Pick<SavedView, 'layout' | 'projectId' | 'options' | 'pinned'>>): Ref {
       const key = uuid();
-      run({ type: 'view.create', key, fields: { ...fields, pinned: true } }, `Saved the view ${quote(fields.name)}`);
+      run({ type: 'view.create', key, fields: { pinned: !fields.projectId, ...fields } }, `Saved the view ${quote(fields.name)}`);
       return `k:${key}`;
     },
-    update(v: SavedView, changes: Partial<Pick<SavedView, 'name' | 'query' | 'groupBy' | 'sort' | 'pinned' | 'rank'>>, label?: string) { run({ type: 'view.update', ref: v.id, changes }, label); },
+    update(v: SavedView, changes: Partial<Pick<SavedView, 'name' | 'query' | 'groupBy' | 'sort' | 'pinned' | 'rank' | 'layout' | 'options'>>, label?: string) { run({ type: 'view.update', ref: v.id, changes }, label); },
     remove(v: SavedView) { run({ type: 'view.delete', ref: v.id }, `Removed the view ${quote(v.name)}`); },
   };
 
@@ -355,10 +367,68 @@ function actions(store: Store, toast: Toast) {
     run({ type: 'setting.set', setting: { key: 'priorities', value: refs.length ? { date, refs } : null } }, refs.length ? `Tomorrow’s priorities: ${plural(refs.length, 'task')}` : 'Cleared tomorrow’s priorities');
   }
   function finishReview(today: string) { run({ type: 'setting.set', setting: { key: 'reviewedOn', value: today } }, 'Day reviewed. See you tomorrow.'); }
+  function setHealth(value: ProjectHealth | null) { run({ type: 'setting.set', setting: { key: 'projectHealth', value } }, value ? 'Saved when projects need attention' : 'Back to the usual thresholds'); }
+
+  // ── custom fields ───────────────────────────────────────────────────────
+  const field = {
+    create(name: string, type: FieldType, options: FieldOptions = {}): Ref {
+      const key = uuid();
+      run({ type: 'field.create', key, fields: { name, type, options } }, `Made the field ${quote(name)}`);
+      return `k:${key}`;
+    },
+    update(f: CustomField, changes: { name?: string; options?: FieldOptions; rank?: string }, label?: string) { run({ type: 'field.update', ref: f.id, changes }, label ?? `Updated ${quote(f.name)}`); },
+    remove(f: CustomField) { run({ type: 'field.delete', ref: f.id }, `Removed the field ${quote(f.name)} (its values come back with Undo)`); },
+    /** A task's value for one field (null clears it). */
+    set(t: Task, f: CustomField, value: FieldValue | null) {
+      const id = String(f.id);
+      update(t, { fields: { [id]: value } }, value === null ? `Cleared ${f.name}` : undefined, { fields: t.fields });
+    },
+  };
+
+  // ── templates ───────────────────────────────────────────────────────────
+  const template = {
+    create(name: string, payload: TemplatePayloadInput, description = ''): Ref {
+      const key = uuid();
+      run({ type: 'template.create', key, fields: { name, description, payload: payload as Template['payload'] } }, `Saved the template ${quote(name)}`);
+      return `k:${key}`;
+    },
+    update(tpl: Template, changes: { name?: string; description?: string; payload?: TemplatePayloadInput }, label?: string) {
+      const b: Record<string, unknown> = {};
+      if (changes.name !== undefined) b.name = tpl.name;
+      if (changes.description !== undefined) b.description = tpl.description;
+      if (changes.payload !== undefined) b.version = tpl.version;
+      run({ type: 'template.update', ref: tpl.id, changes: changes as { name?: string; description?: string; payload?: Template['payload'] }, base: b }, label);
+    },
+    remove(tpl: Template) { run({ type: 'template.delete', ref: tpl.id }, `Deleted the template ${quote(tpl.name)} (projects made from it stay)`); },
+    /** A project from it, as previewed: returns the new project's reference. */
+    use(tpl: Template, input: InstanceInput, name: string): Ref {
+      const key = uuid();
+      run({ type: 'template.instantiate', key, templateRef: tpl.id, version: tpl.version, input }, `Made ${quote(name)} from ${quote(tpl.name)}`);
+      return `k:${key}`;
+    },
+  };
+
+  // ── the weekly review ───────────────────────────────────────────────────
+  function saveReview(period: string, o: { step?: string; progress?: ReviewProgress; completed?: boolean }, label?: string) {
+    run({ type: 'review.save', kind: 'weekly', period, ...o }, label, { quiet: !label });
+  }
+
+  // ── attachments ─────────────────────────────────────────────────────────
+  const attachment = {
+    /** Upload a file (online only; a file isn't queued on the device). The server's answer is merged like any change. */
+    async upload(file: File, on: { taskId?: Ref; projectId?: Ref }): Promise<void> {
+      const ref = on.taskId ?? on.projectId!;
+      const q = new URLSearchParams({ [on.taskId ? 'task' : 'project']: String(ref), name: file.name, key: uuid() });
+      const r = await api<{ batchId: string; tasks: Task[]; projects: Project[] }>(`/api/attachments?${q.toString()}`, { raw: file, headers: { 'x-file-type': file.type || 'application/octet-stream' } });
+      store.absorb({ tasks: r.tasks, projects: r.projects });
+      toast({ kind: 'ok', message: `Attached ${quote(file.name)}`, action: { label: 'Undo', run: () => undoBatch(r.batchId) } });
+    },
+    remove(a: { id: Ref; name: string }) { run({ type: 'attachment.delete', ref: a.id }, `Removed ${quote(a.name)}`); },
+  };
 
   // ── routines ────────────────────────────────────────────────────────────
 
-  type RoutineFieldChanges = Partial<Pick<Routine, 'title' | 'description' | 'groupId' | 'areaId' | 'projectId' | 'preset' | 'status' | 'priority' | 'necessity' | 'channel' | 'missedPolicy' | 'template' | 'estimateMin' | 'rank' | 'notify'>>;
+  type RoutineFieldChanges = Partial<Pick<Routine, 'title' | 'description' | 'groupId' | 'areaId' | 'projectId' | 'preset' | 'status' | 'priority' | 'necessity' | 'channel' | 'missedPolicy' | 'template' | 'estimateMin' | 'rank' | 'notify' | 'creates' | 'templateId' | 'carryCap'>>;
   const routineBase = (r: Routine, changes: object) => Object.fromEntries(Object.keys(changes).map((k) => [k, (r as unknown as Record<string, unknown>)[k]]));
   const occ = (t: Task) => ({ routineRef: t.routineId!, key: t.occurrenceKey! });
   const slot = (t: Task) => (t.slotLabel ? ` (${t.slotLabel.toLowerCase()})` : '');
@@ -507,6 +577,7 @@ function actions(store: Store, toast: Toast) {
   }
 
   return {
+    updateEach, field, template, saveReview, attachment, setHealth,
     undo, undoBatch, update, updateMany, complete, completeMany, reopen, toggle, schedule, setStatus, move, remove, restore, create, addSubtask,
     capture, captureMany, checklist, depend, project, area, person, note, importantDate, nudge, setMilestone, view, setNav, resolveConflict, setPersonRole,
     routine, group, pause, occurrence, timer, setOverview, setPriorities, finishReview, delegate, followedUp,

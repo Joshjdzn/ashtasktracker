@@ -59,7 +59,7 @@ export function fieldNamed(ctx: Pick<FilterContext, 'fields'>, nameOrId: string)
   return ctx.fields?.find((f) => !f.deletedAt && (f.name.toLowerCase() === k || String(f.id) === nameOrId || (f.key && `k:${f.key}` === nameOrId)));
 }
 /** A task's value for a field (its values are keyed by the field's id, or its "k:" key before the server has it). */
-export function valueOf(t: Task, f: CustomField) {
+export function valueOf(t: Pick<Task, 'fields'>, f: CustomField) {
   return t.fields[String(f.id)] ?? (f.key ? t.fields[`k:${f.key}`] : undefined);
 }
 

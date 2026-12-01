@@ -6,10 +6,10 @@ import type { DayContext } from '../../../shared/tasks/state';
 import type { FilterContext } from '../../../shared/tasks/filter';
 import { logicalDate } from '../../../shared/time/logicalday';
 import { civilOf } from '../../../shared/time/zone';
-import type { Ref, Task } from '../../../shared/tasks/model';
 import { useBoot } from '../components/Shell';
 import { useToast } from '../components/ui';
 import type { Data } from './local';
+import { areaById, fieldList, personById, projectById, taskById } from './select';
 import { Store, purgeOtherAccounts } from './store';
 
 const StoreCtx = createContext<Store | null>(null);
@@ -81,9 +81,6 @@ export function useFilterCtx(): FilterContext {
   const data = useData();
   return useMemo(() => ({
     ...day,
-    areas: data.areas as Map<Ref, { name: string }>,
-    projects: data.projects as Map<Ref, { name: string; areaId: Ref | null; sections: { id: Ref; name: string }[] }>,
-    people: data.people as Map<Ref, { name: string }>,
-    tasksById: data.tasks as Map<Ref, Task>,
+    areas: areaById(data), projects: projectById(data), people: personById(data), tasksById: taskById(data), fields: fieldList(data),
   }), [day, data]);
 }

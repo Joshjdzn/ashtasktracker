@@ -6,15 +6,21 @@
 
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Archive, ArchiveRestore, CheckCircle2, ChevronDown, Diamond, Flag, Folder, FolderKanban, History, MoreHorizontal, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react';
+import { Archive, ArchiveRestore, CheckCircle2, ChevronDown, Diamond, Flag, Folder, FolderKanban, History, LayoutTemplate, MoreHorizontal, Pencil, Plus, Settings2, Trash2, TriangleAlert } from 'lucide-react';
 import { PROJECT_STATUSES, type Project, type Ref, type Task } from '../../../shared/tasks/model';
 import { TERMINAL } from '../../../shared/tasks/model';
 import { type ProjectFlag, nextActions, progressOf, projectFlags } from '../../../shared/tasks/projects';
+import { matchesQuery, parseQuery } from '../../../shared/tasks/filter';
 import { api } from '../api';
 import { useActions } from '../store/actions';
 import { canon, find, sameRef } from '../store/local';
-import { useData, useDay } from '../store/react';
-import { areaList, noteList, projectList, tasksByProject } from '../store/select';
+import { useData, useDay, useFilterCtx } from '../store/react';
+import { areaList, fieldList, noteList, projectList, tasksByProject } from '../store/select';
+import { Board } from '../components/Board';
+import { Timeline } from '../components/Timeline';
+import { ViewBar, useProjectView } from '../components/ProjectViews';
+import { ProjectSettings, SaveAsTemplate } from '../components/ProjectSettings';
+import { Attachments } from '../components/Attachments';
 import { DatePanel } from '../components/DatePanel';
 import { Rows } from '../components/Lists';
 import { NotesLog } from '../components/Notes';
@@ -80,7 +86,8 @@ export function ProjectsPage() {
   const finished = projects.filter((p) => !p.archivedAt && p.status === 'done');
   const archived = projects.filter((p) => p.archivedAt || p.status === 'archived').length;
   const allTasks = useMemo(() => [...byProject.values()].flat(), [byProject]);
-  const flags = useMemo(() => new Map(live.map((p) => [String(p.id), projectFlags(p, allTasks, { today: day.today, zone: day.tz, selfId: day.selfId })])), [live, allTasks, day]);
+  const health = data.settings.projectHealth;
+  const flags = useMemo(() => new Map(live.map((p) => [String(p.id), projectFlags(p, allTasks, { today: day.today, zone: day.tz, selfId: day.selfId, health })])), [live, allTasks, day, health]);
   const attention = live.filter((p) => flags.get(String(p.id))!.length);
   const groups = [
     ...areas.map((a) => ({ key: String(a.id), name: a.name, color: a.color, list: live.filter((p) => p.areaId != null && sameRef(data, p.areaId, a.id)) })),
@@ -97,7 +104,7 @@ export function ProjectsPage() {
   return (
     <>
       <PageHead title="Projects" sub={live.length ? `${live.length} on the go${attention.length ? `, ${attention.length} needing a look` : ''}` : undefined}
-        tools={<Button variant="primary" icon={<Plus aria-hidden />} onClick={() => setAdding(true)}>New project</Button>} />
+        tools={<><Link className="btn" to="/templates"><LayoutTemplate aria-hidden />From a template</Link><Button variant="primary" icon={<Plus aria-hidden />} onClick={() => setAdding(true)}>New project</Button></>} />
       <div className="stack s4">
         {adding && (
           <div className="panel">
@@ -179,22 +186,33 @@ export function ProjectPage() {
   const byProject = tasksByProject(data);
   const tasks = useMemo(() => (p ? byProject.get(String(canon(data, p.id))) ?? [] : []), [p, data, byProject]);
   const all = useMemo(() => [...byProject.values()].flat(), [byProject]);
+  const pv = useProjectView(p);
+  const ctx = useFilterCtx();
+  // the filter (words, @person, #tag, field:…) narrows every layout alike; finished tasks are shown or hidden separately
+  const shown = useMemo(() => {
+    if (!pv.state.q.trim()) return tasks;
+    const q = { ...parseQuery(pv.state.q), includeDone: true };
+    return tasks.filter((t) => matchesQuery(t, q, ctx));
+  }, [tasks, pv.state.q, ctx]);
+  const cardFields = useMemo(() => pv.state.cardFields ?? p?.fieldIds ?? [], [pv.state.cardFields, p?.fieldIds]);
+  const rowFields = useMemo(() => fieldList(data).filter((f) => cardFields.some((r) => sameRef(data, r, f.id))), [data, cardFields]);
   useCaptureScope(p ? { defaults: { projectId: p.id }, label: p.name, icon: <Folder aria-hidden /> } : null);
   const { open, done, bySection, milestones } = useMemo(() => {
-    const open = tasks.filter((t) => !TERMINAL.has(t.status) && t.kind !== 'milestone');
-    const done = tasks.filter((t) => TERMINAL.has(t.status));
-    const milestones = tasks.filter((t) => t.kind === 'milestone' && !TERMINAL.has(t.status)).sort((a, b) => (a.deadlineDate ?? '9').localeCompare(b.deadlineDate ?? '9'));
+    const open = shown.filter((t) => !TERMINAL.has(t.status) && t.kind !== 'milestone');
+    const done = shown.filter((t) => TERMINAL.has(t.status));
+    const milestones = shown.filter((t) => t.kind === 'milestone' && !TERMINAL.has(t.status)).sort((a, b) => (a.deadlineDate ?? '9').localeCompare(b.deadlineDate ?? '9'));
     const bySection = new Map<string, Task[]>();
     for (const t of open) {
       const k = t.sectionId != null ? String(canon(data, t.sectionId)) : '';
       bySection.set(k, [...(bySection.get(k) ?? []), t]);
     }
     return { open, done, bySection, milestones };
-  }, [tasks, data]);
+  }, [shown, data]);
+  const [settings, setSettings] = useState<'health' | 'template' | null>(null);
   const notes = useMemo(() => (p ? noteList(data).filter((n) => n.projectId != null && sameRef(data, n.projectId, p.id)) : []), [p, data]);
   if (!p || p.deletedAt) return <Empty icon={<Folder aria-hidden />} title="That project isn’t here" action={<Link className="btn" to="/projects">All projects</Link>}>It may have been deleted.</Empty>;
   const area = p.areaId != null ? find(data, data.areas, p.areaId) : undefined;
-  const flags = projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId });
+  const flags = projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId, health: data.settings.projectHealth });
   const next = nextActions(p, all, day.today, day.selfId);
   const loose = (bySection.get('') ?? []);
   const archived = !!p.archivedAt;
@@ -204,7 +222,7 @@ export function ProjectPage() {
       <PageHead
         crumbs={<><Link to="/projects">Projects</Link>{area && <><span aria-hidden>›</span><Link to={`/areas/${String(area.id)}`}>{area.name}</Link></>}</>}
         title={<NameEdit value={p.name} onSave={(name) => act.project.update(p, { name })} label="Project name" />}
-        tools={<ProjectTools p={p} onDeleted={() => nav('/projects')} />}
+        tools={<ProjectTools p={p} onDeleted={() => nav('/projects')} onSettings={setSettings} />}
       />
       <div className="stack s4">
         {archived && (
@@ -228,13 +246,21 @@ export function ProjectPage() {
           {!archived && <CaptureBox scope={{ defaults: { projectId: p.id }, label: p.name, icon: <Folder aria-hidden /> }} compact placeholder={`Add to ${p.name}… (paste a list to add many)`} />}
         </div>
 
+        <ViewBar p={p} state={pv.state} set={pv.set} />
+
+        {pv.state.layout === 'board' && (
+          <div className="panel board-panel"><Board p={p} tasks={shown.filter((t) => t.parentId == null || !shown.some((x) => sameRef(data, x.id, t.parentId)))} groupBy={pv.state.groupBy} cardFields={cardFields} showDone={pv.state.showDone} /></div>
+        )}
+        {pv.state.layout === 'timeline' && <div className="panel"><Timeline p={p} tasks={shown} zoom={pv.state.zoom} showDone={pv.state.showDone} /></div>}
+
+        {pv.state.layout === 'list' && <>
         <section className="panel" aria-label="Milestones">
           <div className="group-head"><Diamond aria-hidden /><h2>Milestones</h2><span className="lane-count tnum">{milestones.length}</span></div>
-          {milestones.length > 0 && <Rows tasks={milestones} day={day} opts={{ hideProject: true }} />}
+          {milestones.length > 0 && <Rows tasks={milestones} day={day} opts={{ hideProject: true, fields: rowFields }} />}
           {!archived && <CaptureBox scope={{ defaults: { projectId: p.id, kind: 'milestone' }, label: `${p.name} · milestone`, icon: <Diamond aria-hidden /> }} compact placeholder="A milestone and its date, e.g. “keys collected by dec 10”" />}
         </section>
 
-        {loose.length > 0 && <div className="panel"><Rows tasks={loose} day={day} opts={{ hideProject: true }} nest /></div>}
+        {loose.length > 0 && <div className="panel"><Rows tasks={loose} day={day} opts={{ hideProject: true, fields: rowFields }} nest /></div>}
         {!open.length && !p.sections.length && !milestones.length && <div className="panel"><Empty title="Nothing to do here yet">Add the steps above. Paste a whole list at once with quick add (q), and indented lines become subtasks.</Empty></div>}
 
         {p.sections.map((s) => {
@@ -246,7 +272,7 @@ export function ProjectPage() {
                 <span className="lane-count tnum">{list.length}</span>
                 <SectionMenu onDelete={() => act.project.removeSection(p, s.id, s.name)} />
               </div>
-              {list.length > 0 && <Rows tasks={list} day={day} opts={{ hideProject: true }} nest />}
+              {list.length > 0 && <Rows tasks={list} day={day} opts={{ hideProject: true, hideSection: true, fields: rowFields }} nest />}
               {!archived && <div className="section-add">
                 <CaptureBox scope={{ defaults: { projectId: p.id, sectionId: s.id }, label: `${p.name} › ${s.name}` }} compact placeholder={`Add to ${s.name}…`} />
               </div>}
@@ -268,9 +294,12 @@ export function ProjectPage() {
         {done.length > 0 && (
           <section className="panel">
             <button className="lane-toggle" onClick={() => setShowDone((s) => !s)} aria-expanded={showDone}><h2>Finished</h2><span className="lane-count tnum">{done.length}</span><ChevronDown className={`chev ${showDone ? 'up' : ''}`} aria-hidden /></button>
-            {showDone && <Rows tasks={done} day={day} opts={{ hideProject: true }} />}
+            {showDone && <Rows tasks={done} day={day} opts={{ hideProject: true, fields: rowFields }} />}
           </section>
         )}
+        </>}
+
+        <Attachments on={{ projectId: p.id }} files={p.attachments} />
 
         <section className="panel" aria-label="Notes">
           <div className="group-head"><h2>Notes</h2><span className="lane-count tnum">{notes.length}</span></div>
@@ -279,6 +308,8 @@ export function ProjectPage() {
 
         <ProjectHistory p={p} />
       </div>
+      {settings === 'health' && <ProjectSettings p={p} onClose={() => setSettings(null)} />}
+      {settings === 'template' && <SaveAsTemplate p={p} tasks={tasks} onClose={() => setSettings(null)} />}
     </>
   );
 }
@@ -353,7 +384,7 @@ function DeadlineChip({ p }: { p: Project }) {
   );
 }
 
-function ProjectTools({ p, onDeleted }: { p: Project; onDeleted: () => void }) {
+function ProjectTools({ p, onDeleted, onSettings }: { p: Project; onDeleted: () => void; onSettings: (s: 'health' | 'template') => void }) {
   const act = useActions();
   const data = useData();
   const m = usePopover();
@@ -374,6 +405,8 @@ function ProjectTools({ p, onDeleted }: { p: Project; onDeleted: () => void }) {
       <Popover anchor={m.anchor} open={m.open} onClose={m.hide} label="Project actions" width={280}>
         <Menu close={m.hide} items={[
           p.status !== 'done' ? { label: 'Mark the project done', icon: <CheckCircle2 aria-hidden />, run: () => act.project.update(p, { status: 'done' }, `Finished ${p.name}`) } : null,
+          { label: 'Save it as a template…', icon: <LayoutTemplate aria-hidden />, run: () => onSettings('template') },
+          { label: 'Start, fields and attention…', icon: <Settings2 aria-hidden />, run: () => onSettings('health') },
           p.archivedAt ? { label: 'Restore it to your lists', icon: <ArchiveRestore aria-hidden />, run: () => act.project.archive(p, false) }
             : { label: 'Archive it (and its tasks)', icon: <Archive aria-hidden />, run: () => act.project.archive(p, true) },
           { label: 'Delete the project and its tasks', icon: <Trash2 aria-hidden />, danger: true, run: () => { act.project.remove(p); onDeleted(); } },

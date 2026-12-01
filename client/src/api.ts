@@ -14,9 +14,9 @@ export class ApiError extends Error {
 
 type Body = Record<string, unknown> | unknown[];
 
-export async function api<T>(path: string, opts: { method?: string; body?: Body; raw?: Blob; signal?: AbortSignal } = {}): Promise<T> {
+export async function api<T>(path: string, opts: { method?: string; body?: Body; raw?: Blob; signal?: AbortSignal; headers?: Record<string, string> } = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined || opts.raw ? 'POST' : 'GET');
-  const headers: Record<string, string> = { [CSRF_HEADER]: '1' };
+  const headers: Record<string, string> = { ...(opts.headers ?? {}), [CSRF_HEADER]: '1' };
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
   if (opts.raw) headers['content-type'] = 'application/octet-stream';
   let res: Response;

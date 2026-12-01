@@ -286,7 +286,7 @@ function ProjectsWidget() {
         <ul className="proj-list">
           {list.map((p) => {
             const pr = progressOf(byProject.get(String(canon(data, p.id))) ?? []);
-            const flags = projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId });
+            const flags = projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId, health: data.settings.projectHealth });
             return (
               <li key={String(p.id)}>
                 <Link to={`/projects/${String(p.id)}`} className="proj-line">
