@@ -118,11 +118,16 @@ test('Waiting On: a hand-off typed in one line, followed up', async ({ page }) =
   const due = page.getByRole('region', { name: 'Follow up today' });
   await expect(due.getByText('Ask Sam to book the van')).toBeVisible();
   await expect(due).toContainText('You handed it off');
+  // Nudge: it records the follow-up (nothing is sent) and sets the next one
   await due.getByRole('button', { name: 'Followed up' }).click();
+  const nudge = page.getByRole('dialog', { name: 'You followed up with Sam' });
+  await nudge.getByRole('textbox', { name: 'Note' }).fill('He’ll book it Friday.');
+  await nudge.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('region', { name: 'You handed off' }).getByText('Ask Sam to book the van')).toBeVisible();
   await page.goto('/people');
   await page.getByRole('link', { name: /Sam/ }).first().click();
-  await expect(page.getByRole('region', { name: 'Sam is doing' })).toContainText('Ask Sam to book the van');
+  await expect(page.getByRole('region', { name: 'Sam owes you' })).toContainText('Ask Sam to book the van');
+  await expect(page.getByRole('region', { name: 'Notes' })).toContainText('He’ll book it Friday.');
   await saved(page);
 });
 

@@ -74,6 +74,7 @@ test('a whole day: morning capture, routines, focus, follow-ups, the evening rev
   const due = page.getByRole('region', { name: 'Follow up today' });
   const venue = due.getByRole('listitem').filter({ hasText: `Ask ${other} to book the venue` });
   await tap(venue.getByRole('button', { name: 'Followed up' }));
+  await tap(page.getByRole('dialog', { name: `You followed up with ${other}` }).getByRole('button', { name: 'Save' }));
   await expect(page.getByRole('region', { name: 'You handed off' })).toContainText(`Ask ${other} to book the venue`);
   await expect(page.getByRole('region', { name: 'Owed to you' })).toContainText(`${other} owes me the slides`);
   await saved(page);

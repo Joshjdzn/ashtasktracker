@@ -1,7 +1,7 @@
 // Reading the store: lists in their display order, and indexes built once per
 // change (cached on the data object, so a hundred rows don't each scan every task).
 
-import type { Area, Person, Project, Routine, RoutineGroup, RoutinePause, SavedView, Task } from '../../../shared/tasks/model';
+import type { Area, Note, Person, Project, Routine, RoutineGroup, RoutinePause, SavedView, Task } from '../../../shared/tasks/model';
 import { type Data, canon } from './local';
 
 function cached<T>(fn: (d: Data) => T): (d: Data) => T {
@@ -15,14 +15,20 @@ function cached<T>(fn: (d: Data) => T): (d: Data) => T {
 
 const byRank = (a: { rank: string }, b: { rank: string }) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
 
+/** Projects you've archived (by id as a string): their tasks leave your lists until you restore them. */
+export const archivedProjectIds = cached((d): Set<string> => new Set([...d.projects.values()].filter((p) => p.archivedAt || p.status === 'archived').map((p) => String(p.id))));
+const inArchived = (d: Data, t: Task) => t.projectId != null && archivedProjectIds(d).has(String(canon(d, t.projectId)));
+
+/** Every task not in the trash, archived projects' included (a project's own page lists them). */
+export const storedTasks = cached((d): Task[] => [...d.tasks.values()].filter((t) => !t.deletedAt && t.kind !== 'occurrence'));
 /**
- * Tasks not in the trash. Routine occurrences aren't here: they show in their
- * own places (Today's routines, Upcoming's summary, Routines), so repeating
- * things never crowd your lists.
+ * Tasks not in the trash or an archived project. Routine occurrences aren't
+ * here: they show in their own places (Today's routines, Upcoming's summary,
+ * Routines), so repeating things never crowd your lists.
  */
-export const liveTasks = cached((d): Task[] => [...d.tasks.values()].filter((t) => !t.deletedAt && t.kind !== 'occurrence'));
+export const liveTasks = cached((d): Task[] => storedTasks(d).filter((t) => !inArchived(d, t)));
 /** Tasks and routine occurrences (the filter language can ask for occurrences with is:routine). */
-export const allLiveTasks = cached((d): Task[] => [...d.tasks.values()].filter((t) => !t.deletedAt));
+export const allLiveTasks = cached((d): Task[] => [...d.tasks.values()].filter((t) => !t.deletedAt && !inArchived(d, t)));
 
 export const routineList = cached((d): Routine[] => [...d.routines.values()].filter((r) => !r.deletedAt).sort(byRank));
 export const groupList = cached((d): RoutineGroup[] => [...d.groups.values()].filter((g) => !g.deletedAt).sort(byRank));
@@ -42,7 +48,7 @@ export const rowsByRoutine = cached((d): Map<string, Task[]> => {
 /** Subtasks of each task, by rank (keys are canonical ids as strings). */
 export const childIndex = cached((d): Map<string, Task[]> => {
   const m = new Map<string, Task[]>();
-  for (const t of liveTasks(d)) {
+  for (const t of storedTasks(d)) {
     if (t.parentId == null) continue;
     const k = String(canon(d, t.parentId));
     if (!m.has(k)) m.set(k, []);
@@ -59,15 +65,17 @@ export const childCounts = cached((d): Map<string, { open: number; all: number }
 });
 
 export const projectList = cached((d): Project[] => [...d.projects.values()].filter((p) => !p.deletedAt).sort(byRank));
-export const activeProjects = cached((d): Project[] => projectList(d).filter((p) => p.status === 'active' || p.status === 'planning' || p.status === 'on_hold'));
+export const activeProjects = cached((d): Project[] => projectList(d).filter((p) => !p.archivedAt && (p.status === 'active' || p.status === 'planning' || p.status === 'on_hold')));
+/** Notes not deleted, newest first. */
+export const noteList = cached((d): Note[] => [...d.notes.values()].filter((n) => !n.deletedAt).sort((a, b) => b.notedAt.localeCompare(a.notedAt)));
 export const areaList = cached((d): Area[] => [...d.areas.values()].filter((a) => !a.deletedAt).sort(byRank));
 export const peopleList = cached((d): Person[] => [...d.people.values()].filter((p) => !p.deletedAt && !p.archivedAt).sort((a, b) => (a.isSelf ? -1 : b.isSelf ? 1 : a.name.localeCompare(b.name))));
 export const viewList = cached((d): SavedView[] => [...d.views.values()].filter((v) => !v.deletedAt).sort(byRank));
 
-/** Tasks in a project (any depth), live. */
+/** Tasks in a project (any depth), not in the trash (an archived project's too). */
 export const tasksByProject = cached((d): Map<string, Task[]> => {
   const m = new Map<string, Task[]>();
-  for (const t of liveTasks(d)) {
+  for (const t of storedTasks(d)) {
     if (t.projectId == null) continue;
     const k = String(canon(d, t.projectId));
     if (!m.has(k)) m.set(k, []);

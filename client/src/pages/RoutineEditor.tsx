@@ -45,6 +45,8 @@ const PRESETS: Record<Exclude<Preset, 'custom'>, PresetDef> & { custom: PresetDe
   maintenance: { label: 'Maintenance', when: '3 months after done', policy: 'carry_one', necessity: 'optional', hint: 'The next one is counted from when you last did it.' },
   work: { label: 'Work', when: 'every friday', policy: 'carry_one', necessity: 'must', hint: 'A recurring responsibility.' },
   admin: { label: 'Admin', when: 'monthly on the last weekday', policy: 'carry_each', necessity: 'must', hint: 'Paperwork and life admin.' },
+  // made from a person's page (Important dates), so it isn't offered here
+  anniversary: { label: 'Important date', when: 'every year on jan 1', policy: 'expire', necessity: 'must', hint: 'A birthday or anniversary: add it from the person’s page, with its reminders and prep.' },
   custom: { label: 'Something else', when: 'every day', policy: 'expire', necessity: 'must', hint: '' },
 };
 
@@ -149,7 +151,7 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
     const base: Routine = routine ?? {
       id: 'k:00000000-0000-4000-8000-000000000000', key: null, title: title || 'This routine', description: '', groupId: null, areaId: null, projectId: null, preset,
       status: 'active', priority: 'normal', necessity, channel, missedPolicy: policy, template: {}, estimateMin: null, notify: null, rules: [], lastCompletedAt: null,
-      lastOccurrence: null, rank: 'm', createdAt: now, updatedAt: now, deletedAt: null, version: 0,
+      lastOccurrence: null, personId: null, prepFor: null, originDate: null, rank: 'm', createdAt: now, updatedAt: now, deletedAt: null, version: 0,
     };
     const s = normalizeSpec(spec);
     const rules = editing && changedSchedule(routine, spec, day.today)
@@ -221,7 +223,7 @@ function RoutineEditor({ routine }: { routine?: Routine }) {
           {!editing && (
             <Panel title="What kind?">
               <div className="preset-chips" role="radiogroup" aria-label="Kind of routine">
-                {(Object.keys(PRESETS) as Preset[]).map((p) => (
+                {(Object.keys(PRESETS) as Preset[]).filter((p) => p !== 'anniversary').map((p) => (
                   <button key={p} role="radio" aria-checked={preset === p} className={`pchip ${preset === p ? 'on' : ''}`} onClick={() => choosePreset(p)}>{PRESETS[p].label}</button>
                 ))}
               </div>

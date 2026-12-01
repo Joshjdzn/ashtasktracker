@@ -19,7 +19,9 @@ import { useActions } from '../store/actions';
 import { canon } from '../store/local';
 import { useData, useDay } from '../store/react';
 import { CLOSED, groupOf, occState, sessionsOf, useAgenda } from '../store/routines';
-import { activeProjects, liveTasks, tasksByProject } from '../store/select';
+import { activeProjects, areaList, liveTasks, tasksByProject } from '../store/select';
+import { areaReviewDue, progressOf, projectFlags } from '../../../shared/tasks/projects';
+import { FLAG_SHORT } from './Projects';
 import { CaptureBox, type CaptureScope } from '../components/QuickAdd';
 import { Rows } from '../components/Lists';
 import { OccRow, progressText } from '../components/Occurrences';
@@ -274,30 +276,31 @@ function ProjectsWidget() {
   const data = useData();
   const day = useDay();
   const byProject = tasksByProject(data);
+  const all = useMemo(() => [...byProject.values()].flat(), [byProject]);
   const list = activeProjects(data).filter((p) => p.status === 'active').slice(0, 6);
+  const reviews = areaList(data).filter((a) => areaReviewDue(a, day.today, day.tz).due);
   return (
     <>
       <Head icon={<Target />} title={TITLES.projects} count={list.length} to="/projects" link="Projects" />
       {list.length === 0 ? <Quiet>No active projects.</Quiet> : (
         <ul className="proj-list">
           {list.map((p) => {
-            const tasks = (byProject.get(String(canon(data, p.id))) ?? []).filter((t) => !t.deletedAt && t.status !== 'canceled');
-            const done = tasks.filter((t) => t.status === 'done').length;
-            const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
-            const next = tasks.filter((t) => !t.completedAt && t.deadlineDate).sort((a, b) => a.deadlineDate!.localeCompare(b.deadlineDate!))[0];
+            const pr = progressOf(byProject.get(String(canon(data, p.id))) ?? []);
+            const flags = projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId });
             return (
               <li key={String(p.id)}>
                 <Link to={`/projects/${String(p.id)}`} className="proj-line">
                   <span className="proj-name">{p.name}</span>
-                  <span className="tnum dim small">{done}/{tasks.length}</span>
-                  <span className="meter-line slim"><i style={{ width: `${pct}%` }} /></span>
-                  {(p.deadlineDate || next) && <span className="dim small">Due {dayLabel((p.deadlineDate ?? next!.deadlineDate)!, day.today)}</span>}
+                  <span className="tnum dim small">{pr.done}/{pr.total}{pr.milestones.total ? ` · ◆ ${pr.milestones.done}/${pr.milestones.total}` : ''}</span>
+                  {flags.slice(0, 1).map((f) => <span key={f.rule} className="mchip salmon">{FLAG_SHORT[f.rule]}</span>)}
+                  {p.deadlineDate && !flags.length && <span className="dim small">Due {dayLabel(p.deadlineDate, day.today)}</span>}
                 </Link>
               </li>
             );
           })}
         </ul>
       )}
+      {reviews.length > 0 && <p className="widget-note">Review due: {reviews.map((a, i) => <span key={String(a.id)}>{i ? ', ' : ''}<Link className="link" to={`/areas/${String(a.id)}`}>{a.name}</Link></span>)}</p>}
     </>
   );
 }

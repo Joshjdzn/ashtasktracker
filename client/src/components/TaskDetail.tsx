@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlarmClock, ArrowLeft, Ban, BellRing, CalendarClock, CalendarDays, Check, ChevronDown, CircleDashed, Clock3, Crosshair, Flag, Folder, Gauge, Hash, History, Hourglass, Inbox, Link2,
+  AlarmClock, ArrowLeft, Ban, BellRing, CalendarClock, CalendarDays, Check, ChevronDown, CircleDashed, Clock3, Crosshair, Diamond, Flag, Folder, Gauge, Hash, History, Hourglass, Inbox, Link2,
   ListChecks, Lock, MessageCircle, MoreHorizontal, NotebookText, Plus, Sofa, Sun, Sunrise, Timer, Trash2, Undo2, Users, X,
 } from 'lucide-react';
 import { CHANNELS, CHANNEL_LABEL, PRIORITIES, ROLES, ROLE_LABEL, type Ref, type Role, type Task, TERMINAL } from '../../../shared/tasks/model';
@@ -16,7 +16,8 @@ import { api } from '../api';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
-import { childIndex, liveTasks, peopleList } from '../store/select';
+import { childIndex, liveTasks, noteList, peopleList } from '../store/select';
+import { NotesLog } from './Notes';
 import { ago, dayHeading, minutesLabel, stamp, timeLabel } from '../format';
 import { useBoot } from './Shell';
 import { DatePanel, quickDates } from './DatePanel';
@@ -82,6 +83,9 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
   const [more, setMore] = useState(false);
   const show = (k: FieldKey) => setShown((s) => new Set(s).add(k));
   const subtasks = childIndex(data).get(String(task.id)) ?? [];
+  const taskNotes = noteList(data).filter((n) => n.taskId != null && sameRef(data, n.taskId, task.id));
+  // a note on a task with someone on it goes in their log too
+  const logPerson = task.people.find((p) => !sameRef(data, p.personId, day.selfId))?.personId ?? null;
   const has = (k: FieldKey): boolean => {
     if (shown.has(k)) return true;
     switch (k) {
@@ -183,6 +187,12 @@ function TaskDetail({ task, close }: { task: Task; close: () => void }) {
       {has('checklist') && <Checklist task={task} focus={shown.has('checklist') && !task.checklist.length} />}
       {has('subtasks') && <Subtasks task={task} list={subtasks} focus={shown.has('subtasks') && !subtasks.length} />}
       {has('notes') && <NotesEdit task={task} focus={shown.has('notes') && !task.description} />}
+      {task.kind !== 'occurrence' && (taskNotes.length > 0 || task.people.length > 0) && (
+        <div className="detail-log">
+          <div className="fr-label">Log</div>
+          <NotesLog on={{ taskId: task.id, ...(logPerson ? { personId: logPerson } : {}) }} notes={taskNotes} placeholder="What happened (a call, a reply, a decision)" />
+        </div>
+      )}
 
       {(missing.length > 0 || missingMore.length > 0) && (
         <div className="adders">
@@ -228,6 +238,7 @@ function DetailMenu({ task, close }: { task: Task; close: () => void }) {
           open && task.status !== 'waiting' ? { label: 'Waiting on something', icon: <Hourglass aria-hidden />, run: () => act.setStatus([task], 'waiting', 'Marked as waiting') } : null,
           task.status === 'someday' || task.status === 'waiting' ? { label: 'Back to your list', icon: <Undo2 aria-hidden />, run: () => act.setStatus([task], 'open', 'Back on your list') } : null,
           open ? { label: 'Won’t do', icon: <Ban aria-hidden />, run: () => act.setStatus([task], 'canceled', 'Marked won’t do') } : null,
+          task.kind !== 'occurrence' && task.projectId != null ? { label: task.kind === 'milestone' ? 'Make it a task again' : 'Make it a milestone', icon: <Diamond aria-hidden />, run: () => act.setMilestone(task, task.kind !== 'milestone') } : null,
           !open ? { label: 'Reopen', icon: <Undo2 aria-hidden />, run: () => act.reopen(task) } : null,
           { label: 'Move to trash', icon: <Trash2 aria-hidden />, danger: true, run: () => { close(); act.remove([task]); } },
         ].filter(Boolean)} />

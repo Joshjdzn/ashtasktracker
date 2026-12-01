@@ -5,10 +5,11 @@
 
 import { useMemo } from 'react';
 import type { Op } from '../../../shared/ops';
-import { OPEN_ENDED, type NavPrefs, type OverviewPrefs, type Project, type Ref, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
+import { OPEN_ENDED, PROJECT_STATUSES, type Note, type NoteKind, type PersonCategory, type NavPrefs, type OverviewPrefs, type Project, type Ref, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
 import type { RuleSpec } from '../../../shared/recurrence/rule';
 import { measurePhrase } from '../../../shared/recurrence/describe';
 import { addDays } from '../../../shared/time/civil';
+import { type DateKind, dateReminders, dateRule, dateTitle, originDate, prepReminders, prepRule } from '../../../shared/people/dates';
 import type { ParsedCapture } from '../../../shared/capture/parse';
 import type { BulkItem } from '../../../shared/capture/bulk';
 import { fieldsFromCapture } from '../../../shared/capture/fields';
@@ -249,9 +250,13 @@ function actions(store: Store, toast: Toast) {
       run({ type: 'project.create', key, fields }, `Made the project ${quote(fields.name)}`, { quiet: true });
       return `k:${key}`;
     },
-    update(p: Project, changes: Partial<Pick<Project, 'name' | 'areaId' | 'status' | 'outcome' | 'deadlineDate' | 'rank'>>, label?: string) {
+    update(p: Project, changes: { name?: string; areaId?: Ref | null; status?: (typeof PROJECT_STATUSES)[number]; outcome?: string; deadlineDate?: string | null; rank?: string }, label?: string) {
       const b = Object.fromEntries(Object.keys(changes).map((k) => [k, (p as unknown as Record<string, unknown>)[k]]));
       run({ type: 'project.update', ref: p.id, changes, base: b }, label);
+    },
+    /** Archive: out of active lists with its tasks, kept whole; restore brings it back as it was. */
+    archive(p: Project, archived: boolean) {
+      run({ type: 'project.update', ref: p.id, changes: { archived }, base: {} }, archived ? `Archived ${quote(p.name)} (and its tasks)` : `Restored ${quote(p.name)}`);
     },
     remove(p: Project) { run({ type: 'project.delete', ref: p.id }, `Moved the project ${quote(p.name)} and its tasks to the trash`); },
     addSection(p: Project, name: string): Ref {
@@ -269,21 +274,68 @@ function actions(store: Store, toast: Toast) {
       run({ type: 'area.create', key, fields: { name, ...(color ? { color } : {}) } });
       return `k:${key}`;
     },
-    update(a: Area, changes: { name?: string; color?: string; archived?: boolean }, label?: string) { run({ type: 'area.update', ref: a.id, changes, base: {} }, label); },
+    update(a: Area, changes: { name?: string; color?: string; archived?: boolean; standard?: string; reviewEveryDays?: number | null }, label?: string) { run({ type: 'area.update', ref: a.id, changes, base: {} }, label); },
+    reviewed(a: Area) { run({ type: 'area.reviewed', ref: a.id }, `Reviewed ${quote(a.name)}`); },
     remove(a: Area) { run({ type: 'area.delete', ref: a.id }, `Removed the area ${quote(a.name)}`); },
   };
 
+  type PersonChanges = { name?: string; relationship?: string; preferredChannel?: Person['preferredChannel']; category?: PersonCategory | null; about?: string; keepInTouchDays?: number | null };
   const person = {
-    create(name: string): Ref {
+    create(name: string, fields: Omit<PersonChanges, 'name'> = {}): Ref {
       const key = uuid();
-      run({ type: 'person.create', key, fields: { name } });
+      run({ type: 'person.create', key, fields: { name, ...fields } });
       return `k:${key}`;
     },
-    update(p: Person, changes: { name?: string; relationship?: string; preferredChannel?: Person['preferredChannel'] }) {
+    update(p: Person, changes: PersonChanges, label?: string) {
       const b = Object.fromEntries(Object.keys(changes).map((k) => [k, (p as unknown as Record<string, unknown>)[k]]));
-      run({ type: 'person.update', ref: p.id, changes, base: b });
+      run({ type: 'person.update', ref: p.id, changes, base: b }, label);
+    },
+    archive(p: Person, archived: boolean) { run({ type: 'person.update', ref: p.id, changes: { archived }, base: {} }, archived ? `Archived ${quote(p.name)}` : `Brought back ${quote(p.name)}`); },
+  };
+
+  // ── notes: a dated log on a person, a task or a project ─────────────────
+  const note = {
+    add(on: { personId?: Ref | null; taskId?: Ref | null; projectId?: Ref | null }, body: string, kind: NoteKind = 'note', notedAt?: string): Ref {
+      const key = uuid();
+      run({ type: 'note.create', key, fields: { ...on, body, kind, ...(notedAt ? { notedAt } : {}) } }, 'Note added', { quiet: true });
+      return `k:${key}`;
+    },
+    update(n: Note, changes: { body?: string; kind?: NoteKind; notedAt?: string }) {
+      const b = Object.fromEntries(Object.keys(changes).map((k) => [k, (n as unknown as Record<string, unknown>)[k]]));
+      run({ type: 'note.update', ref: n.id, changes, base: b }, 'Note changed');
+    },
+    remove(n: Note) { run({ type: 'note.delete', ref: n.id }, 'Note deleted'); },
+  };
+
+  // ── important dates: yearly routines on a person, with an optional prep (shared/people/dates.ts) ──
+  const importantDate = {
+    create(p: Person, d: { kind: DateKind; label: string; month: number; day: number; year: number | null; remindDaysBefore: number[]; prep: { title: string; daysBefore: number } | null }): Ref | null {
+      const origin = originDate(d.month, d.day, d.year);
+      if (!origin) return null;
+      const key = uuid();
+      const title = dateTitle(d.kind, p.name, d.label);
+      const ops = [run({ type: 'routine.create', key, ruleKey: uuid(), rule: dateRule(origin), fields: {
+        title, preset: 'anniversary', personId: p.id, originDate: origin, necessity: 'must', missedPolicy: 'expire',
+        notify: { mode: 'custom', reminders: dateReminders(d.remindDaysBefore), escalate: false } } }, title, { quiet: true })];
+      if (d.prep) {
+        ops.push(run({ type: 'routine.create', key: uuid(), ruleKey: uuid(), rule: prepRule(origin, d.prep.daysBefore), fields: {
+          title: d.prep.title, preset: 'anniversary', personId: p.id, prepFor: `k:${key}`, necessity: 'optional', missedPolicy: 'expire',
+          notify: { mode: 'custom', reminders: prepReminders(d.prep.daysBefore), escalate: false } } }, d.prep.title, { quiet: true }));
+      }
+      toast({ kind: 'ok', message: `Added ${quote(title)}${d.prep ? ` and ${quote(d.prep.title)}` : ''}`, action: { label: 'Undo', run: () => { for (const id of [...ops].reverse()) store.undo(id); } } });
+      return `k:${key}`;
     },
   };
+
+  /** Nudge: you followed up (a note on them and on the task) and when to next; nothing is sent, no task is made. */
+  function nudge(t: Task, opts: { personId?: Ref | null; note?: string; next: string | null }) {
+    const name = opts.personId ? find(data(), data().people, opts.personId)?.name : undefined;
+    run({ type: 'task.followedUp', taskRef: t.id, personRef: opts.personId ?? null, noteKey: uuid(), ...(opts.note?.trim() ? { note: opts.note.trim() } : {}), next: opts.next },
+      `Followed up${name ? ` with ${name}` : ''}${opts.next ? `; next on ${opts.next}` : ''}`);
+  }
+
+  /** A milestone, or an ordinary task again. */
+  function setMilestone(t: Task, on: boolean) { update(t, { kind: on ? 'milestone' : 'task' }, on ? `${quote(t.title)} is a milestone` : `${quote(t.title)} is a task again`); }
 
   const view = {
     create(fields: Pick<SavedView, 'name' | 'query' | 'groupBy' | 'sort'>): Ref {
@@ -456,7 +508,7 @@ function actions(store: Store, toast: Toast) {
 
   return {
     undo, undoBatch, update, updateMany, complete, completeMany, reopen, toggle, schedule, setStatus, move, remove, restore, create, addSubtask,
-    capture, captureMany, checklist, depend, project, area, person, view, setNav, resolveConflict, setPersonRole,
+    capture, captureMany, checklist, depend, project, area, person, note, importantDate, nudge, setMilestone, view, setNav, resolveConflict, setPersonRole,
     routine, group, pause, occurrence, timer, setOverview, setPriorities, finishReview, delegate, followedUp,
     canUndo: () => store.canUndo(),
   };

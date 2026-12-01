@@ -14,7 +14,7 @@
 
 import type { Op } from '../../../shared/ops';
 import {
-  type Area, type ChecklistItem, DEFAULT_NAV, type NavPrefs, type Person, type Project, type Ref, type Routine, type RoutineGroup, type RoutinePause,
+  type Area, type ChecklistItem, DEFAULT_NAV, FOLLOWED_UP, type NavPrefs, type Note, type Person, type Project, type Ref, type Routine, type RoutineGroup, type RoutinePause,
   type RunningTimer, type SavedView, type SyncedSettings, type Task, type TaskChanges, TERMINAL, isLocalRef, NOT_AN_OCCURRENCE, NO_SETTINGS,
 } from '../../../shared/tasks/model';
 import { rankBetween } from '../../../shared/rank';
@@ -28,6 +28,8 @@ export interface Data {
   projects: Map<string, Project>;
   areas: Map<string, Area>;
   people: Map<string, Person>;
+  /** dated notes on people, tasks and projects */
+  notes: Map<string, Note>;
   views: Map<string, SavedView>;
   routines: Map<string, Routine>;
   groups: Map<string, RoutineGroup>;
@@ -46,7 +48,7 @@ export interface Data {
 export interface Entry { op: Op; at: string; preview?: Op[] }
 
 export const emptyData = (): Data => ({
-  tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), views: new Map(), routines: new Map(), groups: new Map(), pauses: new Map(),
+  tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), notes: new Map(), views: new Map(), routines: new Map(), groups: new Map(), pauses: new Map(),
   timer: null, settings: NO_SETTINGS, tags: [], nav: DEFAULT_NAV, keys: new Map(),
 });
 
@@ -55,13 +57,13 @@ const index = <T extends Keyed>(list: T[]) => new Map(list.map((r) => [String(r.
 
 type Lists = {
   tasks: Task[]; projects: Project[]; areas: Area[]; people: Person[]; views: SavedView[]; tags: string[]; nav: NavPrefs;
-  routines?: Routine[]; groups?: RoutineGroup[]; pauses?: RoutinePause[]; timer?: RunningTimer | null; settings?: SyncedSettings;
+  routines?: Routine[]; groups?: RoutineGroup[]; pauses?: RoutinePause[]; timer?: RunningTimer | null; settings?: SyncedSettings; notes?: Note[];
 };
 
 /** From what sync sends (or this device saved; a copy saved before routines existed has none). */
 export function fromLists(w: Lists): Data {
   const d: Data = {
-    tasks: index(w.tasks), projects: index(w.projects), areas: index(w.areas), people: index(w.people), views: index(w.views),
+    tasks: index(w.tasks), projects: index(w.projects), areas: index(w.areas), people: index(w.people), notes: index(w.notes ?? []), views: index(w.views),
     routines: index(w.routines ?? []), groups: index(w.groups ?? []), pauses: index(w.pauses ?? []), timer: w.timer ?? null,
     settings: { ...NO_SETTINGS, ...(w.settings ?? {}) }, tags: [...w.tags], nav: w.nav, keys: new Map(),
   };
@@ -71,14 +73,14 @@ export function fromLists(w: Lists): Data {
 
 export function toLists(d: Data): Required<Lists> {
   return {
-    tasks: [...d.tasks.values()], projects: [...d.projects.values()], areas: [...d.areas.values()], people: [...d.people.values()], views: [...d.views.values()],
+    tasks: [...d.tasks.values()], projects: [...d.projects.values()], areas: [...d.areas.values()], people: [...d.people.values()], notes: [...d.notes.values()], views: [...d.views.values()],
     routines: [...d.routines.values()], groups: [...d.groups.values()], pauses: [...d.pauses.values()], timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav,
   };
 }
 
 function reindexKeys(d: Data) {
   d.keys = new Map();
-  for (const m of [d.tasks, d.projects, d.areas, d.people, d.views, d.routines, d.groups, d.pauses] as Map<string, Keyed>[]) for (const [id, r] of m) if (r.key) d.keys.set(r.key, id);
+  for (const m of [d.tasks, d.projects, d.areas, d.people, d.notes, d.views, d.routines, d.groups, d.pauses] as Map<string, Keyed>[]) for (const [id, r] of m) if (r.key) d.keys.set(r.key, id);
   for (const p of d.projects.values()) for (const s of p.sections) if (s.key) d.keys.set(s.key, String(s.id));
   for (const r of d.routines.values()) for (const v of r.rules) if (v.key) d.keys.set(v.key, String(v.id));
 }
@@ -86,7 +88,7 @@ function reindexKeys(d: Data) {
 /** A shallow working copy: new maps, the same records (records are replaced, never changed in place). */
 export function copy(d: Data): Data {
   return {
-    tasks: new Map(d.tasks), projects: new Map(d.projects), areas: new Map(d.areas), people: new Map(d.people), views: new Map(d.views),
+    tasks: new Map(d.tasks), projects: new Map(d.projects), areas: new Map(d.areas), people: new Map(d.people), notes: new Map(d.notes), views: new Map(d.views),
     routines: new Map(d.routines), groups: new Map(d.groups), pauses: new Map(d.pauses), timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav, keys: new Map(d.keys),
   };
 }
@@ -115,7 +117,7 @@ export const sameRef = (d: Data, a: Ref | null, b: Ref | null) => a != null && b
 
 // ── merging what the server sends ─────────────────────────────────────────
 
-type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer'> & { tags?: string[]; settings?: Partial<SyncedSettings> };
+type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'notes' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer'> & { tags?: string[]; settings?: Partial<SyncedSettings> };
 
 /** Take the server's versions. A task only moves forward (a late, older copy never replaces a newer one). */
 export function merge(base: Data, r: Records): Data {
@@ -137,6 +139,7 @@ export function merge(base: Data, r: Records): Data {
   for (const p of r.projects ?? []) for (const s of p.sections) if (s.key) d.keys.set(s.key, String(s.id));
   take(d.areas, r.areas);
   take(d.people, r.people);
+  take(d.notes, r.notes);
   take(d.views, r.views);
   take(d.routines, r.routines);
   for (const x of r.routines ?? []) for (const v of x.rules) if (v.key) d.keys.set(v.key, String(v.id));
@@ -197,11 +200,13 @@ export function newTask(d: Data, key: string, fields: TaskChanges, at: string, s
     sectionId: f.sectionId ?? null, areaId: f.areaId ?? null, scheduledDate: f.scheduledDate ?? null, scheduledTime: f.scheduledTime ?? null,
     durationMin: f.durationMin ?? null, deadlineDate: f.deadlineDate ?? null, deadlineTime: f.deadlineTime ?? null,
     availableDate: f.availableDate ?? null, availableTime: f.availableTime ?? null, estimateMin: f.estimateMin ?? null,
-    waitingFor: f.waitingFor ?? null, waitingSince: null, expectedBy: f.expectedBy ?? null, followUpDate: f.followUpDate ?? null,
+    waitingFor: f.waitingFor ?? null, waitingSince: f.people?.some((p) => p.role === 'responsible' || p.role === 'waiting_on') || f.status === 'waiting' ? at : null,
+    expectedBy: f.expectedBy ?? null, firstDueDate: f.deadlineDate ?? f.expectedBy ?? null, followUpDate: f.followUpDate ?? null,
     followUpEveryDays: f.followUpEveryDays ?? null, trackedMin: 0, notify: f.notify ?? null, tags: f.tags ?? [], people: f.people ?? [], checklist: [], dependsOn: [],
     rank: f.rank ?? rankBetween(lastRank(siblings), null), source, timesPostponed: 0,
     completedAt: TERMINAL.has(status) ? at : null, createdAt: at, updatedAt: at, deletedAt: null, version: 0,
     ...NOT_AN_OCCURRENCE,
+    kind: f.kind ?? 'task',
   };
 }
 
@@ -220,6 +225,10 @@ export function changed(d: Data, t: Task, changes: TaskChanges, at: string): Tas
   if (c.availableDate === null) next.availableTime = null;
   const later = (a: string | null | undefined, b: string | null) => typeof a === 'string' && b !== null && a > b;
   if (later(c.scheduledDate, t.scheduledDate) || later(c.deadlineDate, t.deadlineDate)) next.timesPostponed = t.timesPostponed + 1;
+  // the same derived fields the server keeps: the first due date, and waiting since
+  next.firstDueDate = t.firstDueDate ?? next.deadlineDate ?? next.expectedBy ?? null;
+  const waits = next.status === 'waiting' || next.people.some((p) => p.role === 'responsible' || p.role === 'waiting_on');
+  next.waitingSince = waits ? (t.waitingSince ?? at) : null;
   return next;
 }
 
@@ -324,7 +333,8 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       const f = op.fields;
       const p: Project = {
         id: `k:${op.key}`, key: op.key, name: f.name ?? 'Project', areaId: canon(d, f.areaId ?? null), status: f.status ?? 'active', outcome: f.outcome ?? '',
-        deadlineDate: f.deadlineDate ?? null, rank: f.rank ?? rankBetween(lastRank(d.projects.values()), null), sections: [], completedAt: null, deletedAt: null, updatedAt: at,
+        deadlineDate: f.deadlineDate ?? null, rank: f.rank ?? rankBetween(lastRank(d.projects.values()), null), sections: [], completedAt: null,
+        archivedAt: f.archived ? at : null, deletedAt: null, updatedAt: at,
       };
       d.projects.set(String(p.id), p);
       d.keys.set(op.key, String(p.id));
@@ -333,8 +343,10 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     case 'project.update': {
       const p = find(d, d.projects, op.ref);
       if (!p) return;
-      const next: Project = { ...p, ...op.changes, areaId: op.changes.areaId !== undefined ? canon(d, op.changes.areaId) : p.areaId } as Project;
-      if (op.changes.status) next.completedAt = op.changes.status === 'done' ? at : null;
+      const { archived, ...rest } = op.changes;
+      const next: Project = { ...p, ...rest, areaId: rest.areaId !== undefined ? canon(d, rest.areaId) : p.areaId, updatedAt: at } as Project;
+      if (rest.status) next.completedAt = rest.status === 'done' ? at : null;
+      if (archived !== undefined && archived !== !!p.archivedAt) next.archivedAt = archived ? at : null;
       d.projects.set(String(p.id), next);
       return;
     }
@@ -369,7 +381,10 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     }
     case 'area.create': {
       if (d.keys.has(op.key)) return;
-      const a: Area = { id: `k:${op.key}`, key: op.key, name: op.fields.name ?? 'Area', color: op.fields.color ?? '#9D89EF', rank: op.fields.rank ?? rankBetween(lastRank(d.areas.values()), null), archivedAt: null, deletedAt: null, updatedAt: at };
+      const a: Area = {
+        id: `k:${op.key}`, key: op.key, name: op.fields.name ?? 'Area', color: op.fields.color ?? '#9D89EF', rank: op.fields.rank ?? rankBetween(lastRank(d.areas.values()), null),
+        standard: op.fields.standard ?? '', reviewEveryDays: op.fields.reviewEveryDays ?? null, lastReviewedAt: null, archivedAt: null, deletedAt: null, updatedAt: at,
+      };
       d.areas.set(String(a.id), a);
       d.keys.set(op.key, String(a.id));
       return;
@@ -378,7 +393,12 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       const a = find(d, d.areas, op.ref);
       if (!a) return;
       const { archived, ...rest } = op.changes;
-      d.areas.set(String(a.id), { ...a, ...rest, archivedAt: archived === undefined ? a.archivedAt : archived ? at : null });
+      d.areas.set(String(a.id), { ...a, ...rest, archivedAt: archived === undefined ? a.archivedAt : archived ? at : null, updatedAt: at });
+      return;
+    }
+    case 'area.reviewed': {
+      const a = find(d, d.areas, op.ref);
+      if (a) d.areas.set(String(a.id), { ...a, lastReviewedAt: at, updatedAt: at });
       return;
     }
     case 'area.delete': {
@@ -388,14 +408,59 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
     }
     case 'person.create': {
       if (d.keys.has(op.key)) return;
-      const p: Person = { id: `k:${op.key}`, key: op.key, name: op.fields.name ?? 'Someone', isSelf: false, relationship: op.fields.relationship ?? '', preferredChannel: op.fields.preferredChannel ?? null, archivedAt: null, deletedAt: null, updatedAt: at };
+      const f = op.fields;
+      const p: Person = {
+        id: `k:${op.key}`, key: op.key, name: f.name ?? 'Someone', isSelf: false, relationship: f.relationship ?? '', preferredChannel: f.preferredChannel ?? null,
+        category: f.category ?? null, about: f.about ?? '', keepInTouchDays: f.keepInTouchDays ?? null, archivedAt: null, deletedAt: null, updatedAt: at,
+      };
       d.people.set(String(p.id), p);
       d.keys.set(op.key, String(p.id));
       return;
     }
     case 'person.update': {
       const p = find(d, d.people, op.ref);
-      if (p) d.people.set(String(p.id), { ...p, ...op.changes });
+      if (!p) return;
+      const { archived, ...rest } = op.changes;
+      d.people.set(String(p.id), { ...p, ...rest, archivedAt: archived === undefined ? p.archivedAt : archived ? at : null, updatedAt: at });
+      return;
+    }
+    case 'note.create': {
+      if (d.keys.has(op.key)) return;
+      const f = op.fields;
+      const n: Note = {
+        id: `k:${op.key}`, key: op.key, personId: canon(d, f.personId ?? null), taskId: canon(d, f.taskId ?? null), projectId: canon(d, f.projectId ?? null),
+        kind: f.kind ?? 'note', body: (f.body ?? '').trim(), notedAt: f.notedAt ?? at, createdAt: at, updatedAt: at, deletedAt: null,
+      };
+      d.notes.set(String(n.id), n);
+      d.keys.set(op.key, String(n.id));
+      return;
+    }
+    case 'note.update': {
+      const n = find(d, d.notes, op.ref);
+      if (!n) return;
+      const c = op.changes;
+      d.notes.set(String(n.id), {
+        ...n, ...(c.body !== undefined ? { body: c.body.trim() } : {}), ...(c.kind ? { kind: c.kind } : {}), ...(c.notedAt ? { notedAt: c.notedAt } : {}),
+        personId: c.personId !== undefined ? canon(d, c.personId) : n.personId, taskId: c.taskId !== undefined ? canon(d, c.taskId) : n.taskId,
+        projectId: c.projectId !== undefined ? canon(d, c.projectId) : n.projectId, updatedAt: at,
+      });
+      return;
+    }
+    case 'note.delete': {
+      const n = find(d, d.notes, op.ref);
+      if (n) d.notes.set(String(n.id), { ...n, deletedAt: at });
+      return;
+    }
+    case 'task.followedUp': {
+      const t = find(d, d.tasks, op.taskRef);
+      if (!t) return;
+      const person = op.personRef ?? t.people.find((p) => p.role === 'responsible' || p.role === 'waiting_on')?.personId ?? t.people.find((p) => p.role !== 'involved')?.personId ?? null;
+      if (!d.keys.has(op.noteKey)) {
+        const n: Note = { id: `k:${op.noteKey}`, key: op.noteKey, personId: canon(d, person), taskId: t.id, projectId: null, kind: 'follow_up', body: op.note?.trim() || FOLLOWED_UP, notedAt: at, createdAt: at, updatedAt: at, deletedAt: null };
+        d.notes.set(String(n.id), n);
+        d.keys.set(op.noteKey, String(n.id));
+      }
+      setTask(d, { ...t, followUpDate: op.next, updatedAt: at });
       return;
     }
     case 'view.create': {
@@ -500,6 +565,7 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
         areaId: canon(d, f.areaId ?? null), projectId: canon(d, f.projectId ?? null), preset: f.preset ?? 'custom', status: f.status ?? 'active',
         priority: f.priority ?? 'normal', necessity: f.necessity ?? 'must', channel: f.channel ?? null, missedPolicy: f.missedPolicy ?? 'expire',
         template: f.template ?? {}, estimateMin: f.estimateMin ?? null, notify: f.notify ?? null, lastCompletedAt: null, lastOccurrence: null,
+        personId: canon(d, f.personId ?? null), prepFor: canon(d, f.prepFor ?? null), originDate: f.originDate ?? null,
         rules: [{ id: `k:${op.ruleKey}`, key: op.ruleKey, layer: 'base', effectiveFrom: op.rule.startDate, effectiveUntil: null, spec: op.rule }],
         rank: f.rank ?? rankBetween(lastRank(d.routines.values()), null), createdAt: at, updatedAt: at, deletedAt: null, version: 0,
       };
@@ -513,6 +579,8 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
       if (!r) return true;
       const next = { ...r, ...op.changes, updatedAt: at } as Routine;
       for (const k of DAY_FIELDS) if (op.changes[k] !== undefined) next[k] = canon(d, op.changes[k] ?? null);
+      if (op.changes.personId !== undefined) next.personId = canon(d, op.changes.personId);
+      if (op.changes.prepFor !== undefined) next.prepFor = canon(d, op.changes.prepFor);
       putRoutine(next);
       if (op.changes.status === 'ended') {
         for (const t of occurrenceRows(d, r)) if (!t.completedAt && !t.deletedAt && (!t.windowEnd || Date.parse(t.windowEnd) > Date.parse(at))) setTask(d, { ...t, status: 'canceled', completedAt: at });
@@ -552,8 +620,11 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
     case 'routine.delete': {
       const r = routine(op.ref);
       if (!r) return true;
-      putRoutine({ ...r, deletedAt: at });
-      for (const t of occurrenceRows(d, r)) if (!t.completedAt && !t.deletedAt) setTask(d, { ...t, deletedAt: at });
+      // an important date's prep goes with it
+      for (const x of [r, ...[...d.routines.values()].filter((p) => !p.deletedAt && sameRef(d, p.prepFor, r.id))]) {
+        putRoutine({ ...x, deletedAt: at });
+        for (const t of occurrenceRows(d, x)) if (!t.completedAt && !t.deletedAt) setTask(d, { ...t, deletedAt: at });
+      }
       return true;
     }
     case 'group.create': {
@@ -728,6 +799,15 @@ export function previewUndo(before: Data, op: Op): Op[] | undefined {
     case 'view.update': {
       const v = find(before, before.views, op.ref);
       return v ? [{ id: id(), type: 'view.update', ref: op.ref, changes: pick(v, Object.keys(op.changes)) }] : undefined;
+    }
+    case 'note.create': return [{ id: id(), type: 'note.delete', ref: `k:${op.key}` }];
+    case 'note.update': {
+      const n = find(before, before.notes, op.ref);
+      return n ? [{ id: id(), type: 'note.update', ref: op.ref, changes: pick(n, Object.keys(op.changes)), base: {} }] : undefined;
+    }
+    case 'task.followedUp': {
+      const t = find(before, before.tasks, op.taskRef);
+      return t ? [{ id: id(), type: 'note.delete', ref: `k:${op.noteKey}` }, { id: id(), type: 'task.update', ref: t.id, changes: { followUpDate: t.followUpDate }, base: {} }] : undefined;
     }
     case 'nav.set': return [{ id: id(), type: 'nav.set', nav: before.nav }];
     case 'setting.set': return [{ id: id(), type: 'setting.set', setting: { key: op.setting.key, value: before.settings[op.setting.key] } as typeof op.setting }];

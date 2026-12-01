@@ -5,13 +5,14 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Check, CornerDownLeft, Filter, Folder, ListPlus, Search, User } from 'lucide-react';
+import { ArrowRight, Check, CornerDownLeft, Filter, Folder, ListPlus, Search, User, NotebookPen } from 'lucide-react';
 import type { Area, Person, Project, Task } from '../../../shared/tasks/model';
 import { searchScore } from '../../../shared/search/fuzzy';
 import { TERMINAL } from '../../../shared/tasks/model';
 import { api } from '../api';
 import { useData } from '../store/react';
-import { areaList, liveTasks, peopleList, projectList, viewList } from '../store/select';
+import { areaList, liveTasks, noteList, peopleList, projectList, viewList } from '../store/select';
+import { find } from '../store/local';
 import { NAV_META } from './Shell';
 import { useQuickAdd } from './QuickAdd';
 
@@ -38,7 +39,7 @@ export function PaletteProvider({ children }: { children: ReactNode }) {
   );
 }
 
-interface Hit { id: string; kind: 'page' | 'task' | 'project' | 'area' | 'person' | 'view' | 'filter' | 'new'; label: string; hint?: string; done?: boolean; go: () => void; score: number }
+interface Hit { id: string; kind: 'page' | 'task' | 'project' | 'area' | 'person' | 'view' | 'filter' | 'new' | 'note'; label: string; hint?: string; done?: boolean; go: () => void; score: number }
 
 function Palette({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -74,6 +75,17 @@ function Palette({ onClose }: { onClose: () => void }) {
     named(areaList(data), 'area', (a) => `/areas/${String(a.id)}`);
     named(peopleList(data).filter((p) => !p.isSelf), 'person', (p) => `/people/${String(p.id)}`);
     for (const v of viewList(data)) { const s = searchScore(v.name, needle); if (s > 0) hits.push({ id: `view:${String(v.id)}`, kind: 'view', label: v.name, hint: 'View', go: go(() => nav(`/views/${String(v.id)}`)), score: s }); }
+    // notes: found on the device, opened where they live (the person, the project, or the task)
+    for (const n of noteList(data)) {
+      const s = searchScore(n.body, needle);
+      if (s <= 0) continue;
+      const person = n.personId != null ? find(data, data.people, n.personId) : undefined;
+      const project = n.projectId != null ? find(data, data.projects, n.projectId) : undefined;
+      const task = n.taskId != null ? find(data, data.tasks, n.taskId) : undefined;
+      const to = person ? `/people/${String(person.id)}` : project ? `/projects/${String(project.id)}` : null;
+      hits.push({ id: `note:${String(n.id)}`, kind: 'note', label: n.body.length > 90 ? `${n.body.slice(0, 88)}…` : n.body, hint: `Note${person ? ` · ${person.name}` : project ? ` · ${project.name}` : ''}`,
+        go: to ? go(() => nav(to)) : task ? openTask(task) : go(() => undefined), score: s * 0.85 });
+    }
     hits.sort((a, b) => b.score - a.score);
     const top = hits.slice(0, 14);
     if (/[:#@!]/.test(needle)) top.unshift({ id: 'filter', kind: 'filter', label: `Show every task matching “${needle}”`, go: go(() => nav(`/tasks?q=${encodeURIComponent(needle)}`)), score: 9 });
@@ -102,6 +114,7 @@ function Palette({ onClose }: { onClose: () => void }) {
       case 'person': return <User aria-hidden />;
       case 'view': case 'filter': return <Filter aria-hidden />;
       case 'new': return <ListPlus aria-hidden />;
+      case 'note': return <NotebookPen aria-hidden />;
     }
   };
 

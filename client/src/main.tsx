@@ -39,6 +39,7 @@ const NotificationsPage = lazy(() => import('./pages/Notifications').then((m) =>
 const FocusPage = lazy(() => import('./pages/Focus').then((m) => ({ default: m.FocusPage })));
 const WhatsNewPage = lazy(() => import('./pages/WhatsNew').then((m) => ({ default: m.WhatsNewPage })));
 const SharePage = lazy(() => import('./pages/Share').then((m) => ({ default: m.SharePage })));
+const CommitmentsPage = lazy(() => import('./pages/Commitments').then((m) => ({ default: m.CommitmentsPage })));
 const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
 
 // The last profile this device saw, so the app can open offline (with this
@@ -138,6 +139,7 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="review" element={later(<ReviewPage />)} />
         <Route path="waiting" element={later(<WaitingPage />)} />
         <Route path="share" element={later(<SharePage />)} />
+        <Route path="commitments" element={later(<CommitmentsPage />)} />
         <Route path="*" element={<Empty title="That page doesn’t exist" action={<Link className="btn" to="/">Go to Today</Link>} />} />
       </Route>
     </Routes>

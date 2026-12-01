@@ -1,11 +1,13 @@
-// The archive: everything you've finished (newest first), and the trash
-// (kept for 30 days, then removed for good; backups still have it).
-// These come from the server a page at a time, so they need a connection.
+// The archive: everything you've finished (newest first), archived projects
+// (kept whole, out of your lists; restore brings them back as they were), and
+// the trash (kept for 30 days, then removed for good; backups still have it).
+// Finished and deleted tasks come from the server a page at a time, so they
+// need a connection; archived projects are on this device.
 
 import { useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ArchiveRestore, CheckCircle2, CloudOff, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, CheckCircle2, CloudOff, FolderKanban, Trash2 } from 'lucide-react';
 import type { Task } from '../../../shared/tasks/model';
 import { api, ApiError } from '../api';
 import { useActions } from '../store/actions';
@@ -13,11 +15,13 @@ import { useData, useDay, useStore } from '../store/react';
 import { Rows } from '../components/Lists';
 import { useCaptureScope } from '../components/QuickAdd';
 import { Button, Empty, ErrorState, Loading, PageHead } from '../components/ui';
-import { ago } from '../format';
+import { ago, dayLabel } from '../format';
+import { projectList, tasksByProject } from '../store/select';
+import { canon } from '../store/local';
 
 export function ArchivePage() {
   const [params, setParams] = useSearchParams();
-  const view = params.get('view') === 'trash' ? 'trash' : 'done';
+  const view = params.get('view') === 'trash' ? 'trash' : params.get('view') === 'projects' ? 'projects' : 'done';
   const day = useDay();
   const act = useActions();
   const store = useStore();
@@ -28,7 +32,10 @@ export function ArchivePage() {
     queryFn: ({ pageParam }) => api<{ tasks: Task[]; next: string | null }>(`/api/archive?view=${view}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ''}`),
     initialPageParam: '',
     getNextPageParam: (last) => last.next ?? undefined,
+    enabled: view !== 'projects',
   });
+  const archived = projectList(data).filter((p) => p.archivedAt || p.status === 'archived');
+  const byProject = tasksByProject(data);
   const fetched = q.data?.pages.flatMap((p) => p.tasks) ?? [];
   // what you open from here can be shown and changed like any other task
   useEffect(() => { if (q.data) store.adopt(q.data.pages.flatMap((p) => p.tasks)); }, [q.data, store]);
@@ -41,11 +48,28 @@ export function ArchivePage() {
       <PageHead title="Archive" tools={(
         <div className="seg" role="tablist" aria-label="Show">
           <button role="tab" aria-selected={view === 'done'} className={view === 'done' ? 'on' : ''} onClick={() => switchTo('done')}><CheckCircle2 aria-hidden />Done</button>
+          <button role="tab" aria-selected={view === 'projects'} className={view === 'projects' ? 'on' : ''} onClick={() => switchTo('projects')}><Archive aria-hidden />Projects</button>
           <button role="tab" aria-selected={view === 'trash'} className={view === 'trash' ? 'on' : ''} onClick={() => switchTo('trash')}><Trash2 aria-hidden />Trash</button>
         </div>
-      )} sub={view === 'trash' ? 'Kept for 30 days, then removed for good.' : 'Everything you’ve finished, newest first.'} />
+      )} sub={view === 'trash' ? 'Kept for 30 days, then removed for good.' : view === 'projects' ? 'Archived projects: kept whole, out of your lists.' : 'Everything you’ve finished, newest first.'} />
       <div className="panel">
-        {q.isPending ? <Loading />
+        {view === 'projects' ? (
+          !archived.length ? <Empty icon={<FolderKanban aria-hidden />} title="No archived projects">Archive a project from its menu: it and its tasks leave your lists, and restoring brings them back as they were.</Empty> : (
+            <ul className="trash-list">
+              {archived.map((p) => {
+                const list = byProject.get(String(canon(data, p.id))) ?? [];
+                const open = list.filter((t) => !t.completedAt).length;
+                return (
+                  <li key={String(p.id)}>
+                    <Link className="tt" to={`/projects/${String(p.id)}`}>{p.name}</Link>
+                    <span className="dim small">{p.archivedAt ? `Archived ${dayLabel(p.archivedAt.slice(0, 10), day.today).toLowerCase()}` : 'Archived'} · {open} open of {list.length}</span>
+                    <Button variant="sm" icon={<ArchiveRestore aria-hidden />} onClick={() => act.project.archive(p, false)}>Restore</Button>
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : q.isPending ? <Loading />
           : q.error ? (q.error instanceof ApiError && q.error.code === 'offline'
             ? <Empty icon={<CloudOff aria-hidden />} title="The archive needs a connection">Your current tasks are on this device; finished and deleted ones stay on the server.</Empty>
             : <ErrorState error={q.error} retry={() => void q.refetch()} />)
@@ -63,7 +87,7 @@ export function ArchivePage() {
                     ))}
                   </ul>
                 )}
-        {q.hasNextPage && <div className="load-more"><Button onClick={() => void q.fetchNextPage()} busy={q.isFetchingNextPage}>Show older</Button></div>}
+        {view !== 'projects' && q.hasNextPage && <div className="load-more"><Button onClick={() => void q.fetchNextPage()} busy={q.isFetchingNextPage}>Show older</Button></div>}
       </div>
     </>
   );

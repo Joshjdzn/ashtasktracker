@@ -10,9 +10,10 @@ import { DEFAULT_NAV } from '../../shared/tasks/model';
 import { rankBetween } from '../../shared/rank';
 import { type Actor, type Fields, record, sameValue } from '../activity/record';
 import { recordCreated, undoBatch, writeWithHistory } from '../activity/undo';
-import { loadAreas, loadNav, loadPeople, loadProjects, loadSettings, loadTask, loadTasks, loadViews, resolveChecklist, resolveRef, resolveSection } from '../tasks/load';
+import { loadAreas, loadNav, loadNotes, loadPeople, loadProjects, loadSettings, loadTask, loadTasks, loadViews, resolveChecklist, resolveRef, resolveSection } from '../tasks/load';
 import { SPECS, resolveInstants } from '../tasks/specs';
 import { loadGroups, loadPauses, loadRoutines } from '../routines/load';
+import { logReply } from '../people/notes';
 
 export interface OpCtx { db: Db; userId: number; batchId: string; actor: Actor; now: Date }
 export type Result = Omit<OpResult, 'id' | 'ok'>;
@@ -147,6 +148,8 @@ export async function updateTask(c: OpCtx, id: number, changes: TaskChanges, bas
     } catch (err) {
       throw friendly(err);
     }
+    // a reply finished: "Replied" in the person's log, in the same batch (one Undo takes both back)
+    if (action === 'completed' && apply.status === 'done') await logReply(c, current);
     if (opts.completeSubtasks && apply.status && TERMINAL.has(apply.status)) {
       const subs = await c.db.query<{ id: number }>(`SELECT id FROM tasks WHERE parent_id = $1 AND user_id = $2 AND deleted_at IS NULL AND completed_at IS NULL`, [id, c.userId]);
       for (const s of subs) {
@@ -197,7 +200,9 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType> = {
   async 'task.update'(c, op) {
     const id = await resolveRef(c.db, c.userId, 'tasks', op.ref);
     const r = await updateTask(c, id, op.changes, op.base, { completeSubtasks: op.completeSubtasks });
-    return { ...(await taskResult(c, r.touched)), conflicts: r.conflicts.length ? r.conflicts : undefined };
+    // a "Replied" note this made comes back with it
+    const notes = op.changes.status === 'done' ? await loadNotes(c.db, c.userId, `task_id = $2 AND kind = 'replied' AND created_at = $3`, [id, c.now.toISOString()]) : [];
+    return { ...(await taskResult(c, r.touched)), ...(notes.length ? { notes } : {}), conflicts: r.conflicts.length ? r.conflicts : undefined };
   },
   async 'task.bulkCreate'(c, op) {
     const byKey = new Map<string, number>();

@@ -116,6 +116,21 @@ describe('Nudge', () => {
   });
 });
 
+describe('replies', () => {
+  it('finishing a reply leaves “Replied” in the person’s log; undoing the tick takes it back', async () => {
+    const priya = await person('Priya R');
+    const reply = await task('Reply to Priya about the lease', { channel: 'whatsapp', people: [{ personId: priya.id, role: 'requester' }] });
+    const [done] = await run({ type: 'task.update', ref: reply.id, changes: { status: 'done' }, base: {} });
+    expect(done!.notes?.[0]).toMatchObject({ kind: 'replied', personId: priya.id, taskId: reply.id, body: 'Reply to Priya about the lease (WhatsApp)' });
+    await undo(done!);
+    expect(await notesOf('person_id = $2', [priya.id])).toHaveLength(0);
+    // a task without a channel isn't a reply: nothing logged
+    const plain = await task('Lend Priya the drill', { people: [{ personId: priya.id, role: 'for' }] });
+    await run({ type: 'task.update', ref: plain.id, changes: { status: 'done' }, base: {} });
+    expect(await notesOf('person_id = $2', [priya.id])).toHaveLength(0);
+  });
+});
+
 describe('the commitments ledger', () => {
   it('both sides from the same tasks, each state, oldest first, and each person’s page matches it', async () => {
     const self = (await t.db.one<{ id: number }>(`SELECT id FROM people WHERE user_id = $1 AND is_self`, [userId]))!.id;

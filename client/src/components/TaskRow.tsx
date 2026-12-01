@@ -7,8 +7,7 @@ import { memo, useMemo, useRef, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   AlarmClock, ArrowRightLeft, Ban, CalendarClock, CalendarDays, Check, CircleDashed, Clock3, Flag, Folder, Hourglass, Lock, MessageCircle,
-  MoreHorizontal, NotebookText, Sofa, Sun, Sunrise, Timer, Trash2, Users,
-} from 'lucide-react';
+  MoreHorizontal, NotebookText, Sofa, Sun, Sunrise, Timer, Trash2, Users, Diamond } from 'lucide-react';
 import { CHANNEL_LABEL, type Ref, type Task } from '../../../shared/tasks/model';
 import { derive, type Attention, type DayContext } from '../../../shared/tasks/state';
 import { useActions } from '../store/actions';
@@ -110,6 +109,7 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
     }
     if (task.deadlineDate && !d.overdue) chips.push(<span key="dl" className={`mchip ${d.dueToday ? 'yellow' : ''}`}><Flag aria-hidden />Due {whenLabel(task.deadlineDate, task.deadlineTime, day.today)}</span>);
     if (d.notYetAvailable && task.availableDate) chips.push(<span key="av" className="mchip"><AlarmClock aria-hidden />From {whenLabel(task.availableDate, task.availableTime, day.today)}</span>);
+    if (task.kind === 'milestone') chips.push(<span key="ms" className="mchip lavender"><Diamond aria-hidden />Milestone</span>);
     if (task.status === 'someday') chips.push(<span key="sm" className="mchip"><Sofa aria-hidden />Someday</span>);
     if (task.status === 'waiting') chips.push(<span key="wt" className="mchip lavender"><Hourglass aria-hidden />Waiting{task.waitingFor ? `: ${task.waitingFor}` : ''}</span>);
     if (d.blocked) chips.push(<span key="bl" className="mchip"><Lock aria-hidden />Waits for another task</span>);

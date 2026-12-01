@@ -11,7 +11,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Archive, Bell, CalendarCheck2, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Hourglass, Inbox, Keyboard, LayoutDashboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
-  MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users,
+  MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users, Handshake,
 } from 'lucide-react';
 import type { Bootstrap } from '../../../shared/api';
 import { DEFAULT_NAV, NAV_ITEMS } from '../../../shared/tasks/model';
@@ -51,6 +51,7 @@ export const NAV_META: Record<string, { label: string; to: string; icon: ReactNo
   communications: { label: 'Communications', to: '/communications', icon: <MessagesSquare aria-hidden />, key: 'c' },
   tasks: { label: 'All tasks', to: '/tasks', icon: <ListTodo aria-hidden />, key: 'a' },
   waiting: { label: 'Waiting On', to: '/waiting', icon: <Hourglass aria-hidden />, key: 'w' },
+  commitments: { label: 'Commitments', to: '/commitments', icon: <Handshake aria-hidden />, key: 'k' },
   projects: { label: 'Projects', to: '/projects', icon: <FolderKanban aria-hidden />, key: 'p' },
   areas: { label: 'Areas', to: '/areas', icon: <LayoutGrid aria-hidden /> },
   people: { label: 'People', to: '/people', icon: <Users aria-hidden />, key: 'o' },
