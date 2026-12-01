@@ -32,8 +32,11 @@ export function NotificationsPage() {
       await qc.invalidateQueries();
     } catch (e) { toast({ kind: 'error', message: (e as Error).message }); }
   };
-  if (q.isPending) return <Loading />;
-  if (q.error) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
+  const head = <PageHead title="Notifications" sub="What’s coming, and everything sent: where it got to, and why anything wasn’t."
+    tools={<Link className="btn" to="/settings/notifications">Settings</Link>} />;
+  // the history lives on the server: offline, the page still opens and says why it's empty
+  if (q.isPending) return <>{head}<Loading /></>;
+  if (q.error) return <>{head}<ErrorState error={q.error} retry={() => void q.refetch()} /></>;
   const { notifications, upcoming, failing } = q.data;
   const when = (iso: string) => {
     const d = new Date(iso);
@@ -42,8 +45,7 @@ export function NotificationsPage() {
   };
   return (
     <>
-      <PageHead title="Notifications" sub="What’s coming, and everything sent: where it got to, and why anything wasn’t."
-        tools={<Link className="btn" to="/settings/notifications">Settings</Link>} />
+      {head}
       <div className="stack s4">
         {failing > 0 && (
           <div className="device-alert bad" role="alert"><AlertTriangle aria-hidden /><div><b>{failing} {failing === 1 ? 'delivery' : 'deliveries'} failed this week.</b><p>See which below. A device that unsubscribed needs push turned on again; a Discord webhook that stopped working needs setting again.</p><Link className="link" to="/settings/notifications">Notification settings</Link></div></div>

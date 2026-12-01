@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 7,
+    date: '2026-12-01',
+    title: 'Unsaved changes are locked when you’re signed out',
+    body:
+      'If a session ends before this device could save everything, what’s left is now locked so only your account can open it: the sign-in screen shows how many changes are waiting and nothing else. Sign back in and they’re saved straight away. Another account signing in on the same device can’t open or send them. Notifications now opens offline too, and says it can’t reach the server rather than looking empty.',
+  },
+  {
     id: 6,
     date: '2026-12-01',
     title: 'Notifications',

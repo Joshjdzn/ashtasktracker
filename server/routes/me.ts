@@ -17,6 +17,7 @@ import { checkSecondFactor } from './auth';
 import { diff, newBatch, record } from '../activity/record';
 import { undoBatch } from '../activity/undo';
 import { reresolveFloating } from '../routines/engine';
+import { outboxKey, unsealEntries } from '../outbox';
 
 export function toMe(u: UserRow): Me {
   return {
@@ -40,7 +41,21 @@ export function registerMe(app: FastifyInstance, ctx: AppCtx) {
   app.get('/api/bootstrap', async (req) => {
     const { user } = requireUser(req);
     const now = ctx.now();
-    return { me: toMe(user), today: logicalDate(now, user.current_tz, user.day_rollover), serverTime: now.toISOString(), version: ctx.config.version } satisfies Bootstrap;
+    const { publicKey } = await outboxKey(ctx.db, ctx.config, user.id);
+    return { me: toMe(user), outboxKey: publicKey, today: logicalDate(now, user.current_tz, user.day_rollover), serverTime: now.toISOString(), version: ctx.config.version } satisfies Bootstrap;
+  });
+
+  // Changes sealed on a device when the server signed it out: opened only for the same account, and handed back to send.
+  app.post('/api/outbox/unseal', { bodyLimit: 8 * 1024 * 1024 }, async (req) => {
+    const { user } = requireUser(req);
+    const { blobs } = parse(z.object({ blobs: z.array(z.object({ v: z.literal(1), n: z.number().int().min(0).max(10000), epk: z.string().max(200), iv: z.string().max(40), ct: z.string().max(8_000_000) })).max(50) }), req.body);
+    const { privateKey } = await outboxKey(ctx.db, ctx.config, user.id);
+    const entries: unknown[][] = [];
+    let failed = 0;
+    for (const b of blobs) {
+      try { entries.push(unsealEntries(privateKey, b)); } catch { entries.push([]); failed++; }
+    }
+    return { entries, failed };
   });
 
   app.patch('/api/me/profile', async (req) => {

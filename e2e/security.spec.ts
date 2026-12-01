@@ -83,18 +83,30 @@ test('a session that ends removes this device’s copy, and unsaved changes wait
   const keys = await deviceKeys(page);
   expect(keys.idb.filter((k) => k.startsWith('ws:'))).toEqual([]);        // the copy is gone
   expect(keys.ls.filter((k) => k === 'at.boot')).toEqual([]);              // and the cached profile
-  expect(keys.ls.filter((k) => k.startsWith('at.op:'))).toHaveLength(1);   // the unsaved change waits
+  // the unsaved change waits, sealed: nothing readable is left in the browser's storage, and the screen shows only a count
+  expect(keys.ls.filter((k) => k.startsWith('at.op:'))).toEqual([]);
+  expect(keys.idb.filter((k) => k.startsWith('op:'))).toEqual([]);
+  const sealed = keys.ls.filter((k) => k.startsWith('at.sealed:'));
+  expect(sealed).toHaveLength(1);
+  const raw = await page.evaluate((k) => localStorage.getItem(k), sealed[0]!);
+  expect(raw).not.toContain('storage unit');
+  expect(raw).not.toContain('task.create');
+  expect(await page.locator('body').innerText()).not.toContain('storage unit');
+
+  // another account's sealed changes on the same device: never opened or sent as you, and removed when you sign in
+  await page.evaluate((v) => localStorage.setItem('at.sealed:987654:abc', v), JSON.stringify({ ...JSON.parse(raw!) as object, n: 2 }));
 
   await signInHere(page, c2!);
   await expect.poll(() => exists(main, 'Ask about the storage unit')).toBe(true);
-  expect((await deviceKeys(page)).ls.filter((k) => k.startsWith('at.op:'))).toEqual([]);
+  await expect(page.getByText('2 unsaved changes left on this device by another account were removed.')).toBeVisible();
+  expect((await deviceKeys(page)).ls.filter((k) => k.startsWith('at.op:') || k.startsWith('at.sealed:'))).toEqual([]);
 
   // signing out removes everything this device kept
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   const after = await deviceKeys(page);
   expect(after.idb.filter((k) => /^(ws|op):/.test(k))).toEqual([]);
-  expect(after.ls.filter((k) => /^at\.(op|boot|refused)/.test(k))).toEqual([]);
+  expect(after.ls.filter((k) => /^at\.(op|boot|refused|sealed)/.test(k))).toEqual([]);
   await ctx.close();
 });
 

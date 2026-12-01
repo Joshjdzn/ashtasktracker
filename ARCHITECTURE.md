@@ -294,11 +294,26 @@ source of truth; each device keeps **a copy** and **an outbox**
   | Event | The copy of your tasks | Changes not yet saved | The cached profile |
   |---|---|---|---|
   | You sign out | removed | asks first if any; then removed | removed |
-  | The session ends (expired, or revoked from another device) | removed as soon as the server says so | **kept**, and the sign-in screen says how many; sent when you sign back in | removed |
-  | A different account signs in on this device | the other account's removed | the other account's removed (they can't be sent as you), and you're told | replaced |
+  | The session ends (expired, or revoked from another device) | removed as soon as the server says so | **kept, sealed** (below): the sign-in screen shows only how many; opened by the server and sent when the same account signs back in | removed |
+  | A different account signs in on this device | the other account's removed | the other account's removed unopened (they can't be opened or sent as you), and you're told how many | replaced |
   | The data is restored from a backup | reloaded in full (new epoch) | **held**: a banner offers *Save them anyway* or *Discard them*; nothing is sent until you choose | kept |
 
-  The device copy isn't encrypted at rest: it's protected by the operating
+  **Sealing** (`shared/outbox-seal.ts`, `server/outbox.ts`): each account has
+  a P-256 key pair; the public key comes with the bootstrap, the private key
+  stays on the server, sealed at rest (`user_settings.outboxKey`, secret, not
+  backed up). When the server signs a device out, the start-up gate seals that
+  account's waiting changes in one blob (ECDH with a one-time key, HKDF-SHA256,
+  AES-256-GCM, WebCrypto) as `at.sealed:<user>:<ts>` holding only a count in
+  clear, and removes the readable copies before the copy of your tasks goes.
+  Signing back in posts the blob to `POST /api/outbox/unseal`, which opens it
+  with the signed-in account's key only (another account's blob, or a changed
+  byte, opens nothing and stays as it was); the changes go back in the outbox
+  and are sent at once. Tested in `test/outbox-seal.test.ts` and
+  `e2e/security.spec.ts` (no task text left in storage or on the signed-out
+  screen; another account's sealed changes removed unopened). A browser without
+  WebCrypto (none we support) keeps them as before.
+
+  The device copy isn't encrypted at rest while you're signed in: it's protected by the operating
   system's account and the browser profile, like any web app's storage. Anything
   more (a key the device can't hold offline without storing it) is noted for
   Phase 8 hardening.
@@ -480,4 +495,5 @@ settable in Settings, where they're stored sealed.
 | D23 | Occurrences stay out of task lists (All Tasks, Inbox, projects, search, the archive): Today has one Routines lane, Upcoming folds them, Routines holds history; `is:routine` finds them | Decided |
 | D24 | First run: a slot counts if its window is still open when you create the routine (recurrence.md E35, changed) | Decided |
 | D25 | A schedule change only moves the watermark back (to the later of now and the change's start); restarting an ended routine jumps forward | Decided |
-| D26 | Routes you don't need at launch load as separate chunks; the service worker precaches every chunk, so they work offline | Decided |
+| D26 | Routes you don't need at launch load as separate chunks; the service worker precaches every chunk, so they work offline (each opened offline in `e2e/app.spec.ts`; pages whose data lives only on the server, such as Notifications, open and say they can't reach it) | Decided |
+| D27 | Changes left on a device after the server signs it out are sealed to the account's public key; only the server, for that account, opens them (§8) | Decided |

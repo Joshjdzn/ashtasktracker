@@ -39,6 +39,8 @@ export interface Me {
 
 export interface Bootstrap {
   me: Me;
+  /** your account's public key for sealing unsaved changes if the server signs this device out (shared/outbox-seal.ts) */
+  outboxKey: string;
   /** the logical date right now, in the person's current zone */
   today: string;
   serverTime: string;

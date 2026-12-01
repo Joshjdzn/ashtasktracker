@@ -27,7 +27,8 @@ export async function api<T>(path: string, opts: { method?: string; body?: Body;
     });
   } catch (err) {
     if ((err as Error).name === 'AbortError') throw err;
-    throw new ApiError(0, 'Couldn’t reach the server. Check your connection and try again. Nothing was saved.', {}, 'offline');
+    // "nothing was saved" only where something was being saved
+    throw new ApiError(0, `Couldn’t reach the server. Check your connection and try again.${method === 'GET' ? '' : ' Nothing was saved.'}`, {}, 'offline');
   }
   const text = await res.text();
   let data: unknown = null;

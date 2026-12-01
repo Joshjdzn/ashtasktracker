@@ -22,6 +22,7 @@ import type { Ref, Task, WorkingSet } from '../../../shared/tasks/model';
 import { api, ApiError } from '../api';
 import { type Data, type Entry, emptyData, find, fromLists, merge, project, toLists } from './local';
 import type { WindowCtx } from '../../../shared/recurrence/window';
+import { canSeal, sealEntries, type SealedBlob } from '../../../shared/outbox-seal';
 
 interface Stored extends Entry { seq: string }
 interface Saved { v: 1; cursor: string | null; epoch: string | null; fullAt: string | null; lists: ReturnType<typeof toLists> }
@@ -175,6 +176,8 @@ export class Store {
     this.loaded ??= this.load();
     await this.loaded;
     if (this.stopListening) return;
+    // changes sealed when the server signed this device out: opened (by the server, for this account only) and sent
+    void unsealRetained(this.userId).then(async (n) => { if (n) { await this.reload('outbox'); void this.request('flush'); this.onNotice({ kind: 'ok', message: `${n} change${n === 1 ? '' : 's'} made before you were signed out ${n === 1 ? 'is' : 'are'} being saved now.` }); } });
     // back online: whatever was in flight was probably lost with the old network; start again
     const onOnline = () => { this.backoff = 0; this.abort?.abort(); void this.sync(); };
     const onVisible = () => { if (document.visibilityState === 'visible') void this.sync(); };
@@ -282,6 +285,7 @@ export class Store {
   async clear(): Promise<void> {
     this.close();
     try { this.ls?.removeItem(`at.refused:${this.userId}`); } catch { /* fine */ }
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith(`at.sealed:${this.userId}:`)) localStorage.removeItem(k); } catch { /* fine */ }
     await this.removeEntries(await this.readOutbox());
     if (!this.idb) return;
     await del(`ws:${this.userId}`, this.idb);
@@ -502,6 +506,7 @@ export class Store {
 // when a different account signs in on this device.
 
 const opKey = /^(?:at\.)?op:(\d+):/;
+const sealedKey = /^at\.sealed:(\d+):/;
 
 async function deviceKeys(): Promise<{ ls: string[]; idb: string[]; store: UseStore | null }> {
   const ls: string[] = [];
@@ -522,6 +527,12 @@ export async function waitingByAccount(): Promise<Map<number, number>> {
   const { ls, idb } = await deviceKeys();
   const out = new Map<number, number>();
   const seen = new Set<string>();
+  // sealed ones: only their count is readable
+  for (const k of ls) {
+    const m = sealedKey.exec(k);
+    if (!m) continue;
+    try { out.set(Number(m[1]), (out.get(Number(m[1])) ?? 0) + Number((JSON.parse(localStorage.getItem(k) ?? '{}') as { n?: number }).n ?? 0)); } catch { /* unreadable: skip */ }
+  }
   for (const k of [...ls, ...idb]) {
     const m = opKey.exec(k);
     if (!m) continue;
@@ -548,13 +559,68 @@ export async function forgetCopy(userId: number): Promise<void> {
 export async function purgeOtherAccounts(keep: number): Promise<number> {
   const { ls, idb, store } = await deviceKeys();
   const other = (k: string) => {
-    const m = opKey.exec(k) ?? /^(?:ws|at\.refused):(\d+)$/.exec(k);
+    const m = opKey.exec(k) ?? sealedKey.exec(k) ?? /^(?:ws|at\.refused):(\d+)$/.exec(k);
     return m && Number(m[1]) !== keep;
   };
   const lsGone = ls.filter(other);
   const idbGone = idb.filter(other);
-  const ops = new Set([...lsGone, ...idbGone].filter((k) => opKey.test(k)).map((k) => k.replace(/^at\./, ''))).size;
+  const sealedCount = lsGone.filter((k) => sealedKey.test(k)).reduce((n, k) => { try { return n + Number((JSON.parse(localStorage.getItem(k) ?? '{}') as { n?: number }).n ?? 0); } catch { return n; } }, 0);
+  const ops = new Set([...lsGone, ...idbGone].filter((k) => opKey.test(k)).map((k) => k.replace(/^at\./, ''))).size + sealedCount;
   for (const k of lsGone) { try { localStorage.removeItem(k); } catch { /* fine */ } }
   if (store && idbGone.length) await delMany(idbGone, store).catch(() => undefined);
   return ops;
+}
+
+/**
+ * The server signed this device out: seal what it couldn't save to the
+ * account's public key (shared/outbox-seal.ts), so only the server, for that
+ * same account, can open it again. Returns how many were sealed. Where
+ * WebCrypto isn't available (an insecure address), they're left as they are.
+ */
+export async function sealRetained(userId: number, publicKey: string): Promise<number> {
+  if (!publicKey || !canSeal()) return 0;
+  const { ls, idb, store } = await deviceKeys();
+  const mine = (k: string) => { const m = opKey.exec(k); return !!m && Number(m[1]) === userId; };
+  const found = new Map<string, unknown>();
+  const lsKeys = ls.filter(mine), idbKeys = idb.filter(mine);
+  for (const k of lsKeys) { try { const v = localStorage.getItem(k); if (v) found.set(k.replace(/^at\./, ''), JSON.parse(v)); } catch { /* skip */ } }
+  if (store) for (const k of idbKeys) { const v = await get(k, store).catch(() => undefined); if (v !== undefined && !found.has(k)) found.set(k, v); }
+  if (!found.size) return 0;
+  const blob = await sealEntries(publicKey, [...found.values()]);
+  const key = `at.sealed:${userId}:${Date.now().toString(36)}`;
+  try { localStorage.setItem(key, JSON.stringify(blob)); } catch {
+    if (!store) return 0; // nowhere to keep the sealed copy: leave them as they are rather than lose them
+    await set(key, blob, store);
+  }
+  for (const k of lsKeys) { try { localStorage.removeItem(k); } catch { /* fine */ } }
+  if (store && idbKeys.length) await delMany(idbKeys, store).catch(() => undefined);
+  return found.size;
+}
+
+/** Signed back in as the same account: the server opens what was sealed, and it goes back in the outbox to be sent. */
+async function unsealRetained(userId: number): Promise<number> {
+  const { ls, idb, store } = await deviceKeys();
+  const keys = [...new Set([...ls, ...idb].filter((k) => { const m = sealedKey.exec(k); return !!m && Number(m[1]) === userId; }))];
+  if (!keys.length) return 0;
+  const blobs: { key: string; blob: SealedBlob }[] = [];
+  for (const k of keys) {
+    try {
+      const v = ls.includes(k) ? (JSON.parse(localStorage.getItem(k) ?? 'null') as SealedBlob | null) : store ? ((await get(k, store)) as SealedBlob | undefined) ?? null : null;
+      if (v) blobs.push({ key: k, blob: v });
+    } catch { /* skip */ }
+  }
+  let res: { entries: Stored[][]; failed: number };
+  try { res = await api<{ entries: Stored[][]; failed: number }>('/api/outbox/unseal', { body: { blobs: blobs.map((b) => b.blob) } }); } catch { return 0; } // offline: try next time
+  let n = 0;
+  for (const [i, b] of blobs.entries()) {
+    const list = res.entries[i] ?? [];
+    if (!list.length) continue; // couldn't be opened for this account: kept, untouched
+    for (const e of list) {
+      try { localStorage.setItem(`at.op:${userId}:${e.seq}`, JSON.stringify(e)); } catch { if (store) await set(`op:${userId}:${e.seq}`, e, store); }
+      n++;
+    }
+    try { localStorage.removeItem(b.key); } catch { /* fine */ }
+    if (store) await del(b.key, store).catch(() => undefined);
+  }
+  return n;
 }

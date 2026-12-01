@@ -79,3 +79,31 @@ test('is installable, and opens offline from this device’s copy', async ({ pag
   await context.setOffline(false);
   await expect(page.locator('.me-card .sync')).toHaveText('All saved');
 });
+
+test('pages that load separately open offline too, once the app has been opened online', async ({ page, context }) => {
+  await page.goto('/');
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await expect(page.locator('.me-card .sync')).toHaveText('All saved');
+
+  await context.setOffline(true);
+  // each is its own chunk (D26): opened fresh, offline, it comes from what the service worker kept
+  const pages: [string, string | RegExp][] = [
+    ['/overview', 'Overview'], ['/review', 'Your day'], ['/waiting', 'Waiting On'], ['/routines', 'Routines'],
+    ['/routines/new', 'New routine'], ['/communications', 'Communications'], ['/archive', 'Archive'],
+    ['/settings', 'Settings'], ['/whats-new', 'What’s new'], ['/focus', 'Focus'], ['/notifications', 'Notifications'],
+  ];
+  for (const [path, heading] of pages) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1, name: heading, exact: typeof heading === 'string' })).toBeVisible();
+    await expect(page.locator('.me-card .sync')).toContainText('Offline');
+  }
+  // the history comes from the server: offline it says so, plainly, rather than looking empty
+  await expect(page.getByText('Couldn’t reach the server')).toBeVisible();
+  // and moving between them inside the app works the same
+  await page.goto('/');
+  await page.goto('/routines');
+  await expect(page.getByRole('heading', { level: 1, name: 'Routines', exact: true })).toBeVisible();
+  await context.setOffline(false);
+});

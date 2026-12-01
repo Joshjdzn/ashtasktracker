@@ -9,7 +9,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import type { AuthStatus, Bootstrap } from '../../shared/api';
 import { api, ApiError, queryClient } from './api';
-import { forgetCopy, waitingByAccount } from './store/store';
+import { forgetCopy, sealRetained, waitingByAccount } from './store/store';
 import { AppShell } from './components/Shell';
 import { Button, Empty, ErrorState, Loading, ToastProvider } from './components/ui';
 import { ReauthProvider } from './reauth';
@@ -65,7 +65,8 @@ function Gate() {
     const prev = cachedBoot();
     keepBoot(null);
     void (async () => {
-      if (prev) await forgetCopy(prev.me.id);
+      // what this device couldn't save is sealed first (only the server, for this account, can open it), then the copy goes
+      if (prev) { await sealRetained(prev.me.id, prev.outboxKey ?? '').catch(() => 0); await forgetCopy(prev.me.id); }
       const n = [...(await waitingByAccount()).values()].reduce((a, b) => a + b, 0);
       setWaiting(n);
     })();
