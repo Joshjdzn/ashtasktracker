@@ -211,3 +211,23 @@ test('search forgives typos, and a filter can be saved as a view', async ({ page
   await expect(page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Errands' })).toBeVisible();
   await saved(page);
 });
+
+test('your views and your navigation follow you to another device', async ({ page, browser }) => {
+  await page.goto('/settings/navigation');
+  await page.getByRole('button', { name: 'Hide Areas' }).click();
+  await page.getByRole('button', { name: 'Move Archive up' }).click();
+  await saved(page);
+  const other = await browser.newContext({ storageState: 'test-results/state.json' });
+  const p2 = await other.newPage();
+  await p2.goto('/');
+  const nav = p2.getByRole('navigation', { name: 'Sections' }).first();
+  await expect(nav.getByRole('link', { name: 'Archive' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Areas' })).toHaveCount(0);
+  const order = (await nav.getByRole('link').allInnerTexts()).map((t) => t.split('\n')[0]!.trim());
+  expect(order.indexOf('Archive')).toBeLessThan(order.indexOf('People'));
+  // the view saved on this device is pinned there too
+  await expect(p2.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Errands' })).toBeVisible();
+  await other.close();
+  await page.getByRole('button', { name: 'Back to the original' }).click();
+  await saved(page);
+});

@@ -10,6 +10,8 @@ import { runOps } from '../server/ops/run';
 import { createSnapshot, exportTables } from '../server/backup/snapshot';
 import { restoreBackup } from '../server/backup/restore';
 import { call, signInFully, testApp } from './helpers';
+import { parseBulk } from '../shared/capture/bulk';
+import { fieldsFromCapture } from '../shared/capture/fields';
 
 let t: Awaited<ReturnType<typeof testApp>>;
 let cookie: string;
@@ -296,5 +298,72 @@ describe('backups include everything', () => {
     }
     expect(original.tasks!.length).toBeGreaterThan(50);
     expect(original.checklist_items!.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Phase 1 criteria, as written in docs/plan.md', () => {
+  it('#3: twelve pasted lines preview with their nesting, share "apply to all", save in one batch, undo in one step, and a replay adds nothing', async () => {
+    const pasted = `Moving week:
+- book the van
+- buy boxes #packing
+  - small ones for books
+  - wardrobe boxes
+- forward mail
+* change the address with the bank
+1. renters insurance by dec 12
+2. cancel the gym
+- return the old keys
+- clean the oven
+- final meter reading`;
+    const ctx = { today: '2026-12-01', now: '10:00', weekStart: 1, projects: [], areas: [], people: [] };
+    const { items } = parseBulk(pasted, '#move by sat', ctx);
+    expect(items).toHaveLength(12);
+    const title = (i: number | null) => (i === null ? null : items[i]!.parsed.title);
+    expect(items.map((it) => [it.parsed.title, title(it.parent)])).toEqual([
+      ['Moving week', null], ['Book the van', 'Moving week'], ['Buy boxes', 'Moving week'], ['Small ones for books', 'Buy boxes'], ['Wardrobe boxes', 'Buy boxes'],
+      ['Forward mail', 'Moving week'], ['Change the address with the bank', 'Moving week'], ['Renters insurance', 'Moving week'], ['Cancel the gym', 'Moving week'],
+      ['Return the old keys', 'Moving week'], ['Clean the oven', 'Moving week'], ['Final meter reading', 'Moving week'],
+    ]);
+    // apply to all: every line gets #move and Saturday's deadline, unless it says its own
+    expect(items.every((it) => it.parsed.tags.includes('move'))).toBe(true);
+    expect(items.find((it) => it.parsed.title === 'Renters insurance')!.parsed.deadline!.date).toBe('2026-12-12');
+    expect(items.find((it) => it.parsed.title === 'Clean the oven')!.parsed.deadline!.date).toBe('2026-12-05');
+
+    const keys = items.map(() => id());
+    const save = { id: id(), type: 'task.bulkCreate' as const, items: items.map((it, i) => ({ key: keys[i]!, parentKey: it.parent === null ? null : keys[it.parent]!, fields: fieldsFromCapture(it.parsed, { people: [] }) })) };
+    const count = async () => (await t.db.one<{ n: number }>(`SELECT count(*)::int8 AS n FROM tasks WHERE idempotency_key = ANY($1::uuid[]) AND deleted_at IS NULL`, [keys]))!.n;
+    const first = await call(t.app, { url: '/api/ops', body: { ops: [save] }, cookie });
+    expect((first.json.results as OpResult[])[0]!.ok).toBe(true);
+    expect(await count()).toBe(12);
+    // replayed as is, and resent under a new op id: still twelve
+    await call(t.app, { url: '/api/ops', body: { ops: [save] }, cookie });
+    await call(t.app, { url: '/api/ops', body: { ops: [{ ...save, id: id() }] }, cookie });
+    expect(await count()).toBe(12);
+    await one({ type: 'undo', batchId: save.id });
+    expect(await count()).toBe(0);
+  });
+
+  it('#6: an offline session (three new tasks, one finished, one edited) arrives exactly once, even sent twice', async () => {
+    const [a, b, c] = [id(), id(), id()];
+    const session = [
+      { id: id(), type: 'task.create', key: a, fields: { title: 'Buy a doormat' } },
+      { id: id(), type: 'task.create', key: b, fields: { title: 'Measure the windows' } },
+      { id: id(), type: 'task.create', key: c, fields: { title: 'Call the gas company' } },
+      { id: id(), type: 'task.update', ref: `k:${a}`, changes: { status: 'done' }, base: { status: 'inbox' } },
+      { id: id(), type: 'task.update', ref: `k:${b}`, changes: { title: 'Measure the windows for curtains' }, base: { title: 'Measure the windows' } },
+    ];
+    const history = async () => (await t.db.one<{ n: number }>(`SELECT count(*)::int8 AS n FROM activity_log WHERE batch_id = ANY($1::uuid[])`, [session.map((o) => o.id)]))!.n;
+    const r1 = await call(t.app, { url: '/api/ops', body: { ops: session }, cookie });
+    expect((r1.json.results as OpResult[]).every((r) => r.ok)).toBe(true);
+    const after = await history();
+    const r2 = await call(t.app, { url: '/api/ops', body: { ops: session }, cookie });
+    expect(r2.json.results).toEqual(r1.json.results);
+    expect(await history()).toBe(after);
+    const rows = await t.db.query<{ title: string; status: string }>(`SELECT title, status FROM tasks WHERE idempotency_key = ANY($1::uuid[]) ORDER BY title`, [[a, b, c]]);
+    expect(rows).toEqual([
+      { title: 'Buy a doormat', status: 'done' },
+      { title: 'Call the gas company', status: 'inbox' },
+      { title: 'Measure the windows for curtains', status: 'inbox' },
+    ]);
   });
 });

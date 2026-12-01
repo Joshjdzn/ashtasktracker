@@ -46,26 +46,45 @@ describe("Today's lanes", () => {
     doneYesterday: task({ title: 'Take out recycling', status: 'done', completedAt: '2026-11-30T20:00:00Z' }),
     deleted: task({ title: 'Deleted thing', scheduledDate: '2026-12-01', deletedAt: '2026-11-30T20:00:00Z' }),
     urgent: task({ title: 'Fix the leak', scheduledDate: '2026-12-01', priority: 'urgent' }),
+    waitingOnSam: task({ title: 'Get the spare key from Sam', scheduledDate: '2026-12-01', people: [{ personId: SAM, role: 'waiting_on' }] }),
+    askedByMom: task({ title: 'Look at Mom’s laptop', scheduledDate: '2026-12-01', people: [{ personId: MOM, role: 'requester' }] }),
+    optional: task({ title: 'Return library books', deadlineDate: '2026-12-01', necessity: 'optional' }),
+    high: task({ title: 'Order curtains', scheduledDate: '2026-12-01', priority: 'high' }),
+    low: task({ title: 'Sort old photos', scheduledDate: '2026-12-01', priority: 'low' }),
+    canceled: task({ title: 'Old plan', status: 'canceled', scheduledDate: '2026-12-01', completedAt: '2026-12-01T12:00:00Z' }),
+    tomorrowMorning: task({ title: 'Movers arrive', scheduledDate: '2026-12-02', scheduledTime: '08:00' }),
+    availableTomorrow: task({ title: 'Return the cable box', availableDate: '2026-12-02' }),
+    selfDoing: task({ title: 'Paint the hallway', scheduledDate: '2026-12-01', people: [{ personId: SELF, role: 'responsible' }] }),
   };
   const m = todayModel(Object.values(T), ctx);
   const titles = (xs: { task: Task }[]) => xs.map((x) => x.task.title);
 
-  it('puts each visible task in exactly one lane', () => {
+  it('puts each of 30 tasks in exactly one lane, or none', () => {
+    expect(Object.keys(T)).toHaveLength(30);
     expect(titles(m.now)).toEqual(['Submit the lease application', 'Dentist']);
-    expect(titles(m.must).sort()).toEqual(['Call the bank', 'Fix the leak', 'Pay the parking ticket', 'Return the Amazon package', 'Send Mom the recipe'].sort());
-    expect(titles(m.could).sort()).toEqual(['Gym', 'Measure the bedroom', 'Pick up dry cleaning'].sort());
-    expect(titles(m.waiting).sort()).toEqual(['Book the venue', 'Deposit back from the landlord']);
-    expect(titles(m.coming)).toEqual(['Cancel the old internet', 'Assemble the wardrobe']);
+    expect(titles(m.must).sort()).toEqual(['Call the bank', 'Fix the leak', 'Look at Mom’s laptop', 'Pay the parking ticket', 'Return the Amazon package', 'Send Mom the recipe'].sort());
+    expect(titles(m.could).sort()).toEqual(['Gym', 'Measure the bedroom', 'Order curtains', 'Paint the hallway', 'Pick up dry cleaning', 'Return library books', 'Sort old photos'].sort());
+    expect(titles(m.waiting).sort()).toEqual(['Book the venue', 'Deposit back from the landlord', 'Get the spare key from Sam']);
+    expect(titles(m.coming)).toEqual(['Movers arrive', 'Cancel the old internet', 'Assemble the wardrobe']);
     expect(m.done.map((t) => t.title)).toEqual(['Water the plants']);
     const all = [...m.now, ...m.must, ...m.could, ...m.waiting, ...m.coming].map((x) => x.task.id);
     expect(new Set(all).size).toBe(all.length);
   });
   it('hides what isn’t for today: not yet available, someday, far away, deleted', () => {
     const shown = new Set([...m.now, ...m.must, ...m.could, ...m.waiting, ...m.coming].map((x) => x.task.title));
-    for (const t of [T.notYet, T.someday, T.farAway, T.deleted, T.inbox]) expect(shown.has(t.title)).toBe(false);
+    const hidden = [T.notYet, T.someday, T.farAway, T.deleted, T.inbox, T.canceled, T.availableTomorrow, T.doneYesterday];
+    for (const t of hidden) expect(shown.has(t.title)).toBe(false);
+    // every task is accounted for: in one lane, done today, or deliberately not shown
+    expect(shown.size + m.done.length + hidden.length).toBe(30);
+  });
+  it('a task available from tomorrow is hidden from Today but listed in All tasks', () => {
+    const fctx = { ...ctx, areas: new Map(), projects: new Map(), people: new Map(), tasksById: new Map() };
+    expect(matchesQuery(T.availableTomorrow, parseQuery(''), fctx)).toBe(true);
+    expect(matchesQuery(T.availableTomorrow, parseQuery('is:later'), fctx)).toBe(true);
+    expect(matchesQuery(T.availableTomorrow, parseQuery('is:today'), fctx)).toBe(false);
   });
   it('counts overdue, must, waiting and the inbox', () => {
-    expect(m.counts).toEqual({ overdue: 1, must: 6, waiting: 2, inbox: 1, doneToday: 1 });
+    expect(m.counts).toEqual({ overdue: 1, must: 7, waiting: 3, inbox: 1, doneToday: 1 });
   });
   it('explains why each item is where it is', () => {
     const reason = (title: string) => [...m.now, ...m.must, ...m.could].find((x) => x.task.title === title)!.a.reason;
