@@ -1,7 +1,8 @@
 // Notifications on the server: planning what to tell you, and sending it.
 //
 // Planning (every minute, idempotent): from your tasks, routine occurrences,
-// follow-ups, the morning agenda, the evening review and escalations, work out
+// follow-ups, appointments and time blocks (Settings → Calendar), the morning
+// agenda, the evening review and escalations, work out
 // every notification wanted in the next 48 hours, insert the ones that don't
 // exist yet (by dedupe key), and cancel pending ones that are no longer wanted
 // (the task moved, was done, or its reminders changed). A routine group's
@@ -35,6 +36,7 @@ import { ctxOf, userTime, type UserTime } from '../routines/engine';
 import { loadDiscord, loadNotifySettings, saveDiscord, discordSealer, vapidKeys } from './settings';
 import { type FetchFn, sendPush, topicFor } from './webpush';
 import { sendDiscord } from './discord';
+import { DEFAULT_CALENDAR_PREFS, type CalendarPrefs } from '../../shared/calendar/model';
 
 export const HORIZON_MS = 48 * 3_600_000;
 const MAX_ATTEMPTS = 6;
@@ -97,6 +99,38 @@ export async function planUser(db: Db, userId: number, now: Date, s: NotifySetti
         key: `task:${t.id}:${r.anchor}:${r.offsetMin}:${fireAt.toISOString()}`, category: r.anchor === 'follow_up' ? 'follow_up' : 'reminder',
         priority: t.priority === 'urgent' || t.priority === 'high' ? 'high' : 'normal', title: t.title, body, link: `/?task=${t.id}`,
         subjectIds: [t.id], channels: channelsFor(s, r.anchor === 'follow_up' ? 'follow_up' : 'reminder'), fireAt, staleAfter: stale(fireAt),
+      });
+    }
+  }
+
+  // appointments (yours, and Google events a task is tied to or you marked) and time blocks: as set in Settings → Calendar
+  const calPrefs = { ...DEFAULT_CALENDAR_PREFS, ...((await db.one<{ value: Partial<CalendarPrefs> }>(`SELECT value FROM user_settings WHERE user_id = $1 AND key = 'calendar'`, [userId]))?.value ?? {}) };
+  const lead = calPrefs.appointmentReminderMin;
+  if (lead !== null) {
+    const appts = await db.query<{ id: number; title: string; location: string; start_at: string }>(
+      `SELECT e.id, e.title, e.location, e.start_at FROM events e JOIN calendars c ON c.id = e.calendar_id
+        WHERE e.user_id = $1 AND e.is_appointment AND NOT e.all_day AND e.deleted_at IS NULL AND e.status <> 'cancelled' AND c.deleted_at IS NULL
+          AND e.start_at BETWEEN $2 AND $3`, [userId, from.toISOString(), new Date(to.getTime() + lead * 60_000).toISOString()]);
+    for (const e of appts) {
+      const start = new Date(e.start_at), fireAt = new Date(start.getTime() - lead * 60_000);
+      want({
+        key: `appt:${e.id}:${lead}:${start.toISOString()}`, category: 'reminder', priority: 'normal', title: e.title,
+        body: `${lead ? `At ${clockText(start, u.zone)}` : 'Now'}${e.location ? ` · ${e.location}` : ''}`, link: `/calendar?view=day&date=${civilOf(start, u.zone).date}`,
+        subjectIds: [], channels: channelsFor(s, 'reminder'), fireAt, staleAfter: new Date(Math.max(start.getTime(), stale(fireAt).getTime())),
+      });
+    }
+  }
+  if (calPrefs.blockReminders) {
+    const blocks = await db.query<{ id: number; task_id: number; title: string; start_at: string; end_at: string }>(
+      `SELECT b.id, b.task_id, t.title, b.start_at, b.end_at FROM time_blocks b JOIN tasks t ON t.id = b.task_id
+        WHERE b.user_id = $1 AND b.deleted_at IS NULL AND b.done_at IS NULL AND t.deleted_at IS NULL AND t.completed_at IS NULL AND b.start_at BETWEEN $2 AND $3`,
+      [userId, from.toISOString(), to.toISOString()]);
+    for (const b of blocks) {
+      const start = new Date(b.start_at), end = new Date(b.end_at);
+      want({
+        key: `block:${b.id}:${start.toISOString()}`, category: 'reminder', priority: 'normal', title: b.title,
+        body: `Time set aside: ${clockText(start, u.zone)} – ${clockText(end, u.zone)}`, link: `/?task=${b.task_id}`,
+        subjectIds: [Number(b.task_id)], channels: channelsFor(s, 'reminder'), fireAt: start, staleAfter: end,
       });
     }
   }
@@ -256,6 +290,13 @@ async function agendaText(db: Db, userId: number, today: string, u: UserTime): P
   if (n(c?.due)) parts.push(`${n(c?.due)} due today`);
   if (n(c?.waiting)) parts.push(`${n(c?.waiting)} to follow up`);
   if (first) parts.push(`first: ${first.title}${first.label ? ` (${first.label.toLowerCase()})` : ''} at ${clockText(new Date(first.at), u.zone)}`);
+  // your appointments today (Phase 6)
+  const dayStart = resolve(today, '00:00', u.zone), dayEnd = resolve(addDays(today, 1), '00:00', u.zone);
+  const appts = await db.query<{ title: string; start_at: string }>(
+    `SELECT e.title, e.start_at FROM events e JOIN calendars c ON c.id = e.calendar_id
+      WHERE e.user_id = $1 AND e.is_appointment AND NOT e.all_day AND e.deleted_at IS NULL AND e.status <> 'cancelled' AND c.deleted_at IS NULL
+        AND e.start_at >= $2 AND e.start_at < $3 ORDER BY e.start_at`, [userId, dayStart.toISOString(), dayEnd.toISOString()]);
+  if (appts.length) parts.push(`${appts.length === 1 ? 'an appointment' : `${appts.length} appointments`}: ${appts[0]!.title} at ${clockText(new Date(appts[0]!.start_at), u.zone)}${appts.length > 1 ? ' first' : ''}`);
   return parts.join(' · ');
 }
 

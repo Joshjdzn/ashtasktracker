@@ -14,6 +14,7 @@ import { TERMINAL, type Ref, type Task } from '../../../shared/tasks/model';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
+import { TomorrowCalendar } from '../components/DayCalendar';
 import { occState, useAgenda } from '../store/routines';
 import { liveTasks, peopleList } from '../store/select';
 import { DatePanel } from '../components/DatePanel';
@@ -134,6 +135,8 @@ export function ReviewPage() {
           {owed.length === 0 ? <p className="muted">Nothing owed to anyone.</p> : <Rows tasks={owed.slice(0, 8)} day={day} />}
           {owed.length > 8 && <Link className="link small" to="/communications">All {owed.length}</Link>}
         </Panel>
+
+        <TomorrowCalendar />
 
         <Panel title="Tomorrow’s priorities" sub="Pick up to three. They’ll be at the top of Today tomorrow.">
           <ul className="review-list stars">

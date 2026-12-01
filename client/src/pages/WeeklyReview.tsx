@@ -14,6 +14,7 @@ import { type Ref, type Task, TERMINAL } from '../../../shared/tasks/model';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
+import { WeekCalendar, useWeekCount } from '../components/DayCalendar';
 import { areaList, projectList, routineList, storedTasks } from '../store/select';
 import { Rows } from '../components/Lists';
 import { CommitmentRows } from '../components/Commitments';
@@ -36,7 +37,8 @@ export function WeeklyReviewPage() {
   const w = useMemo(() => weeklyReview({ tasks: allTasks, projects: projectList(data), areas: areaList(data), routines: routineList(data) },
     { today: day.today, zone: day.tz, rollover: day.rollover, weekStart: day.weekStart, selfId: day.selfId, health: data.settings.projectHealth }), [allTasks, data, day]);
   const saved = data.reviews.get(`weekly:${w.period}`);
-  const steps = STEPS.filter((s) => hasContent(w, s, asked.length));
+  const calendar = useWeekCount(w.next.from);
+  const steps = STEPS.filter((s) => hasContent(w, s, asked.length, calendar));
   const [step, setStep] = useState<Step | null>(null);
   // where you were (on this device or another), else the first step with something in it
   const current: Step = step ?? (saved && !saved.completedAt && steps.includes(saved.step as Step) ? saved.step as Step : steps[0]!);
@@ -110,6 +112,7 @@ function StepBody({ step, w }: { step: Step; w: ReturnType<typeof weeklyReview> 
         {w.carried.length > 0 && <div className="stack s2"><h3 className="block-title">Planned for an earlier day</h3><p className="muted small">Still there because nothing moves unless you move it. Pick a day, someday, or cancel.</p><Rows tasks={w.carried} day={day} /></div>}
       </div>
     );
+    case 'calendar': return <WeekCalendar from={w.next.from} />;
     case 'deadlines': return <div className="stack s3"><p className="muted">From {dayInline(w.next.from, day.today)} to {dayInline(w.next.to, day.today)}.</p><Rows tasks={w.deadlines} day={day} /></div>;
     case 'projects': return (
       <ul className="review-projects">

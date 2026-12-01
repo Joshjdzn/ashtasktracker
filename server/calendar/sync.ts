@@ -27,6 +27,12 @@ import { writeWithHistory } from '../activity/undo';
 import type { OpCtx } from '../ops/handlers';
 import { type GCalendar, type GEvent, GoogleClient, GoogleError, loadAccount } from './google';
 import { propagateEvent, softDelete } from './propagate';
+import { loadEvents, loadLinks } from './load';
+import { loadTasks } from '../tasks/load';
+import { decide } from '../../shared/calendar/links';
+import { civilOf, resolve } from '../../shared/time/zone';
+import { parts } from '../../shared/time/civil';
+import { loadNotifySettings } from '../notify/settings';
 import { pushBlocks } from './push';
 
 export interface SyncDeps { db: Db; config: Config; seal: Sealer; fetch: typeof fetch; now: () => Date }
@@ -324,8 +330,43 @@ async function followChanges(c: Ctx) {
         if (moved.length) target = twin.id;
       }
     }
-    await propagateEvent(c.ops, target);
+    const touched = await propagateEvent(c.ops, target);
+    await noticeChange(c, target, touched.tasks);
   }
+}
+
+/**
+ * An appointment changed in Google and tasks are tied to it: one notice (through your notifications, as a reminder)
+ * saying what moved with it and what's waiting for you to decide. Once per change: the key is the appointment's
+ * new time (or "cancelled"), so a re-run or another sync never sends it twice.
+ */
+async function noticeChange(c: Ctx, eventId: number, moved: number[]) {
+  const [ev] = await loadEvents(c.d.db, c.userId, 'id = $2', [eventId]);
+  if (!ev || !ev.isAppointment) return;
+  const zone = (await c.d.db.one<{ tz: string }>(`SELECT current_tz AS tz FROM users WHERE id = $1`, [c.userId]))!.tz;
+  const links = await loadLinks(c.d.db, c.userId, 'l.event_id = $2 AND l.deleted_at IS NULL', [eventId]);
+  const asks: string[] = [];
+  for (const l of links) {
+    const [t] = await loadTasks(c.d.db, c.userId, 'id = $2', [l.taskId]);
+    if (!t) continue;
+    const d = decide(l, t, ev, zone);
+    if ((d.kind === 'move' && !d.auto) || (d.kind === 'cancelled' && d.action === 'ask')) asks.push(t.title);
+  }
+  const movedTitles = moved.length ? (await loadTasks(c.d.db, c.userId, 'id = ANY($2::bigint[])', [moved])).map((t) => t.title) : [];
+  if (!asks.length && !movedTitles.length) return;
+  const gone = ev.status === 'cancelled' || !!ev.deletedAt;
+  const when = ev.allDay ? `${ev.startDate}` : ev.startAt!;
+  const at = ev.allDay ? civilOf(resolve(ev.startDate!, '12:00', zone), zone) : civilOf(new Date(ev.startAt!), zone);
+  const { y, m, d } = parts(at.date);
+  const dayText = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const whenText = ev.allDay ? `to ${dayText}` : `to ${dayText}, ${new Date(ev.startAt!).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }).replace(':00', '')}`;
+  const body = [movedTitles.length ? `Moved with it: ${movedTitles.join(', ')}.` : '', asks.length ? `Yours to decide: ${asks.join(', ')}.` : ''].filter(Boolean).join(' ');
+  const s = await loadNotifySettings(c.d.db, c.userId);
+  await c.d.db.query(
+    `INSERT INTO notifications (user_id, dedupe_key, category, planned, priority, title, body, link, subject_ids, channels, fire_at)
+     VALUES ($1, $2, 'reminder', false, 'normal', $3, $4, $5, '{}', $6, $7) ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
+    [c.userId, `apptchange:${eventId}:${gone ? 'cancelled' : when}`, (gone ? `${ev.title} was cancelled` : `${ev.title} moved ${whenText}`).slice(0, 300), body.slice(0, 2000),
+      `/calendar?view=day&date=${at.date}`, s.channels.reminder, c.d.now().toISOString()]);
 }
 
 /** Sync one account: its calendar list now and then, each chosen calendar when due (or pushed), series further ahead, your blocks out. */

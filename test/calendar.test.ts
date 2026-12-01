@@ -10,6 +10,9 @@ import type { CalEvent, TaskLink, TimeBlock } from '../shared/calendar/model';
 import { runOps } from '../server/ops/run';
 import { loadTasks } from '../server/tasks/load';
 import { loadBlocks, loadEvents, loadLinks } from '../server/calendar/load';
+import { planUser } from '../server/notify/engine';
+import { loadNotifySettings } from '../server/notify/settings';
+import { userTime } from '../server/routines/engine';
 import { Clock, call, signInFully, testApp } from './helpers';
 
 type OpIn = z.input<typeof OpSchema>;
@@ -196,5 +199,43 @@ describe('settings, sync and privacy', () => {
     expect(await refused({ type: 'block.delete', ref: myBlock.id }, other)).toMatch(/That time block/);
     expect(await refused({ type: 'calendar.update', ref: mine.calendarId, changes: { shown: false } }, other)).toMatch(/That calendar/);
     expect((await loadEvents(t.db, other)).length).toBe(0);
+  });
+});
+
+describe('reminders, through your notifications', () => {
+  const pending = (prefix: string) => t.db.query<{ dedupe_key: string; fire_at: string; title: string; body: string; subject_ids: number[]; state: string }>(
+    `SELECT dedupe_key, fire_at, title, body, subject_ids, state FROM notifications WHERE user_id = $1 AND dedupe_key LIKE $2 ORDER BY fire_at`, [userId, `${prefix}%`]);
+  const plan = async () => planUser(t.db, userId, clock.now(), await loadNotifySettings(t.db, userId), await userTime(t.db, userId));
+  const prefs = (value: Record<string, unknown>) => run({ type: 'setting.set', setting: { key: 'calendar', value: { hidden: [], appointmentReminderMin: 30, blockReminders: false, ...value } as never } });
+
+  it('before each appointment as you set it (moved or cancelled, the reminder follows), and when a time block starts if you ask', async () => {
+    await prefs({ appointmentReminderMin: 30 });
+    const physio = await appointment('Physio', '2027-03-09T14:00:00Z', '2027-03-09T15:00:00Z'); // tomorrow 9 AM
+    await run({ type: 'event.update', ref: physio.id, changes: { location: 'Bridge St clinic' }, base: {} });
+    await plan();
+    const [a] = (await pending(`appt:${String(physio.id)}:`)).filter((n) => n.state === 'pending');
+    expect(a).toMatchObject({ title: 'Physio', body: 'At 9 AM · Bridge St clinic' });
+    expect(Date.parse(a!.fire_at)).toBe(Date.parse('2027-03-09T13:30:00Z'));
+    // once, however often the planner runs
+    await plan();
+    expect((await pending(`appt:${String(physio.id)}:`)).length).toBe(1);
+    // an hour before instead: the old one is cancelled, the new one planned
+    await prefs({ appointmentReminderMin: 60 });
+    await plan();
+    expect((await pending(`appt:${String(physio.id)}:`)).map((n) => [n.dedupe_key.split(':')[2], n.state])).toEqual([['60', 'pending'], ['30', 'canceled']]);
+    // cancelled: nothing left to send
+    await run({ type: 'event.delete', ref: physio.id });
+    await plan();
+    expect((await pending(`appt:${String(physio.id)}:`)).every((n) => n.state === 'canceled')).toBe(true);
+
+    // time blocks: off unless you ask; then at the block's start, and only while the task is open
+    const write = await task('Write the grant application', { status: 'open' });
+    await run({ type: 'block.create', key: randomUUID(), taskRef: write.id, fields: { startAt: '2027-03-09T18:00:00Z', endAt: '2027-03-09T19:30:00Z' } });
+    await plan();
+    expect(await pending('block:')).toEqual([]);
+    await prefs({ blockReminders: true });
+    await plan();
+    const b = (await pending('block:')).find((n) => n.title === 'Write the grant application');
+    expect(b).toMatchObject({ body: 'Time set aside: 1 PM – 2:30 PM', subject_ids: [Number(write.id)], state: 'pending' });
   });
 });

@@ -9,7 +9,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowDown, ArrowUp, CalendarClock, Check, EyeOff, Flag, Hourglass, LayoutDashboard, MessagesSquare, Plus, Repeat, RotateCcw, Sparkles, Target, Zap,
+  ArrowDown, ArrowUp, CalendarClock, CalendarDays, Check, EyeOff, Flag, Hourglass, LayoutDashboard, MessagesSquare, Plus, Repeat, RotateCcw, Sparkles, Target, Zap,
 } from 'lucide-react';
 import { addDays } from '../../../shared/time/civil';
 import { waitingModel } from '../../../shared/tasks/commitments';
@@ -18,6 +18,8 @@ import { CHANNEL_LABEL, DEFAULT_OVERVIEW, OVERVIEW_WIDGETS, TERMINAL, type Chann
 import { useActions } from '../store/actions';
 import { canon } from '../store/local';
 import { useData, useDay } from '../store/react';
+import { civilOf } from '../../../shared/time/zone';
+import { WeekLoadWidget } from '../components/DayCalendar';
 import { CLOSED, groupOf, occState, sessionsOf, useAgenda } from '../store/routines';
 import { activeProjects, areaList, liveTasks, tasksByProject } from '../store/select';
 import { areaReviewDue, progressOf, projectFlags } from '../../../shared/tasks/projects';
@@ -32,7 +34,7 @@ import { focusPath } from './Focus';
 type WidgetId = (typeof OVERVIEW_WIDGETS)[number];
 const TITLES: Record<WidgetId, string> = {
   capture: 'Quick capture', attention: 'Needs you now', due: 'Due today and overdue', routines: 'Today’s routines', comms: 'Communications',
-  waiting: 'Waiting on others', upcoming: 'Coming up', deadlines: 'Important deadlines', projects: 'Active projects', goals: 'This week’s goals', wins: 'Recently done',
+  waiting: 'Waiting on others', upcoming: 'Coming up', calendar: 'This week’s time', deadlines: 'Important deadlines', projects: 'Active projects', goals: 'This week’s goals', wins: 'Recently done',
 };
 const WIDE: ReadonlySet<WidgetId> = new Set(['capture']);
 
@@ -107,6 +109,7 @@ function Widget({ id }: { id: WidgetId }) {
     case 'comms': return <CommsWidget />;
     case 'waiting': return <WaitingWidget />;
     case 'upcoming': return <UpcomingWidget />;
+    case 'calendar': return <><Head icon={<CalendarDays />} title={TITLES.calendar} to="/calendar" link="Calendar" /><WeekLoadWidget /></>;
     case 'deadlines': return <DeadlinesWidget />;
     case 'projects': return <ProjectsWidget />;
     case 'goals': return <GoalsWidget />;
@@ -234,17 +237,24 @@ function UpcomingWidget() {
   const day = useDay();
   const end = addDays(day.today, 7);
   const items = useMemo(() => {
-    const out: { date: string; time: string | null; label: string; t: Task }[] = [];
+    const out: { date: string; time: string | null; label: string; t: { id: Task['id'] | string; title: string } }[] = [];
+    // your appointments (made here, or Google events you tied a task to or marked)
+    const shown = new Set([...data.calendars.values()].filter((c) => !c.deletedAt && c.shown).map((c) => String(c.id)));
+    for (const e of data.events.values()) {
+      if (!e.isAppointment || e.deletedAt || e.status === 'cancelled' || !shown.has(String(e.calendarId))) continue;
+      const at = e.allDay ? { date: e.startDate!, time: null } : civilOf(new Date(e.startAt!), day.tz);
+      if (at.date > day.today && at.date <= end) out.push({ date: at.date, time: at.time, label: 'Appointment', t: { id: `ev:${String(e.id)}`, title: e.title } });
+    }
     for (const t of liveTasks(data)) {
       if (TERMINAL.has(t.status)) continue;
-      if (t.scheduledDate && t.scheduledTime && t.scheduledDate > day.today && t.scheduledDate <= end) out.push({ date: t.scheduledDate, time: t.scheduledTime, label: 'Appointment', t });
+      if (t.scheduledDate && t.scheduledTime && t.scheduledDate > day.today && t.scheduledDate <= end) out.push({ date: t.scheduledDate, time: t.scheduledTime, label: 'At a time', t });
       const promise = t.people.find((p) => p.role === 'promised_to' || p.role === 'requester');
       if (promise && t.deadlineDate && t.deadlineDate > day.today && t.deadlineDate <= end) out.push({ date: t.deadlineDate, time: t.deadlineTime, label: promise.role === 'promised_to' ? 'Promised' : 'Asked of you', t });
       if (t.followUpDate && t.followUpDate > day.today && t.followUpDate <= end) out.push({ date: t.followUpDate, time: null, label: 'Follow up', t });
       if (t.expectedBy && t.expectedBy > day.today && t.expectedBy <= end) out.push({ date: t.expectedBy, time: null, label: 'Expected', t });
     }
     return out.sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '99').localeCompare(b.time ?? '99')).slice(0, 8);
-  }, [data, day.today, end]);
+  }, [data, day.today, day.tz, end]);
   return (
     <>
       <Head icon={<CalendarClock />} title={TITLES.upcoming} to="/upcoming" link="Upcoming" />
@@ -253,7 +263,6 @@ function UpcomingWidget() {
           {items.map((x, i) => <li key={`${String(x.t.id)}${i}`}><span className="when">{whenLabel(x.date, x.time, day.today)}</span><span className="what">{x.t.title}</span><span className="mchip plain">{x.label}</span></li>)}
         </ul>
       )}
-      <p className="dim small">Calendar events join this when Google Calendar is connected (Phase 6).</p>
     </>
   );
 }

@@ -273,7 +273,7 @@ export const NAV_ITEMS = ['overview', 'today', 'inbox', 'upcoming', 'calendar', 
 export const DEFAULT_NAV: NavPrefs = { order: [...NAV_ITEMS], hidden: [], tabs: ['today', 'inbox', 'upcoming', 'routines'] };
 
 /** Overview: which widgets, in what order (ids from OVERVIEW_WIDGETS). */
-export const OVERVIEW_WIDGETS = ['capture', 'attention', 'due', 'routines', 'comms', 'waiting', 'upcoming', 'deadlines', 'projects', 'goals', 'wins'] as const;
+export const OVERVIEW_WIDGETS = ['capture', 'attention', 'due', 'routines', 'comms', 'waiting', 'upcoming', 'calendar', 'deadlines', 'projects', 'goals', 'wins'] as const;
 export type OverviewWidget = (typeof OVERVIEW_WIDGETS)[number];
 export interface OverviewPrefs { order: OverviewWidget[]; hidden: OverviewWidget[] }
 export const DEFAULT_OVERVIEW: OverviewPrefs = { order: [...OVERVIEW_WIDGETS], hidden: [] };

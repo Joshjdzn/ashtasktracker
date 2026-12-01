@@ -3,7 +3,7 @@
 // here ("overdue 2 days", "deadline in 3 h", "a promise"). Adding from here
 // puts it on today.
 
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { addDays, weekStartOf } from '../../../shared/time/civil';
 import { Link } from 'react-router-dom';
 import { CalendarCheck, CalendarCheck2, ChevronDown, Crosshair, Inbox, Moon, Star, Sun } from 'lucide-react';
@@ -23,6 +23,9 @@ import { Empty, PageHead } from '../components/ui';
 import { clock, longDate } from '../format';
 import { OccRow, SessionCard } from '../components/Occurrences';
 import { CLOSED, groupOf, type Occ, occState, sessionRank, sessionsOf, useAgenda } from '../store/routines';
+
+// today's appointments, blocks, capacity and preparation (Phase 6): loaded on its own, after the page
+const TodayCalendar = lazy(() => import('../components/DayCalendar').then((m) => ({ default: m.TodayCalendar })));
 
 export function TodayPage() {
   const { me } = useBoot();
@@ -89,6 +92,7 @@ export function TodayPage() {
             <Rows tasks={m.now.map((i) => i.task)} day={day} opts={{ hideDate: true }} reasons={reasons(m.now)} />
           </Lane>
         )}
+        <Suspense fallback={null}><TodayCalendar /></Suspense>
         <TodayRoutines />
         <div id="lane-must">
           {m.must.length > 0 && (

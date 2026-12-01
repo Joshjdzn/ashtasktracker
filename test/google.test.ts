@@ -282,6 +282,12 @@ describe('appointments changed in Google, and the tasks tied to them', () => {
     expect(qs.map((q) => [q.link.id, q.why, q.changes?.deadlineDate])).toEqual([[lm.id, 'moved', '2027-03-17']]);
     // what moved them is in your history, as the calendar's doing
     expect(await count(`activity_log WHERE entity = 'task' AND entity_id = $1 AND actor = 'sync'`, [String(hallway.id)])).toBe(1);
+    // and you're told once, through your notifications: what moved with it, and what's yours to decide
+    const told = await t.db.query<{ title: string; body: string; category: string; link: string }>(`SELECT title, body, category, link FROM notifications WHERE dedupe_key LIKE 'apptchange:%'`);
+    expect(told).toEqual([{ title: 'Wardrobe delivery moved to Fri, Mar 19, 10 AM', category: 'reminder', link: '/calendar?view=day&date=2027-03-19',
+      body: expect.stringMatching(/^Moved with it: (Clear the hallway, Check the wardrobe for damage|Check the wardrobe for damage, Clear the hallway)\. Yours to decide: Measure the doorway\.$/) }]);
+    await sync();
+    expect(await count(`notifications WHERE dedupe_key LIKE 'apptchange:%'`)).toBe(1);
   });
 
   it('an appointment cancelled in Google: you’re asked about the tasks set to ask, a finished prep task is left alone, and one set to cancel is cancelled', async () => {
