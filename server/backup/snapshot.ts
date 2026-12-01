@@ -71,14 +71,22 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'reviews', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   // the attachment rows; their content stays in blobs, which outlive any backup that names them (§13)
   { name: 'attachments', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  // calendars and the events in them (Google's mirrored, with your appointments), the tasks tied to them, and time
+  // blocks; a restore clears each calendar's sync token, so the next sync checks everything against Google (§11)
+  { name: 'calendars', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'events', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
+  { name: 'task_event_links', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
+  { name: 'time_blocks', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
 ];
 
 // notifications and deliveries are a log the planner remakes; push subscriptions belong to a device's browser (it subscribes again)
 // blobs: attachment content, stored once by its SHA-256 and kept while any snapshot names it (a snapshot holds the
 // rows, not the bytes, so it stays small); it goes off-site on its own (server/backup/blobs.ts)
 // backup_ops, offsite_snapshots, offsite_files and offsite_cleanup_runs: bookkeeping about the backups themselves (R33)
+// calendar_accounts hold sealed Google tokens (reconnecting finds the calendars again by email); oauth_states are
+// sign-ins in progress; event_series is how far each series has been fetched (fetched again after a restore)
 export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups', 'notifications', 'deliveries', 'push_subscriptions', 'blobs',
-  'backup_ops', 'offsite_snapshots', 'offsite_files', 'offsite_cleanup_runs'];
+  'backup_ops', 'offsite_snapshots', 'offsite_files', 'offsite_cleanup_runs', 'calendar_accounts', 'oauth_states', 'event_series'];
 
 /** The attachment content (SHA-256) a snapshot's rows name. */
 export const blobRefsOf = (tables: Record<string, Row[]>): string[] =>

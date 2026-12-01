@@ -112,6 +112,11 @@ async function restore(db: Db, config: Config, file: Buffer, actorUserId: number
     }
     // every device reloads from scratch: what changed underneath them can't come as a delta
     await t.query(`UPDATE users SET sync_epoch = gen_random_uuid() WHERE id = ANY($1::bigint[])`, [ids]);
+    // calendars: the sync tokens and push channels in the backup are stale; the next sync checks everything against
+    // Google by each event's id, so nothing is duplicated and every link keeps its event (ARCHITECTURE.md §11)
+    await t.query(`UPDATE calendars SET sync_token = NULL, dirty_at = now(), watch_channel_id = NULL, watch_token_hash = NULL, watch_resource_id = NULL, watch_expires_at = NULL
+                    WHERE user_id = ANY($1::bigint[])`, [ids]);
+    await t.query(`DELETE FROM event_series WHERE calendar_id IN (SELECT id FROM calendars WHERE user_id = ANY($1::bigint[]))`, [ids]);
     await t.query(`SELECT set_config('ash.restoring', 'off', true)`);
     await record(t, {
       userId: actorUserId, actor: actorUserId ? 'me' : 'system', batchId: newBatch(), entity: 'backup', entityId: safety.id,
