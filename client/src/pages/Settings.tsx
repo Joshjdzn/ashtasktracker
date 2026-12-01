@@ -4,13 +4,13 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArchiveRestore, ArrowDown, ArrowUp, Clock3, Eye, EyeOff, PanelsTopLeft, Smartphone, Copy, DatabaseBackup, Download, KeyRound, LaptopMinimal, LogOut, Pin, PinOff, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { ArchiveRestore, ArrowDown, ArrowUp, Clock3, HardDrive, RefreshCw, Eye, EyeOff, PanelsTopLeft, Smartphone, Copy, DatabaseBackup, Download, KeyRound, LaptopMinimal, LogOut, Pin, PinOff, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
 import { api, ApiError, useSave } from '../api';
 import { NAV_META, useBoot } from '../components/Shell';
 import { DEFAULT_NAV, NAV_ITEMS, type NavPrefs } from '../../../shared/tasks/model';
 import { useActions } from '../store/actions';
-import { useData } from '../store/react';
+import { useData, useStore, useSyncState } from '../store/react';
 import { Button, Dialog, Empty, ErrorState, Field, FormError, Loading, PageHead, Panel, fieldProps, useFieldId, useToast } from '../components/ui';
 import { ago, bytes, deviceName, stamp } from '../format';
 import { useReauth } from '../reauth';
@@ -20,7 +20,8 @@ const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = 
   { to: 'profile', title: 'Profile & time', sub: 'Name, time zones, when your day starts', icon: <Clock3 aria-hidden /> },
   { to: 'navigation', title: 'Navigation', sub: 'Your sections, their order, the phone tabs', icon: <PanelsTopLeft aria-hidden /> },
   { to: 'security', title: 'Security', sub: 'Password, two-step sign-in, recovery codes', icon: <ShieldCheck aria-hidden /> },
-  { to: 'devices', title: 'Devices', sub: 'Where you’re signed in', icon: <LaptopMinimal aria-hidden /> },
+  { to: 'devices', title: 'Devices', sub: 'Where you’re signed in, and for how long', icon: <LaptopMinimal aria-hidden /> },
+  { to: 'this-device', title: 'This device', sub: 'Its copy of your tasks, storage, changes waiting', icon: <HardDrive aria-hidden /> },
   { to: 'tokens', title: 'API tokens', sub: 'For Shortcuts and other tools', icon: <KeyRound aria-hidden /> },
   { to: 'backups', title: 'Backups', sub: 'Encrypted copies, off-site status, restore', icon: <DatabaseBackup aria-hidden /> },
 ];
@@ -32,7 +33,8 @@ export function SettingsPage() {
       <Route path="profile" element={<Section title="Profile & time"><ProfileSettings /></Section>} />
       <Route path="navigation" element={<Section title="Navigation"><NavigationSettings /></Section>} />
       <Route path="security" element={<Section title="Security"><SecuritySettings /></Section>} />
-      <Route path="devices" element={<Section title="Devices"><DeviceSettings /></Section>} />
+      <Route path="devices" element={<Section title="Devices"><TrustedDays /><DeviceSettings /></Section>} />
+      <Route path="this-device" element={<Section title="This device"><ThisDevice /></Section>} />
       <Route path="tokens" element={<Section title="API tokens"><TokenSettings /></Section>} />
       <Route path="backups" element={<Section title="Backups"><BackupSettings /></Section>} />
       <Route path="*" element={<Navigate to="/settings" replace />} />
@@ -257,6 +259,77 @@ function DeviceSettings() {
         ))}
       </ul>
     </Panel>
+  );
+}
+
+// How long a trusted device stays signed in: 90 days (default) or a year.
+function TrustedDays() {
+  const { me } = useBoot();
+  const reauth = useReauth();
+  const toast = useToast();
+  const set = useSave((days: number) => reauth(() => api<{ me: Me }>('/api/me/trusted-days', { method: 'PUT', body: { days } })), {
+    onSuccess: (_r, days) => toast({ kind: 'ok', message: days === 365 ? 'Trusted devices now stay signed in for a year after their last use.' : 'Trusted devices now stay signed in for 90 days after their last use.' }),
+  });
+  return (
+    <Panel title="Keep trusted devices signed in" sub="A device where you chose “Keep me signed in” stays signed in this long after you last used it. Any other sign-in ends after 12 hours idle.">
+      <div className="seg" role="radiogroup" aria-label="How long">
+        {[90, 365].map((d) => (
+          <button key={d} role="radio" aria-checked={me.trustedDays === d} className={me.trustedDays === d ? 'on' : ''} disabled={set.isPending}
+            onClick={() => { if (d !== me.trustedDays) set.mutate(d); }}>{d === 90 ? '90 days (recommended)' : '1 year'}</button>
+        ))}
+      </div>
+      <p className="dim small" style={{ marginTop: 10 }}>Choosing a year asks for a code first. Going back to 90 days applies to every trusted device at once.</p>
+      <FormError error={set.error} />
+    </Panel>
+  );
+}
+
+// What this device keeps, and anything at risk on it.
+function ThisDevice() {
+  const store = useStore();
+  const s = useSyncState();
+  const { me } = useBoot();
+  const est = useQuery({
+    queryKey: ['storage-estimate'],
+    queryFn: async () => ({
+      usage: (await navigator.storage?.estimate?.())?.usage ?? null,
+      quota: (await navigator.storage?.estimate?.())?.quota ?? null,
+      persisted: (await navigator.storage?.persisted?.()) ?? null,
+    }),
+    staleTime: 10_000,
+  });
+  return (
+    <>
+      <Panel title="Saving" sub="Every change is kept on this device the moment you make it, then sent to the server. Nothing counts as saved until the server confirms it.">
+        <div className="kv">
+          <span>Changes waiting to be saved</span><b className="tnum">{s.pending}{s.oldestPending ? ` · oldest ${ago(s.oldestPending)}` : ''}</b>
+          <span>Last time in step with the server</span><b>{s.lastSyncAt ? stamp(s.lastSyncAt, me.currentTz) : 'Not yet'}</b>
+          <span>Status</span><b>{s.held ? 'Waiting for you (see the note at the top)' : s.offline ? 'Can’t reach the server; will keep trying' : s.pending ? 'Saving' : 'All saved'}</b>
+        </div>
+        {s.unsaved > 0 && <p className="note bad" style={{ marginTop: 12 }}>{s.unsaved} change{s.unsaved === 1 ? ' is' : 's are'} only in this tab, because this device’s storage is full. Keep the tab open until it says All saved, or free up space.</p>}
+        <div className="form-actions" style={{ marginTop: 12 }}>
+          <Button icon={<RefreshCw aria-hidden />} onClick={() => store.retryNow()} disabled={s.syncing}>Check now</Button>
+        </div>
+      </Panel>
+      {s.refused.length > 0 && (
+        <Panel title="Changes the server didn’t accept" tools={<Button variant="sm ghost" onClick={() => store.dismissRefused()}>Clear</Button>}
+          sub="These couldn’t be saved, usually because the task was deleted or changed elsewhere first. Nothing else was affected.">
+          <ul className="rows">
+            {s.refused.map((r, i) => <li key={i} className="item"><span className="title" style={{ whiteSpace: 'normal' }}>{r.message}</span><span className="meta">{ago(r.at)}</span></li>)}
+          </ul>
+        </Panel>
+      )}
+      <Panel title="Storage" sub="This device keeps a copy of your open tasks so the app opens instantly and works offline. Your tasks themselves live on the server.">
+        <div className="kv">
+          <span>Used here</span><b>{est.data?.usage != null ? bytes(est.data.usage) : 'Unknown'}{est.data?.quota ? ` of ${bytes(est.data.quota)} available` : ''}</b>
+          <span>Protected from automatic clearing</span><b>{est.data?.persisted == null ? 'Unknown' : est.data.persisted ? 'Yes' : 'No (the browser may clear it if space runs low; the server keeps everything)'}</b>
+          <span>This device’s copy</span><b>{s.memoryOnly ? 'Not kept (private window?)' : s.copyStale ? 'Couldn’t be updated: storage is full. It will open with older data offline.' : 'Up to date'}</b>
+        </div>
+      </Panel>
+      <Panel title="Signing out" sub="Signing out removes this device’s copy of your tasks. If your session ends by itself (or is signed out from another device), the copy is removed too, and any changes not yet saved are kept until you sign back in.">
+        <p className="dim small">If a different account signs in on this device, everything kept for the previous account is removed.</p>
+      </Panel>
+    </>
   );
 }
 

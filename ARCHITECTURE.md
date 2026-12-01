@@ -177,7 +177,7 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 | Account | `users` (one row today, `role='owner'`). Created on first start from `OWNER_EMAIL` + `OWNER_PASSWORD`. Sign-up doesn't exist. |
 | Password | scrypt (N=2¹⁵) with a random salt, compared in constant time. Changed in Settings (needs the current password and a TOTP code). |
 | Second factor | **TOTP** (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step), **mandatory**: the first sign-in enrols it. Replay is refused (the last accepted step is stored). 10 single-use recovery codes, stored as SHA-256 hashes (they're high-entropy). |
-| Sessions | A random 256-bit token in an `httpOnly`, `SameSite=Lax`, `Secure` (production) cookie `ash_tasks_session`; only its SHA-256 is stored. A session is *partial* (password only) until the second factor passes, and a partial session can only reach `/api/auth/*`. **Trusted devices** (*Keep me signed in on this device*, on by default): signed in for a year from the last use, sliding, with the cookie re-sent as it slides, so a device you use doesn't ask again. Untrusted: 12 hours. Settings lists devices, revokes one, or signs out everywhere else. |
+| Sessions | A random 256-bit token in an `httpOnly`, `SameSite=Lax`, `Secure` (production) cookie `ash_tasks_session`; only its SHA-256 is stored. A session is *partial* (password only) until the second factor passes, and a partial session can only reach `/api/auth/*`. **Trusted devices** (*Keep me signed in on this device*, on by default): signed in for **90 days** from the last use (or **a year**, your choice in Settings → Devices), sliding, with the cookie re-sent as it slides, so a device you use doesn't ask again. Choosing a year needs a fresh code; going back to 90 days shortens every trusted session at once. The choice isn't in backups, so a restore can't lengthen sign-ins. Untrusted: 12 hours. Settings lists devices, revokes one, or signs out everywhere else. |
 | Re-authentication | Only for rare, sensitive actions: downloading or restoring a backup, changing the password, creating an API token, new recovery codes, and (later) connecting Google. These need a code from the last 10 minutes (`sessions.mfa_at`). Everyday use never asks. |
 | Passkeys (Phase 3) | WebAuthn passkeys as a second factor (Face ID / Touch ID instead of typing a code), and as a quick sign-in on a trusted device. TOTP stays as the fallback. |
 | Throttling | Failed passwords or codes: 10 per IP and 10 per account in 15 minutes, 200 overall. Counted from `login_attempts`, so restarts don't reset it. |
@@ -274,6 +274,30 @@ source of truth; each device keeps **a copy** and **an outbox**
   connection comes and goes; only the server saying you're signed out closes it.
 - **Undo** is shown at once (the inverse is worked out from what was there
   before) and confirmed by the server's conflict-safe undo (§9).
+- **What the device keeps, and when it lets go** (tested in `e2e/security.spec.ts`):
+
+  | Event | The copy of your tasks | Changes not yet saved | The cached profile |
+  |---|---|---|---|
+  | You sign out | removed | asks first if any; then removed | removed |
+  | The session ends (expired, or revoked from another device) | removed as soon as the server says so | **kept**, and the sign-in screen says how many; sent when you sign back in | removed |
+  | A different account signs in on this device | the other account's removed | the other account's removed (they can't be sent as you), and you're told | replaced |
+  | The data is restored from a backup | reloaded in full (new epoch) | **held**: a banner offers *Save them anyway* or *Discard them*; nothing is sent until you choose | kept |
+
+  The device copy isn't encrypted at rest: it's protected by the operating
+  system's account and the browser profile, like any web app's storage. Anything
+  more (a key the device can't hold offline without storing it) is noted for
+  Phase 8 hardening.
+- **When storage fails, you're told** (never silently):
+  - a change that can't be written to localStorage or IndexedDB stays in the
+    tab: a red banner says so, closing the tab asks first, and it's sent as
+    soon as the server answers;
+  - a browser that keeps nothing (a private window) shows a standing note;
+  - if the copy can't be updated (storage full), Settings → This device says
+    so; the server still has everything;
+  - a change the server refuses is shown as it happens and kept in a list in
+    Settings → This device until you clear it;
+  - the app asks the browser to protect its storage (`navigator.storage.persist`),
+    and Settings → This device shows whether it agreed and how much is used.
 - **Service worker:** precaches the app shell (HTML, JS, CSS, fonts, icons)
   from the build manifest, serves navigations offline, and later handles push
   and notification actions. API responses are never cached by the SW: the

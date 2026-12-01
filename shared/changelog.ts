@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 3,
+    date: '2026-12-01',
+    title: 'Your devices, more carefully',
+    body:
+      'Trusted devices now stay signed in for 90 days after you last use them (or a year, if you choose, in Settings → Devices). When a session ends, this device’s copy of your tasks is removed; anything you hadn’t saved yet waits until you sign back in. After a restore from a backup, changes made on a device before it wait for you to save or discard them. If a device runs out of storage, you’re told straight away. Settings → This device shows what it keeps.',
+  },
+  {
     id: 2,
     date: '2026-11-30',
     title: 'Tasks are here',

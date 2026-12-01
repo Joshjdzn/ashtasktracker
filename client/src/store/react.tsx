@@ -10,7 +10,7 @@ import type { Ref, Task } from '../../../shared/tasks/model';
 import { useBoot } from '../components/Shell';
 import { useToast } from '../components/ui';
 import type { Data } from './local';
-import { Store } from './store';
+import { Store, purgeOtherAccounts } from './store';
 
 const StoreCtx = createContext<Store | null>(null);
 
@@ -20,7 +20,17 @@ export function StoreProvider({ userId, children }: { userId: number; children: 
   useEffect(() => { store.onNotice = (n) => toast({ kind: n.kind, message: n.message }); }, [store, toast]);
   useEffect(() => {
     void store.open();
+    // anything left on this device by another account goes (its changes can't be sent as you)
+    void purgeOtherAccounts(userId).then((n) => {
+      if (n) toast({ kind: 'ok', message: `${n} unsaved change${n === 1 ? '' : 's'} left on this device by another account ${n === 1 ? 'was' : 'were'} removed.` });
+    });
     return () => store.close();
+  }, [store, userId, toast]);
+  // a change that couldn't be written down anywhere lives only in this tab: ask before closing it
+  useEffect(() => {
+    const onLeave = (e: BeforeUnloadEvent) => { if (store.state.unsaved > 0) { e.preventDefault(); e.returnValue = ''; } };
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
   }, [store]);
   return <StoreCtx.Provider value={store}>{children}</StoreCtx.Provider>;
 }

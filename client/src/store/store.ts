@@ -38,6 +38,16 @@ export interface SyncState {
   /** this device can't store anything: changes are kept in memory only */
   memoryOnly: boolean;
   conflicts: ConflictNote[];
+  /** changes that couldn't be written down anywhere durable: they live only in this tab until sent */
+  unsaved: number;
+  /** after a restore: changes made on this device before it, waiting for you to apply or discard them */
+  held: number;
+  /** this device's copy couldn't be updated (storage full or unavailable); the server still has everything */
+  copyStale: boolean;
+  /** changes the server refused (kept so they don't vanish with a toast) */
+  refused: { at: string; message: string }[];
+  /** when the oldest waiting change was made */
+  oldestPending: string | null;
 }
 export interface Notice { kind: 'ok' | 'error'; message: string }
 interface Undoable { opId: string; label: string; preview?: Op[] }
@@ -61,7 +71,10 @@ export function uuid(): string {
 
 export class Store {
   view: Data = emptyData();
-  state: SyncState = { ready: false, pending: 0, syncing: false, offline: false, lastSyncAt: null, memoryOnly: false, conflicts: [] };
+  state: SyncState = {
+    ready: false, pending: 0, syncing: false, offline: false, lastSyncAt: null, memoryOnly: false, conflicts: [],
+    unsaved: 0, held: 0, copyStale: false, refused: [], oldestPending: null,
+  };
   onNotice: (n: Notice) => void = () => undefined;
 
   private confirmed: Data = emptyData();
@@ -77,6 +90,8 @@ export class Store {
   private ls: Storage | null = null;
   /** changes still being written down (or that can't be): part of the outbox meanwhile */
   private unsaved = new Map<string, Stored>();
+  /** of those, the ones whose IndexedDB write is still in progress (not yet a failure) */
+  private idbPending = new Set<string>();
   private channel: BroadcastChannel | null = null;
   private timers: number[] = [];
   private retryTimer = 0;
@@ -109,13 +124,19 @@ export class Store {
     if (this.ls) {
       try { this.ls.setItem(this.lsPrefix + e.seq, JSON.stringify(e)); return; } catch { /* full: IndexedDB below */ }
     }
+    this.unsaved.set(e.seq, e);
     if (this.idb) {
-      this.unsaved.set(e.seq, e);
+      this.idbPending.add(e.seq);
       set(this.opPrefix + e.seq, e, this.idb).then(
-        () => { this.unsaved.delete(e.seq); this.broadcast('outbox'); },
-        (err: unknown) => console.warn('[store] couldn’t keep a change on this device:', err),
+        () => { this.unsaved.delete(e.seq); this.idbPending.delete(e.seq); this.broadcast('outbox'); this.recompute(); },
+        (err: unknown) => {
+          // nowhere durable to keep it: it stays in this tab until it's sent, and you're told
+          console.warn('[store] couldn’t keep a change on this device:', err);
+          this.idbPending.delete(e.seq);
+          this.recompute();
+        },
       );
-    } else this.unsaved.set(e.seq, e); // memory only: it lives until it's sent
+    }
   }
 
   private async removeEntries(list: Stored[]) {
@@ -130,7 +151,8 @@ export class Store {
   private setState(patch: Partial<SyncState>) { this.state = { ...this.state, ...patch }; this.emit(); }
   private recompute() {
     this.view = project(this.confirmed, this.outbox);
-    this.state = { ...this.state, pending: this.outbox.length };
+    const unsaved = this.outbox.filter((e) => this.unsaved.has(e.seq) && !this.idbPending.has(e.seq)).length;
+    this.state = { ...this.state, pending: this.outbox.length, unsaved, oldestPending: this.outbox[0]?.at ?? null };
     this.emit();
   }
 
@@ -138,6 +160,8 @@ export class Store {
 
   /** Load this device's copy, then start keeping it in step. Safe to call again. */
   async open(): Promise<void> {
+    // ask the browser to keep this site's storage under pressure (it may say no; Settings → This device shows which)
+    void navigator.storage?.persist?.().catch(() => false);
     this.loaded ??= this.load();
     await this.loaded;
     if (this.stopListening) return;
@@ -174,6 +198,10 @@ export class Store {
   }
 
   private async load() {
+    try {
+      const r = this.ls?.getItem(`at.refused:${this.userId}`);
+      if (r) this.state = { ...this.state, refused: JSON.parse(r) as SyncState['refused'] };
+    } catch { /* not important */ }
     if (!this.idb) { this.outbox = await this.readOutbox(); this.recompute(); return; }
     try {
       const saved = await get<Saved>(`ws:${this.userId}`, this.idb);
@@ -230,12 +258,20 @@ export class Store {
   private async persist() {
     if (!this.idb) return;
     const saved: Saved = { v: 1, cursor: this.cursor, epoch: this.epoch, fullAt: this.fullAt, lists: toLists(this.confirmed) };
-    try { await set(`ws:${this.userId}`, saved, this.idb); this.broadcast('confirmed'); } catch (err) { console.warn('[store] couldn’t save this device’s copy:', err); }
+    try {
+      await set(`ws:${this.userId}`, saved, this.idb);
+      this.broadcast('confirmed');
+      if (this.state.copyStale) this.setState({ copyStale: false });
+    } catch (err) {
+      console.warn('[store] couldn’t save this device’s copy:', err);
+      if (!this.state.copyStale) this.setState({ copyStale: true });
+    }
   }
 
   /** Remove everything this device keeps for the account (signing out). */
   async clear(): Promise<void> {
     this.close();
+    try { this.ls?.removeItem(`at.refused:${this.userId}`); } catch { /* fine */ }
     await this.removeEntries(await this.readOutbox());
     if (!this.idb) return;
     await del(`ws:${this.userId}`, this.idb);
@@ -277,6 +313,21 @@ export class Store {
     this.confirmed = merge(this.confirmed, { tasks });
     this.recompute();
   }
+
+  /** After a restore: send what this device had waiting, or throw it away. */
+  async resolveHeld(apply: boolean) {
+    if (!apply) {
+      await this.removeEntries(await this.readOutbox());
+      this.outbox = [];
+      this.broadcast('outbox');
+    }
+    this.state = { ...this.state, held: 0 };
+    this.recompute();
+    if (apply) this.schedule(0);
+  }
+
+  /** Try sending now (a button, not a wait). */
+  retryNow() { this.backoff = 0; void this.sync(); }
 
   dismissConflict(id: string) { this.setState({ conflicts: this.state.conflicts.filter((c) => c.id !== id) }); }
 
@@ -328,6 +379,10 @@ export class Store {
       const stale = !this.fullAt || Date.now() - Date.parse(this.fullAt) > FULL_EVERY_MS;
       const q = this.cursor && this.epoch && !stale ? `?since=${encodeURIComponent(this.cursor)}&epoch=${this.epoch}` : '';
       const ws = await api<WorkingSet>(`/api/sync${q}`, { signal });
+      // restored from a backup since we last synced: changes made here before
+      // that were made against data that's no longer there. Hold them for you to decide.
+      const restored = this.epoch !== null && ws.epoch !== this.epoch;
+      if (restored && this.outbox.length) this.state = { ...this.state, held: this.outbox.length };
       this.confirmed = ws.full ? fromLists(ws) : merge(this.confirmed, ws);
       this.cursor = ws.cursor;
       this.epoch = ws.epoch;
@@ -336,6 +391,7 @@ export class Store {
       this.recompute();
       this.setState({ ready: true, offline: false, lastSyncAt: new Date().toISOString() });
       await this.persist();
+      if (restored) this.onNotice({ kind: 'ok', message: 'Your tasks were restored from a backup. This device has reloaded them.' });
       await this.flush(signal);
     } finally {
       this.setState({ syncing: false });
@@ -343,6 +399,7 @@ export class Store {
   }
 
   private async flush(signal: AbortSignal): Promise<void> {
+    if (this.state.held) return; // waiting for you to apply or discard what was made before a restore
     for (;;) {
       const before = this.outbox.length;
       this.outbox = await this.readOutbox();
@@ -374,6 +431,7 @@ export class Store {
         } else if (r.error && !r.error.retry) {
           done.push(e);
           this.onNotice({ kind: 'error', message: `That change wasn’t saved: ${r.error.message}` });
+          this.noteRefused(r.error.message);
         } else stop = true;
       }
       const gone = new Set(done.map((e) => e.seq));
@@ -386,6 +444,17 @@ export class Store {
       this.backoff = 0;
       if (this.state.offline) this.setState({ offline: false });
     }
+  }
+
+  private noteRefused(message: string) {
+    const refused = [{ at: new Date().toISOString(), message }, ...this.state.refused].slice(0, 20);
+    try { this.ls?.setItem(`at.refused:${this.userId}`, JSON.stringify(refused)); } catch { /* shown this session at least */ }
+    this.setState({ refused });
+  }
+
+  dismissRefused() {
+    try { this.ls?.removeItem(`at.refused:${this.userId}`); } catch { /* fine */ }
+    this.setState({ refused: [] });
   }
 
   private failed(err: unknown) {
@@ -416,4 +485,66 @@ export class Store {
     }
     if (notes.length) this.setState({ conflicts: [...this.state.conflicts, ...notes].slice(-20) });
   }
+}
+
+// ── what this device keeps, across accounts ───────────────────────────────
+// Used outside a signed-in store: at sign-out, when a session has expired, and
+// when a different account signs in on this device.
+
+const opKey = /^(?:at\.)?op:(\d+):/;
+
+async function deviceKeys(): Promise<{ ls: string[]; idb: string[]; store: UseStore | null }> {
+  const ls: string[] = [];
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) ls.push(k); } } catch { /* none */ }
+  let store: UseStore | null = null;
+  let idb: string[] = [];
+  try {
+    if (typeof indexedDB !== 'undefined') {
+      store = createStore('ash-tasks', 'state');
+      idb = (await entries<string, unknown>(store)).map(([k]) => String(k));
+    }
+  } catch { store = null; }
+  return { ls, idb, store };
+}
+
+/** Changes waiting on this device, per account id. */
+export async function waitingByAccount(): Promise<Map<number, number>> {
+  const { ls, idb } = await deviceKeys();
+  const out = new Map<number, number>();
+  const seen = new Set<string>();
+  for (const k of [...ls, ...idb]) {
+    const m = opKey.exec(k);
+    if (!m) continue;
+    const seq = k.slice(m[0].length);
+    if (seen.has(`${m[1]}:${seq}`)) continue;
+    seen.add(`${m[1]}:${seq}`);
+    out.set(Number(m[1]), (out.get(Number(m[1])) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
+ * Signed out by the server (expired, or revoked from another device): remove
+ * this device's copy of the account's tasks. Changes not yet saved are kept,
+ * so they can be sent once you sign back in as the same account.
+ */
+export async function forgetCopy(userId: number): Promise<void> {
+  const { store } = await deviceKeys();
+  if (store) await del(`ws:${userId}`, store).catch(() => undefined);
+  try { localStorage.removeItem(`at.refused:${userId}`); } catch { /* fine */ }
+}
+
+/** A different account signed in here: remove everything kept for any other account. Returns how many unsaved changes went with it. */
+export async function purgeOtherAccounts(keep: number): Promise<number> {
+  const { ls, idb, store } = await deviceKeys();
+  const other = (k: string) => {
+    const m = opKey.exec(k) ?? /^(?:ws|at\.refused):(\d+)$/.exec(k);
+    return m && Number(m[1]) !== keep;
+  };
+  const lsGone = ls.filter(other);
+  const idbGone = idb.filter(other);
+  const ops = new Set([...lsGone, ...idbGone].filter((k) => opKey.test(k)).map((k) => k.replace(/^at\./, ''))).size;
+  for (const k of lsGone) { try { localStorage.removeItem(k); } catch { /* fine */ } }
+  if (store && idbGone.length) await delMany(idbGone, store).catch(() => undefined);
+  return ops;
 }

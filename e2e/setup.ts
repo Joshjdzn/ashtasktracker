@@ -24,6 +24,8 @@ test('sign in and set up two-step verification', async ({ page }) => {
 
   await expect(page.getByRole('heading', { name: 'Save your recovery codes' })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Recovery codes' }).getByRole('listitem')).toHaveCount(10);
+  // kept for tests that need a separate sign-in of their own (each code works once)
+  const codes = await page.getByRole('list', { name: 'Recovery codes' }).getByRole('listitem').allInnerTexts();
   const continueBtn = page.getByRole('button', { name: 'Continue' });
   await expect(continueBtn).toBeDisabled();
   await page.getByLabel('I’ve saved these codes somewhere safe').check();
@@ -33,4 +35,5 @@ test('sign in and set up two-step verification', async ({ page }) => {
   expect(external).toEqual([]);
   await page.context().storageState({ path: 'test-results/state.json' });
   writeFileSync('test-results/totp-secret.txt', secret);
+  writeFileSync('test-results/recovery-codes.json', JSON.stringify(codes.map((c) => c.trim())));
 });

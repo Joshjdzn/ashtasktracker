@@ -202,6 +202,14 @@ Moved to later phases (none needed for daily use now):
 - **Background Sync API**: not used. The outbox sends on reconnect, focus,
   open and every minute, which covers the browsers you'll use.
 
+**Follow-ups after review (done before Phase 2):** trusted devices now default
+to 90 days sliding, with a year as an option behind a fresh code (`test/auth.test.ts`);
+the device copy is removed on sign-out, session expiry or revocation and when
+another account signs in, unsaved changes wait for you to sign back in, and after a
+restore they're held for your decision (`e2e/security.spec.ts`); storage
+failures and refused changes are shown, never silent (ARCHITECTURE.md §8).
+Route-level code splitting: scheduled within Phase 2, as the bundle grows.
+
 ### Phase 2: Routines, Today and Communications
 
 **Goal:** routines run themselves, Today tells you what matters, and replies don't get lost.

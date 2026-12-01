@@ -8,11 +8,16 @@ import type { AuthStatus } from '../../../shared/api';
 import { api, ApiError } from '../api';
 import { Button, Field, FormError, fieldProps, useFieldId } from '../components/ui';
 
-export function SignIn({ status, onDone }: { status: AuthStatus; onDone: () => void }) {
+export function SignIn({ status, onDone, waiting = 0 }: { status: AuthStatus; onDone: () => void; waiting?: number }) {
   return (
     <div className="login">
       <div className="login-card">
         <div className="wordmark">ash<span>/tasks</span></div>
+        {waiting > 0 && (
+          <p className="note warn" role="status" style={{ marginBottom: 18 }}>
+            {waiting} change{waiting === 1 ? '' : 's'} made on this device {waiting === 1 ? 'hasn’t' : 'haven’t'} been saved yet. Sign in and {waiting === 1 ? 'it’s' : 'they’re'} sent straight away.
+          </p>
+        )}
         {status.stage === 'signed_out' && <PasswordStep onDone={onDone} />}
         {status.stage === 'needs_code' && <CodeStep email={status.email} onDone={onDone} />}
         {status.stage === 'needs_enrolment' && <EnrolStep onDone={onDone} />}

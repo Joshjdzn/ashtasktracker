@@ -23,6 +23,7 @@ import { StoreProvider, useData, useDay, useStore, useSyncState } from '../store
 import { activeProjects, liveTasks, tasksByProject, viewList } from '../store/select';
 import { BulkBar } from './BulkBar';
 import { Conflicts } from './Conflicts';
+import { DeviceAlerts } from './DeviceAlerts';
 import { PaletteProvider, useOpenPalette } from './Palette';
 import { QuickAddProvider, useQuickAdd } from './QuickAdd';
 import { SelectionProvider } from './Selection';
@@ -141,7 +142,7 @@ function Frame() {
   };
 
   const name = boot.me.displayName || boot.me.email;
-  const status = !online || sync.offline ? `Offline${sync.pending ? ` · ${sync.pending} to save` : ''}` : sync.pending ? 'Saving…' : 'All saved';
+  const status = sync.held ? 'Waiting for you' : !online || sync.offline ? `Offline${sync.pending ? ` · ${sync.pending} to save` : ''}` : sync.pending ? 'Saving…' : 'All saved';
   const badge = (k: string) => (k === 'inbox' && counts.inbox ? counts.inbox : k === 'today' && counts.today ? counts.today : null);
   const views = viewList(data).filter((v) => v.pinned);
   const projects = activeProjects(data).filter((p) => p.status !== 'on_hold').slice(0, 12);
@@ -209,6 +210,7 @@ function Frame() {
           </div>
         </header>
         <main className="page-main" id="main">
+          <DeviceAlerts />
           {sync.ready ? <Outlet /> : <FirstLoad offline={!online || sync.offline} />}
         </main>
       </div>

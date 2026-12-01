@@ -1,4 +1,4 @@
-import { StrictMode, useEffect } from 'react';
+import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
@@ -9,6 +9,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import type { AuthStatus, Bootstrap } from '../../shared/api';
 import { api, ApiError, queryClient } from './api';
+import { forgetCopy, waitingByAccount } from './store/store';
 import { AppShell } from './components/Shell';
 import { Button, Empty, ErrorState, Loading, ToastProvider } from './components/ui';
 import { ReauthProvider } from './reauth';
@@ -40,6 +41,21 @@ function Gate() {
   const boot = useQuery({ queryKey: ['bootstrap'], queryFn: () => api<Bootstrap>('/api/bootstrap'), enabled: signedIn, refetchInterval: 60_000 });
 
   useEffect(() => { if (boot.data) keepBoot(boot.data); }, [boot.data]);
+  // Signed out by the server (the session expired or was revoked): this
+  // device's copy of the account's tasks goes. Unsaved changes stay, to be sent
+  // when you sign back in, and the sign-in screen says how many.
+  const signedOut = !!status.data && !signedIn;
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (!signedOut) return;
+    const prev = cachedBoot();
+    keepBoot(null);
+    void (async () => {
+      if (prev) await forgetCopy(prev.me.id);
+      const n = [...(await waitingByAccount()).values()].reduce((a, b) => a + b, 0);
+      setWaiting(n);
+    })();
+  }, [signedOut]);
   useEffect(() => {
     const lost = () => { queryClient.removeQueries({ queryKey: ['bootstrap'] }); void status.refetch(); };
     const back = () => void status.refetch();
@@ -50,7 +66,7 @@ function Gate() {
 
   const offlineNow = (e: unknown) => e instanceof ApiError && (e.code === 'offline' || e.status >= 502);
   // Signed out (the server said so): sign in, and forget this device's profile.
-  if (status.data && !signedIn) { keepBoot(null); return <SignIn status={status.data} onDone={() => void status.refetch()} />; }
+  if (status.data && !signedIn) return <SignIn status={status.data} waiting={waiting} onDone={() => void status.refetch()} />;
   // Once the app is open it stays open while the connection comes and goes (or
   // a check is still running): it opens with this device's copy and catches up.
   // Unmounting it would drop the changes it's in the middle of sending.

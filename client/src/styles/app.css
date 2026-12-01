@@ -770,3 +770,9 @@ dialog.capture-dialog, dialog.palette { margin: 11vh auto auto; width: min(660px
 }
 .project-head > .link, .project-head > .outcome { align-self: flex-start; }
 .empty-run .day-head .dim { white-space: nowrap; }
+.device-alert { display: flex; gap: 12px; padding: 14px 16px; margin: 0 0 16px; border-radius: var(--r-card); background: color-mix(in srgb, var(--yellow) 9%, var(--panel)); font-size: 13.5px; }
+.device-alert > svg { width: 20px; height: 20px; flex: none; color: var(--yellow); margin-top: 1px; }
+.device-alert.bad { background: color-mix(in srgb, var(--red) 12%, var(--panel)); }
+.device-alert.bad > svg { color: var(--red); }
+.device-alert > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.device-alert p { color: var(--text-2); }
