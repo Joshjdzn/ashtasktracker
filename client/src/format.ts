@@ -104,6 +104,11 @@ export function whenLabel(date: string, time: string | null, today: string): str
   return time ? `${dayLabel(date, today)} ${timeLabel(time)}` : dayLabel(date, today);
 }
 
+/** whenLabel mid-sentence: "due today 3 PM", "due Fri 3 PM". */
+export function whenInline(date: string, time: string | null, today: string): string {
+  return time ? `${dayInline(date, today)} ${timeLabel(time)}` : dayInline(date, today);
+}
+
 export function minutesLabel(min: number): string {
   if (min < 60) return `${min} min`;
   const h = Math.floor(min / 60), m = min % 60;

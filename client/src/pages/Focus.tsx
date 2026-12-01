@@ -17,7 +17,7 @@ import { childIndex } from '../store/select';
 import { elapsed, RecordedTime } from '../components/Timer';
 import { Button, Dialog, Empty } from '../components/ui';
 import { useOpenTask } from '../components/TaskRow';
-import { whenLabel } from '../format';
+import { whenInline, whenLabel } from '../format';
 
 const KEY = (uid: number) => `at.focus:${uid}`;
 interface Saved { queue: string[]; at: number }
@@ -103,7 +103,7 @@ export function FocusPage() {
       <main className="focus-main">
         <h1 className={`focus-title ${done ? 'done' : ''}`}>{task.title}</h1>
         <div className="tmeta focus-meta">
-          {task.deadlineDate && <span className="mchip yellow"><Flag aria-hidden />Due {whenLabel(task.deadlineDate, task.deadlineTime, day.today)}</span>}
+          {task.deadlineDate && <span className="mchip yellow"><Flag aria-hidden />Due {whenInline(task.deadlineDate, task.deadlineTime, day.today)}</span>}
           {task.scheduledDate && <span className="mchip">{whenLabel(task.scheduledDate, task.scheduledTime, day.today)}</span>}
           {done && <span className="mchip mint"><Check aria-hidden />Done</span>}
         </div>

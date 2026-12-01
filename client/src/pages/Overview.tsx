@@ -26,7 +26,7 @@ import { CaptureBox, type CaptureScope } from '../components/QuickAdd';
 import { Rows } from '../components/Lists';
 import { OccRow, progressText } from '../components/Occurrences';
 import { Button, PageHead } from '../components/ui';
-import { dayLabel, minutesLabel, whenLabel } from '../format';
+import { dayInline, dayLabel, minutesLabel, whenLabel } from '../format';
 import { focusPath } from './Focus';
 
 type WidgetId = (typeof OVERVIEW_WIDGETS)[number];
@@ -293,7 +293,7 @@ function ProjectsWidget() {
                   <span className="proj-name">{p.name}</span>
                   <span className="tnum dim small">{pr.done}/{pr.total}{pr.milestones.total ? ` · ◆ ${pr.milestones.done}/${pr.milestones.total}` : ''}</span>
                   {flags.slice(0, 1).map((f) => <span key={f.rule} className="mchip salmon">{FLAG_SHORT[f.rule]}</span>)}
-                  {p.deadlineDate && !flags.length && <span className="dim small">Due {dayLabel(p.deadlineDate, day.today)}</span>}
+                  {p.deadlineDate && !flags.length && <span className="dim small">Due {dayInline(p.deadlineDate, day.today)}</span>}
                 </Link>
               </li>
             );

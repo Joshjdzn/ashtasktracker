@@ -23,7 +23,7 @@ import { notifyUser } from '../server/notify/engine';
 import { createSnapshot } from '../server/backup/snapshot';
 import { restoreBackup } from '../server/backup/restore';
 import type { FetchFn } from '../server/notify/webpush';
-import { dayInline } from '../client/src/format';
+import { dayInline, whenInline } from '../client/src/format';
 import { Clock, call, signInFully, testApp } from './helpers';
 
 type OpIn = z.input<typeof OpSchema>;
@@ -346,6 +346,8 @@ describe('dates mid-sentence', () => {
     expect(`Follow up ${dayInline('2026-12-04', today)}`).toBe('Follow up Fri');
     expect(`Last in touch ${dayInline('2026-11-28', today)}`).toBe('Last in touch Nov 28');
     expect(`Moved from ${dayInline('2027-01-05', today)}`).toBe('Moved from Jan 5, 2027');
+    expect(`Due ${whenInline('2026-12-01', '15:00', today)}`).toBe('Due today 3 PM');
+    expect(`Due ${whenInline('2026-12-04', '09:30', today)}`).toBe('Due Fri 9:30 AM');
   });
 });
 

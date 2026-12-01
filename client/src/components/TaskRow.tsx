@@ -14,7 +14,7 @@ import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { childCounts } from '../store/select';
 import { useData } from '../store/react';
-import { dayInline, dayLabel, minutesLabel, timeLabel, whenLabel } from '../format';
+import { dayInline, dayLabel, minutesLabel, timeLabel, whenInline, whenLabel } from '../format';
 import { quickDates } from './DatePanel';
 import { Menu, Popover, usePopover } from './Popover';
 import { useSelection, visibleRows } from './Selection';
@@ -101,13 +101,13 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
 
   const chips: ReactNode[] = [];
   if (!closed) {
-    if (d.overdue && task.deadlineDate) chips.push(<span key="od" className="mchip red"><Flag aria-hidden />Due {whenLabel(task.deadlineDate, task.deadlineTime, day.today)}</span>);
+    if (d.overdue && task.deadlineDate) chips.push(<span key="od" className="mchip red"><Flag aria-hidden />Due {whenInline(task.deadlineDate, task.deadlineTime, day.today)}</span>);
     if (task.scheduledDate && !(opts.hideDate && task.scheduledDate === day.today && !task.scheduledTime)) {
       if (d.carriedOver) chips.push(<span key="co" className="mchip salmon"><CalendarClock aria-hidden />Since {dayLabel(task.scheduledDate, day.today)}</span>);
       else if (opts.hideDate && task.scheduledDate === day.today) chips.push(<span key="tm" className="mchip cyan"><Clock3 aria-hidden />{timeLabel(task.scheduledTime!)}{task.durationMin ? ` · ${minutesLabel(task.durationMin)}` : ''}</span>);
       else chips.push(<span key="sd" className={`mchip ${task.scheduledDate === day.today ? 'cyan' : ''}`}><CalendarDays aria-hidden />{whenLabel(task.scheduledDate, task.scheduledTime, day.today)}</span>);
     }
-    if (task.deadlineDate && !d.overdue) chips.push(<span key="dl" className={`mchip ${d.dueToday ? 'yellow' : ''}`}><Flag aria-hidden />Due {whenLabel(task.deadlineDate, task.deadlineTime, day.today)}</span>);
+    if (task.deadlineDate && !d.overdue) chips.push(<span key="dl" className={`mchip ${d.dueToday ? 'yellow' : ''}`}><Flag aria-hidden />Due {whenInline(task.deadlineDate, task.deadlineTime, day.today)}</span>);
     if (d.notYetAvailable && task.availableDate) chips.push(<span key="av" className="mchip"><AlarmClock aria-hidden />From {whenLabel(task.availableDate, task.availableTime, day.today)}</span>);
     if (task.kind === 'milestone') chips.push(<span key="ms" className="mchip lavender"><Diamond aria-hidden />Milestone</span>);
     if (task.status === 'someday') chips.push(<span key="sm" className="mchip"><Sofa aria-hidden />Someday</span>);

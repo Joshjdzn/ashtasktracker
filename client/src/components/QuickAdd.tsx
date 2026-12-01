@@ -21,7 +21,7 @@ import { useActions } from '../store/actions';
 import { find } from '../store/local';
 import { useData, useDay } from '../store/react';
 import { captureNames } from '../store/select';
-import { minutesLabel, whenLabel } from '../format';
+import { minutesLabel, whenInline, whenLabel } from '../format';
 import { useOpenTask } from './TaskRow';
 import { Button } from './ui';
 
@@ -145,9 +145,9 @@ function useCaptureCtx(): CaptureContext {
 function tokenChip(t: CaptureToken, p: ParsedCapture, today: string): { icon: ReactNode; label: string; tone?: string } {
   switch (t.kind) {
     case 'scheduled': return { icon: <CalendarDays aria-hidden />, label: p.scheduled ? whenLabel(p.scheduled.date, p.scheduled.time, today) : t.text, tone: 'cyan' };
-    case 'deadline': return { icon: <Flag aria-hidden />, label: p.deadline ? `Due ${whenLabel(p.deadline.date, p.deadline.time, today)}` : t.text, tone: 'yellow' };
+    case 'deadline': return { icon: <Flag aria-hidden />, label: p.deadline ? `Due ${whenInline(p.deadline.date, p.deadline.time, today)}` : t.text, tone: 'yellow' };
     case 'available': return { icon: <AlarmClock aria-hidden />, label: p.available ? `From ${whenLabel(p.available.date, p.available.time, today)}` : t.text };
-    case 'followUp': return { icon: <CalendarClock aria-hidden />, label: p.followUp ? `Follow up ${whenLabel(p.followUp.date, null, today)}` : t.text, tone: 'cyan' };
+    case 'followUp': return { icon: <CalendarClock aria-hidden />, label: p.followUp ? `Follow up ${whenInline(p.followUp.date, null, today)}` : t.text, tone: 'cyan' };
     case 'tag': return { icon: <Hash aria-hidden />, label: t.text.replace(/^#/, ''), tone: 'tag' };
     case 'project': return { icon: <Folder aria-hidden />, label: `${p.project?.name ?? t.text}${p.project && p.project.id == null ? ' (new project)' : ''}` };
     case 'area': return { icon: <i className="dot" aria-hidden />, label: `${p.area?.name ?? t.text}${p.area && p.area.id == null ? ' (new area)' : ''}` };
@@ -362,7 +362,7 @@ function BulkCapture({ scope, initial, onDone }: { scope: CaptureScope | null; i
             <span className="bp-title">{it.line.heading && inProject ? <span className="dim">Section: </span> : null}{it.parsed.title || <i className="dim">(no title)</i>}</span>
             <span className="bp-meta">
               {it.parsed.scheduled && <span className="mchip cyan"><CalendarDays aria-hidden />{whenLabel(it.parsed.scheduled.date, it.parsed.scheduled.time, day.today)}</span>}
-              {it.parsed.deadline && <span className="mchip yellow"><Flag aria-hidden />Due {whenLabel(it.parsed.deadline.date, it.parsed.deadline.time, day.today)}</span>}
+              {it.parsed.deadline && <span className="mchip yellow"><Flag aria-hidden />Due {whenInline(it.parsed.deadline.date, it.parsed.deadline.time, day.today)}</span>}
               {it.parsed.project && <span className="mchip plain"><Folder aria-hidden />{it.parsed.project.name}</span>}
               {it.parsed.tags.map((t) => <span key={t} className="mchip tag">#{t}</span>)}
               {it.parsed.people.map((p) => <span key={p.name} className="mchip pink"><AtSign aria-hidden />{p.name}</span>)}

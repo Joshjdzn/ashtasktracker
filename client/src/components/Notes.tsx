@@ -12,7 +12,7 @@ import { searchScore } from '../../../shared/search/fuzzy';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
-import { clock, dayLabel, dayOfInstant } from '../format';
+import { clock, dayInline, dayLabel, dayOfInstant } from '../format';
 import { Button } from './ui';
 import { useOpenTask } from './TaskRow';
 
@@ -98,8 +98,8 @@ function NoteItem({ n, showLinks, on }: { n: Note; showLinks: boolean; on: { per
       </div>
       {!edit && (
         <span className="note-tools">
-          <button className="icon-btn sm" aria-label={`Edit the note from ${dayLabel(local.date, day.today)}`} onClick={() => setEdit({ body: n.body, date: local.date })}><Pencil aria-hidden /></button>
-          <button className="icon-btn sm" aria-label={`Delete the note from ${dayLabel(local.date, day.today)}`} onClick={() => act.note.remove(n)}><Trash2 aria-hidden /></button>
+          <button className="icon-btn sm" aria-label={`Edit the note from ${dayInline(local.date, day.today)}`} onClick={() => setEdit({ body: n.body, date: local.date })}><Pencil aria-hidden /></button>
+          <button className="icon-btn sm" aria-label={`Delete the note from ${dayInline(local.date, day.today)}`} onClick={() => act.note.remove(n)}><Trash2 aria-hidden /></button>
         </span>
       )}
     </li>
