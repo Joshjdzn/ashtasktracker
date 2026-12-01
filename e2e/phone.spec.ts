@@ -1,6 +1,6 @@
 // Phone (390 px): the tab bar, no sideways scroll, and 44 px touch targets.
-import { expect, test, type Page } from '@playwright/test';
-import { noSidewaysScroll } from './helpers';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { noSidewaysScroll, saved } from './helpers';
 
 test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) => {
   for (const path of ['/', '/inbox', '/upcoming', '/tasks', '/projects', '/areas', '/people', '/archive', '/settings', '/settings/profile', '/settings/navigation',
@@ -157,5 +157,87 @@ test('a person, a project and an area on a phone: everything fits, and Nudge and
   await noSidewaysScroll(page);
   await page.goto('/areas');
   await page.getByRole('link', { name: /^Home/ }).first().tap();
+  await noSidewaysScroll(page);
+});
+
+test('a project as a Board, a Timeline, a template preview and the weekly review on a phone: Move instead of drag, long-press to select, and everything fits', async ({ page }) => {
+  const big = async (l: Locator) => {
+    const b = (await l.boundingBox())!;
+    expect(b.height).toBeGreaterThanOrEqual(44);
+    expect(b.width).toBeGreaterThanOrEqual(44);
+  };
+  await page.goto('/projects');
+  await page.getByRole('button', { name: 'New project' }).first().tap();
+  await page.getByRole('textbox', { name: 'Project name' }).fill('Set up the flat');
+  await page.getByRole('textbox', { name: 'Project name' }).press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Set up the flat');
+  const capture = page.locator('main .project-head').getByRole('textbox', { name: 'New task' });
+  for (const t of ['Book the movers', 'Set up internet', 'Buy curtains']) { await capture.fill(t); await capture.press('Enter'); }
+  await saved(page);
+  await noSidewaysScroll(page);
+
+  // the Board: one column at a time to swipe through, and the Move menu instead of dragging
+  await page.getByRole('radio', { name: 'Board' }).tap();
+  await page.getByRole('combobox', { name: 'Columns by' }).selectOption('status');
+  await noSidewaysScroll(page);
+  const col = (name: string) => page.locator('main .board-col').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  await expect(col('To do').locator('.board-card')).toHaveCount(3);
+  const move = page.getByRole('button', { name: 'Move Book the movers' });
+  await big(move);
+  await move.tap();
+  const to = page.getByRole('menuitem', { name: 'Move to Doing' });
+  await big(to);
+  await to.tap();
+  await expect(col('Doing')).toContainText('Book the movers');
+  // a card added in a column lands there
+  await big(col('Doing').getByRole('button', { name: 'Add a card' }));
+  await col('Doing').getByRole('button', { name: 'Add a card' }).tap();
+  await col('Doing').getByRole('textbox', { name: 'New card in Doing' }).fill('Measure the windows');
+  await col('Doing').getByRole('textbox', { name: 'New card in Doing' }).press('Enter');
+  await expect(col('Doing').locator('.board-card')).toHaveCount(2);
+  // a long press selects a card, and the selection's bar edits them together
+  for (const title of ['Set up internet', 'Buy curtains']) {
+    const c = page.locator('main .board-card').filter({ hasText: title });
+    await c.dispatchEvent('pointerdown', { pointerType: 'touch' });
+    await page.waitForTimeout(600);
+    await c.dispatchEvent('pointerup', { pointerType: 'touch' });
+  }
+  const bar = page.getByRole('toolbar', { name: '2 selected' });
+  await expect(bar).toBeVisible();
+  await noSidewaysScroll(page);
+  await bar.getByRole('button', { name: 'Tomorrow' }).tap();
+  await expect(bar).toBeHidden();
+  await saved(page);
+
+  // the Timeline: the two planned for tomorrow are on it; tasks without dates are listed apart, never given made-up ones
+  await page.getByRole('radio', { name: 'Timeline' }).tap();
+  for (const title of ['Set up internet', 'Buy curtains']) await expect(page.locator(`main [aria-label^="${title}:"]`)).toBeAttached();
+  const undated = page.locator('main').getByRole('region', { name: 'No dates yet' });
+  await expect(undated).toContainText('Book the movers');
+  await expect(undated).not.toContainText('Buy curtains');
+  await noSidewaysScroll(page);
+
+  // saved as a template, and its preview before making a project from it
+  await page.getByRole('button', { name: 'Project actions' }).tap();
+  await page.getByRole('menuitem', { name: 'Save it as a template…' }).tap();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Moving flat');
+  await page.getByRole('button', { name: 'Save the template' }).tap();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Moving flat');
+  await noSidewaysScroll(page);
+  await saved(page);
+  await page.getByRole('link', { name: 'Make a project' }).tap();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Make a project');
+  await noSidewaysScroll(page);
+  await expect(page.locator('.plan-list li')).toHaveCount(4);
+  await big(page.getByRole('button', { name: 'Make the project' }));
+
+  // the weekly review, a step at a time
+  await page.goto('/review/week');
+  await expect(page.getByRole('heading', { name: 'Weekly review', level: 1 })).toBeVisible();
+  await noSidewaysScroll(page);
+  for (const s of await page.getByRole('navigation', { name: 'Steps' }).getByRole('button').all()) expect((await s.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const next = page.getByRole('button', { name: /^Next:/ });
+  await big(next);
+  await next.tap();
   await noSidewaysScroll(page);
 });

@@ -345,6 +345,32 @@ describe('recurring projects', () => {
     expect(new Set(names.map((x) => x.name)).size).toBe(names.length);
   });
 
+  it('after completion: the next project comes a set time after the last one is finished, once', async () => {
+    at('2027-05-03T15:00:00Z');
+    const tpl = (await run({ type: 'template.create', key: randomUUID(), fields: { name: 'Car service', payload: { name: 'Car service {{date}}', items: [{ key: 'book', title: 'Book the garage' }, { key: 'go', title: 'Drop the car off', dependsOn: ['book'] }] } } }))[0]!.templates![0]!;
+    const routine = (await run({ type: 'routine.create', key: randomUUID(), ruleKey: randomUUID(), rule: spec({ startDate: '2027-05-03', mode: 'after_completion', freq: null, afterInterval: 14, afterUnit: 'day' }),
+      fields: { title: 'Car service', creates: 'project', templateId: tpl.id } }))[0]!.routines![0]!;
+    await materializeUser(t.db, userId, clock.now());
+    await materializeUser(t.db, userId, clock.now());
+    let made = await projectsOf(Number(routine.id));
+    expect(made.map((m) => m.occ)).toEqual(['n:1']); // after-completion times are numbered
+    // nothing more comes while it's unfinished, however long it takes
+    at('2027-05-20T15:00:00Z');
+    await materializeUser(t.db, userId, clock.now());
+    expect((await projectsOf(Number(routine.id))).length).toBe(1);
+    // finished on the 20th: the next is two weeks later, made once
+    await run({ type: 'project.update', ref: (await t.db.one<{ id: number }>(`SELECT spawned_project_id AS id FROM tasks WHERE routine_id = $1`, [routine.id]))!.id, changes: { status: 'done' }, base: {} });
+    at('2027-06-03T15:00:00Z');
+    await materializeUser(t.db, userId, clock.now());
+    await materializeUser(t.db, userId, clock.now());
+    made = await projectsOf(Number(routine.id));
+    expect(made.map((m) => `${m.occ} ${m.status}`)).toEqual(['n:1 done', 'n:2 active']);
+    const second = (await loadTasks(t.db, userId, 'routine_id = $2 AND occurrence_key = $3', [routine.id, 'n:2']))[0]!;
+    expect(second.scheduledDate ?? second.deadlineDate).toBe('2027-06-03');
+    const june = await loadTasks(t.db, userId, 'project_id = $2', [second.spawnedProjectId]);
+    expect(june.find((x) => x.title === 'Drop the car off')!.dependsOn).toEqual([june.find((x) => x.title === 'Book the garage')!.id]);
+  });
+
   it('expire archives an unfinished month (kept whole, restorable); shift makes nothing new until it’s done; keep-the-latest isn’t offered', async () => {
     at('2027-02-01T15:00:00Z');
     const tpl = (await run({ type: 'template.create', key: randomUUID(), fields: { name: 'Bills', payload: { name: 'Bills {{month}}', items: [{ key: 'pay', title: 'Pay bills' }] } } }))[0]!.templates![0]!;

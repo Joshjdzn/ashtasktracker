@@ -135,7 +135,7 @@ test('money owed and a promise moved: the ledger keeps both sides straight', asy
   await page.getByRole('radio', { name: /^Open/ }).click();
   await region(page, 'You owe').getByRole('button', { name: 'Kept: Promised Kenji the spare chairs' }).click();
   await page.getByRole('radio', { name: /^Kept and cancelled/ }).click();
-  await expect(region(page, 'You owe')).toContainText('Kept');
+  await expect(region(page, 'You owed')).toContainText('Kept');
   await saved(page);
 });
 
