@@ -49,7 +49,7 @@ test('your messages: three platforms twice a day in one go, email once a day', a
   await expect(preview.nth(1)).toContainText('10 PM · Evening');
   await page.getByRole('button', { name: 'Make 3 routines' }).click();
   await expect(page).toHaveURL(/\/routines$/);
-  await expect(page.getByRole('status')).toContainText('Made 3 routines: Texts, WhatsApp, iMessage');
+  await expect(page.getByRole('status').filter({ hasText: 'Made 3 routines' })).toContainText('Made 3 routines: Texts, WhatsApp, iMessage');
   const group = page.getByRole('region', { name: 'Messages' });
   await expect(group.getByRole('link')).toHaveCount(3);
 
