@@ -39,9 +39,10 @@ export async function bytesUsed(db: Db, userId: number): Promise<number> {
   return Number(row?.n ?? 0);
 }
 
-/** A snapshot was taken: the content its rows name must outlive it. */
-export async function markBackedUp(db: Db, at: Date): Promise<void> {
-  await db.query(`UPDATE blobs b SET last_backed_up_at = $1 WHERE EXISTS (SELECT 1 FROM attachments a WHERE a.user_id = b.user_id AND a.sha256 = b.sha256)`, [at.toISOString()]);
+/** A snapshot was taken: the content its rows name (`refs`, from the snapshot itself) must outlive it. */
+export async function markBackedUp(db: Db, at: Date, refs: string[]): Promise<void> {
+  if (!refs.length) return;
+  await db.query(`UPDATE blobs SET last_backed_up_at = $1 WHERE sha256 = ANY($2::text[])`, [at.toISOString(), refs]);
 }
 
 /**

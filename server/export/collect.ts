@@ -47,6 +47,11 @@ async function columnsOf(db: Db, table: string): Promise<string[]> {
 
 /** Every table of yours, in foreign-key order, keyed by table name. */
 export async function collect(db: Db, userId: number): Promise<Record<string, Row[]>> {
+  // one consistent view, like a backup: a change made meanwhile is in all of the export or none of it
+  return db.snapshot((s) => collectFrom(s, userId));
+}
+
+async function collectFrom(db: Db, userId: number): Promise<Record<string, Row[]>> {
   const out: Record<string, Row[]> = {};
   for (const t of BACKUP_TABLES) {
     const cols = t.columns

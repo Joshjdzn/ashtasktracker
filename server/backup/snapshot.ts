@@ -128,15 +128,18 @@ export async function storedColumns(db: Db, table: string): Promise<{ name: stri
   return rows.map((r) => ({ name: r.column_name, json: r.data_type === 'jsonb' || r.data_type === 'json' }));
 }
 
+/** Every table, read from one consistent view (db.snapshot): a change made meanwhile is in all of it or none of it. */
 export async function exportTables(db: Db): Promise<Record<string, Row[]>> {
-  const tables: Record<string, Row[]> = {};
-  for (const t of BACKUP_TABLES) {
-    const cols = t.columns
-      ? Object.entries(t.columns).map(([as, expr]) => `${expr} AS ${as}`).join(', ')
-      : (await storedColumns(db, t.name)).map((c) => c.name).join(', ');
-    tables[t.name] = await db.query<Row>(`SELECT ${cols} FROM ${t.name}${t.where ? ` WHERE ${t.where}` : ''} ORDER BY ${t.orderBy}`);
-  }
-  return tables;
+  return db.snapshot(async (s) => {
+    const tables: Record<string, Row[]> = {};
+    for (const t of BACKUP_TABLES) {
+      const cols = t.columns
+        ? Object.entries(t.columns).map(([as, expr]) => `${expr} AS ${as}`).join(', ')
+        : (await storedColumns(s, t.name)).map((c) => c.name).join(', ');
+      tables[t.name] = await s.query<Row>(`SELECT ${cols} FROM ${t.name}${t.where ? ` WHERE ${t.where}` : ''} ORDER BY ${t.orderBy}`);
+    }
+    return tables;
+  });
 }
 
 export type SnapshotReason = 'scheduled' | 'startup' | 'manual' | 'before_restore' | 'before_import' | 'uploaded';
@@ -155,7 +158,7 @@ async function takeSnapshot(db: Db, config: Config, reason: SnapshotReason, opts
   const now = opts.now ?? new Date();
   const tables = await exportTables(db);
   // the attachment files these rows name must outlive this snapshot (server/backup/blobs.ts)
-  await markBackedUp(db, now);
+  await markBackedUp(db, now, blobRefsOf(tables));
   const hashed = JSON.stringify({ schemaVersion: SCHEMA_VERSION, tables });
   const sha = createHash('sha256').update(hashed).digest();
   if (!opts.force) {

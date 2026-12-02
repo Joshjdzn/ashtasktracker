@@ -17,7 +17,8 @@
     "test:e2e": "npm run build && playwright test",
     "verify": "npm run typecheck && npm run lint && npm test && npm run build",
     "eval:capture": "tsx scripts/eval-capture.ts",
-    "export:verify": "tsx scripts/verify-export.ts"
+    "export:verify": "tsx scripts/verify-export.ts",
+    "backup:drill": "tsx scripts/backup-drill.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

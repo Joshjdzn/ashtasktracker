@@ -18,6 +18,11 @@ export interface Db {
   /** Run `fn` in one transaction: all of it is saved, or none. Nested calls join the outer one. */
   tx<T>(fn: (db: Db) => Promise<T>): Promise<T>;
   /**
+   * Run `fn` reading one consistent view of the whole database, as of its start (REPEATABLE READ, read only):
+   * what other requests change meanwhile isn't seen. For backups and exports, which read many tables.
+   */
+  snapshot<T>(fn: (db: Db) => Promise<T>): Promise<T>;
+  /**
    * Hold a session advisory lock named `key` while `fn` runs, on one connection.
    * If another process holds it, returns { acquired: false } without waiting.
    */
@@ -51,28 +56,30 @@ export async function openPostgres(url: string, opts: { ssl?: 'off' | 'encrypt' 
 
   type Runner = { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> };
   const make = (runner: Runner, client: pg.PoolClient | null): Db => {
+    async function within<T>(begin: string, fn: (db: Db) => Promise<T>): Promise<T> {
+      if (client && inTx.has(client)) return fn(db);
+      const c = client ?? (await pool.connect());
+      try {
+        await c.query(begin);
+        inTx.add(c);
+        const out = await fn(make(c, c));
+        await c.query('COMMIT');
+        return out;
+      } catch (err) {
+        await c.query('ROLLBACK').catch(() => undefined);
+        throw err;
+      } finally {
+        inTx.delete(c);
+        if (!client) c.release();
+      }
+    }
     const db: Db = {
       kind: 'postgres',
       query: async <T>(sql: string, params: unknown[] = []) => (await runner.query(sql, params)).rows as T[],
       one: async <T>(sql: string, params: unknown[] = []) => (await runner.query(sql, params)).rows[0] as T | undefined,
       exec: async (sql) => { await runner.query(sql); },
-      async tx(fn) {
-        if (client && inTx.has(client)) return fn(db);
-        const c = client ?? (await pool.connect());
-        try {
-          await c.query('BEGIN');
-          inTx.add(c);
-          const out = await fn(make(c, c));
-          await c.query('COMMIT');
-          return out;
-        } catch (err) {
-          await c.query('ROLLBACK').catch(() => undefined);
-          throw err;
-        } finally {
-          inTx.delete(c);
-          if (!client) c.release();
-        }
-      },
+      tx: (fn) => within('BEGIN', fn),
+      snapshot: (fn) => within('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', fn),
       async withLock(key, fn) {
         const c = client ?? (await pool.connect());
         try {
@@ -124,6 +131,8 @@ export async function openPglite(dataDir?: string): Promise<Db> {
         if (inTx) return fn(db);
         return lite.transaction(async (t) => fn(make(t as unknown as Runner, true)));
       },
+      // PGlite's transaction holds its one session: nothing else runs until it ends, so the view is consistent
+      snapshot(fn) { return db.tx(fn); },
       async withLock(key, fn) {
         // PGlite has one session, where advisory locks are re-entrant: this can't stop overlapping
         // calls inside one process (the job runner keeps its own in-process guard for that)

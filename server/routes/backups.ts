@@ -12,6 +12,8 @@ import { requireRecentMfa, requireScope, requireUser } from '../auth/guard';
 import { createSnapshot } from '../backup/snapshot';
 import { readBackupFile, restoreBackup } from '../backup/restore';
 import { SAFETY_DAYS, cleanOffsite } from '../backup/offsite-cleanup';
+import { fetchMissingBlobs } from '../backup/blobs';
+import { errorSummary } from '../log';
 
 type BackupRow = { id: number; created_at: string; reason: string; size_bytes: number; pinned: boolean; key_id: string; offsite_at: string | null; offsite_error: string | null };
 const toInfo = (r: BackupRow): BackupInfo => ({
@@ -21,6 +23,12 @@ const toInfo = (r: BackupRow): BackupInfo => ({
 const IdParam = z.object({ id: z.coerce.number().int().positive() });
 
 export function registerBackups(app: FastifyInstance, ctx: AppCtx) {
+  // after a restore (into a new database, say), attachment files the restored rows name start coming back from
+  // off-site storage at once, rather than at the next nightly run; anything left over, that run picks up
+  const filesBack = () => {
+    if (!ctx.config.offsite) return;
+    void fetchMissingBlobs(ctx.db, ctx.config, ctx.now(), ctx.fetch).catch((err: unknown) => console.warn(`[backup] fetching files after a restore failed: ${errorSummary(err)}`));
+  };
   app.get('/api/backups', async (req) => {
     requireUser(req);
     const rows = await ctx.db.query<BackupRow>(
@@ -82,7 +90,9 @@ export function registerBackups(app: FastifyInstance, ctx: AppCtx) {
     const { id } = parse(IdParam, req.params);
     const row = await ctx.db.one<{ data: Buffer }>(`SELECT data FROM backups WHERE id = $1`, [id]);
     if (!row) throw notFound('That backup');
-    return restoreBackup(ctx.db, ctx.config, Buffer.from(row.data), user.id);
+    const r = await restoreBackup(ctx.db, ctx.config, Buffer.from(row.data), user.id);
+    filesBack();
+    return r;
   });
 
   // what an uploaded file holds, before restoring it: when it was made, by which version, and how much is in it
@@ -98,6 +108,8 @@ export function registerBackups(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/backups/restore-upload', { bodyLimit: 250 * 1024 * 1024 }, async (req) => {
     const { user } = requireRecentMfa(req);
     if (!Buffer.isBuffer(req.body) || !req.body.length) throw badRequest('Choose a backup file (.atb) to restore.');
-    return restoreBackup(ctx.db, ctx.config, req.body, user.id);
+    const r = await restoreBackup(ctx.db, ctx.config, req.body, user.id);
+    filesBack();
+    return r;
   });
 }
