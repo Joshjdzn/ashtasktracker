@@ -167,6 +167,8 @@ server/
                         missed policies, re-resolving floating times after travel), handlers.ts (routine, group, pause,
                         occurrence, progress and timer ops)
   jobs/                 runner.ts (period-keyed runs in job_runs under advisory locks), index.ts (JOBS)
+  export/               collect.ts (your rows, NOT_EXPORTED, SECRET_COLUMN), readable.ts (CSV and Markdown), zip.ts (the streamed .zip,
+                        manifest, SHA256SUMS, README), verify.ts (checks an export)
   backup/               crypto.ts (ATB1 file format), snapshot.ts (BACKUP_TABLES / NOT_BACKED_UP, createSnapshot),
                         restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload,
                         download, list and delete), blobs.ts (attachment content: stored once, kept for backups, copied
@@ -732,6 +734,39 @@ reminders, or have none (`tasks.notify`, `routines.notify`).
   refused) → one transaction replaces the data, in foreign-key order → counts
   are verified → logged. **A restore drill runs in CI** (seed → snapshot → wipe →
   restore → deep-equal).
+
+### 13a. Export: your data, readable anywhere (R30)
+
+An export and a backup are different things. A **backup** restores Ash Tasks
+itself: encrypted, whole-server, read only by Ash Tasks. An **export**
+(`server/export/`, Settings → Export your data) is for you: one account's
+data as a .zip of open formats that needs nothing from Ash Tasks to read.
+
+- **What's in it:** `data/<table>.json` (every row of every table in
+  `BACKUP_TABLES` that's yours, every column except credentials and
+  bookkeeping; the complete record), `csv/*.csv` (the main records with names
+  instead of ids, formulas neutralised by `shared/csv.ts`), `readable/*.md`
+  (open tasks by project, finished tasks by year, projects and areas, people,
+  routines, notes), `calendar/ash-tasks.ics` (your appointments and blocks of
+  all time) and `attachments/<tasks|projects>/<id> <title>/<file>`.
+- **What isn't:** every table is exported or listed in `NOT_EXPORTED` with its
+  reason (a test fails on a new table that's neither); `SECRET_COLUMN` drops
+  any column that holds a credential or bookkeeping (`*_sealed`, `*_hash`,
+  tokens, watch channels); the account row is its profile only. A test looks
+  for every kind of credential in the output and for another account's data.
+- **Integrity:** `manifest.json` (format `ash-tasks-export`, version 1, the
+  schema version, account, counts, every file's size and SHA-256, what's left
+  out and why) and `SHA256SUMS` (for `sha256sum -c`). `server/export/verify.ts`
+  (and `npm run export:verify -- file.zip`) checks both: a changed, missing or
+  extra file is reported.
+- **Delivery:** `POST /api/export/check` needs a code from the last ten minutes
+  (and can ask for one); then the browser downloads `GET /api/export` directly,
+  which streams the zip as it's made (fflate), attachment by attachment, so a
+  large export never sits whole in the page or the server. An attachment whose
+  content is missing is listed in the manifest rather than failing the export.
+  Each export is in your history (`exported`).
+- **Not built:** importing an export (a restore uses a backup) and importing
+  from other apps (frozen scope).
 
 ## 14. Configuration
 

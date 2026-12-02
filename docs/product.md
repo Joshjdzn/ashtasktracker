@@ -788,6 +788,16 @@ free-form questions), exactly what's sent for each and to whom, and asks you to
 agree before turning it on; it shows your requests today and this month
 against the limits. Without a provider, it says so: everything else works.
 
+**Settings → Export your data (Phase 8, R30).** One button makes a .zip of
+everything that's yours, readable without Ash Tasks: notes in Markdown (open
+tasks by project, finished tasks by year, projects, people, routines, notes),
+spreadsheets (tasks, routines and their occurrences, commitments, time,
+calendar, custom fields, history), the complete record as JSON, a calendar
+file and your attachments in folders. A manifest and `SHA256SUMS` let you check
+it's complete. No credentials are ever in it. It needs a code from the last ten
+minutes. The page says how an export differs from a backup: an export is
+yours to read anywhere; a backup brings Ash Tasks itself back.
+
 Profile and time (current and home zone, 4 AM rollover, week start, working
 hours, capacity) · Navigation · Defaults (estimates, reminders, collapse of
 completed items, follow-up cadence, appointment-link behaviour, necessity by
@@ -796,7 +806,7 @@ for tasks and routines, agenda and review, escalation, Discord, push on each
 device, test) · This device (saving, storage, install the app) ·
 Integrations (Google Calendar, Anthropic, Discord, email-in) · API tokens ·
 Security (password, two-factor and recovery codes, signed-in devices) · Data
-(export, import, backups and off-site status, Trash) · Templates · Tags and
+(export, backups and off-site status, Trash; import isn't built) · Templates · Tags and
 fields · What's new.
 
 ## 18. Experience rules

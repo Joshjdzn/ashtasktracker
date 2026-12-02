@@ -72,6 +72,10 @@ describe('insights match figures worked out by hand', () => {
   it('each table saves as CSV, quoting what needs it', () => {
     expect(toCsv({ columns: ['Task', 'Times moved'], rows: [['Clean the garage, again', 4], ['Say "hi"', 1]] })).toBe('Task,Times moved\r\n"Clean the garage, again",4\r\n"Say ""hi""",1');
   });
+  it('a title a spreadsheet would run as a formula is saved as text', () => {
+    expect(toCsv({ columns: ['Task', 'Times moved'], rows: [['=HYPERLINK("http://x","y")', 3], ['@SUM(A1)', 1], ['-1 call', 2]] }))
+      .toBe('Task,Times moved\r\n"\'=HYPERLINK(""http://x"",""y"")",3\r\n\'@SUM(A1),1\r\n\'-1 call,2');
+  });
 });
 
 describe('the insights route', () => {

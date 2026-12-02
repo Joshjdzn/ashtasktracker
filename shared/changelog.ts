@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 14,
+    date: '2026-12-02',
+    title: 'Export everything, in files you can open anywhere',
+    body:
+      'Settings → Export your data makes one .zip of everything that’s yours: readable notes (open tasks by project, finished tasks by year, projects, people with what’s open between you and your notes, routines), spreadsheets (tasks, routines and each time they were due, commitments, recorded time, your calendar, custom fields and your full history), the complete record as JSON, a calendar file for any calendar app, and your attachments in a folder per task or project. It opens without Ash Tasks, and every file is listed with a checksum so you can check nothing is missing or changed. Passwords, codes, tokens and other credentials are never in it. It asks for a code from your authenticator app first, like a backup download. CSV files from Insights and the export now save a title that starts with = or + as text, so a spreadsheet can’t run it as a formula.',
+  },
+  {
     id: 13,
     date: '2026-12-02',
     title: 'What to do first and why, suggestions, capture from pasted text, Ask, and Insights',

@@ -34,6 +34,7 @@ import { registerCalendar } from './routes/calendar';
 import { registerNotify } from './routes/notify';
 import { registerAi } from './routes/ai';
 import { registerInsights } from './routes/insights';
+import { registerExport } from './routes/export';
 import { anthropicProvider, type AiProvider } from './ai/provider';
 
 export interface AppCtx {
@@ -166,6 +167,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
   registerCalendar(app, ctx);
   registerAi(app, ctx);
   registerInsights(app, ctx);
+  registerExport(app, ctx);
   registerNotify(app, ctx);
 
   // the built client (production); in development Vite serves it and proxies /api here

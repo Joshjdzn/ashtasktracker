@@ -6,6 +6,7 @@
 //
 // Pure: the server loads the history (more than a device keeps) and calls this.
 
+import { csvCell } from '../csv';
 import { addDays, daysBetween, weekStartOf } from '../time/civil';
 import { civilOf } from '../time/zone';
 import type { Area, Project, Routine, Task } from '../tasks/model';
@@ -198,8 +199,7 @@ export function insights(x: InsightsInput): Section[] {
   return sections;
 }
 
-/** A table as CSV (RFC 4180: fields with commas, quotes or line breaks are quoted). */
+/** A table as CSV (shared/csv.ts: quoted where needed, never run as a formula). */
 export function toCsv(t: Table): string {
-  const cell = (v: string | number) => { const s = String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  return [t.columns, ...t.rows].map((r) => r.map(cell).join(',')).join('\r\n');
+  return [t.columns, ...t.rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }

@@ -1,11 +1,11 @@
 // Settings, like a phone's: a menu, then one page per area: profile and time,
 // navigation, notifications, fields, projects, security, devices, this device,
-// API tokens, backups.
+// API tokens, export, backups.
 
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArchiveRestore, ArrowDown, ArrowUp, BellRing, CalendarDays, Clock3, FolderKanban, SlidersHorizontal, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ArchiveRestore, ArrowDown, FileArchive, ArrowUp, BellRing, CalendarDays, Clock3, FolderKanban, SlidersHorizontal, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Sparkles, Trash2, Upload } from 'lucide-react';
 import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type CleanupRunInfo, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
 import { api, ApiError, useSave } from '../api';
 import { NAV_META, useBoot } from '../components/Shell';
@@ -34,6 +34,7 @@ const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = 
   { to: 'devices', title: 'Devices', sub: 'Where you’re signed in, and for how long', icon: <LaptopMinimal aria-hidden /> },
   { to: 'this-device', title: 'This device', sub: 'Its copy of your tasks, storage, changes waiting', icon: <HardDrive aria-hidden /> },
   { to: 'tokens', title: 'API tokens', sub: 'For Shortcuts and other tools', icon: <KeyRound aria-hidden /> },
+  { to: 'export', title: 'Export your data', sub: 'Everything, in files you can open anywhere', icon: <FileArchive aria-hidden /> },
   { to: 'backups', title: 'Backups', sub: 'Encrypted copies, off-site status, restore', icon: <DatabaseBackup aria-hidden /> },
 ];
 
@@ -83,6 +84,7 @@ export function SettingsPage() {
       <Route path="devices" element={<Section title="Devices"><TrustedDays /><DeviceSettings /></Section>} />
       <Route path="this-device" element={<Section title="This device"><ThisDevice /></Section>} />
       <Route path="tokens" element={<Section title="API tokens"><TokenSettings /></Section>} />
+      <Route path="export" element={<Section title="Export your data"><ExportSettings /></Section>} />
       <Route path="backups" element={<Section title="Backups"><BackupSettings /></Section>} />
       <Route path="*" element={<Navigate to="/settings" replace />} />
     </Routes>
@@ -462,6 +464,49 @@ function TokenSettings() {
 const REASON: Record<string, string> = {
   scheduled: 'Automatic', startup: 'At start-up', manual: 'You made it', before_restore: 'Before a restore', before_import: 'Before an import', uploaded: 'Uploaded',
 };
+
+// ── export ────────────────────────────────────────────────────────────────
+
+/** Everything as one .zip (R30, server/export): checked for a recent code first, then saved by the browser straight to a file. */
+function ExportSettings() {
+  const toast = useToast();
+  const reauth = useReauth();
+  const [busy, setBusy] = useState(false);
+  const start = async () => {
+    setBusy(true);
+    try {
+      await reauth(() => api('/api/export/check', { body: {} }));
+      // a plain download, so even a large export never has to fit in this page's memory
+      Object.assign(document.createElement('a'), { href: '/api/export', download: '' }).click();
+      toast({ kind: 'ok', message: 'Your export is downloading. It can take a minute with many files.' });
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === 'cancelled')) toast({ kind: 'error', message: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Panel title="Export everything" sub="All your tasks, routines, projects, people, notes, time, calendar and files, in one .zip that opens without Ash Tasks.">
+        <div className="stack s3">
+          <ul className="plain-list small">
+            <li><b>Readable notes</b> (Markdown): open tasks by project, finished tasks by year, projects, people, routines and notes.</li>
+            <li><b>Spreadsheets</b> (CSV): tasks, routines and each time they were due, commitments, recorded time, your calendar, custom fields and your history.</li>
+            <li><b>The complete record</b> (JSON), a <b>calendar file</b> for any calendar app, and your <b>attachments</b> in a folder per task or project.</li>
+          </ul>
+          <p className="muted small">Passwords, codes, passkeys, tokens and other credentials are never included. The file isn’t encrypted, so keep it somewhere private.</p>
+          <div><Button variant="primary" icon={<Download aria-hidden />} busy={busy} onClick={() => void start()}>Export everything</Button></div>
+        </div>
+      </Panel>
+      <Panel title="Check it’s complete" sub="Every file is listed with its checksum.">
+        <p className="small">Unzip it, open a terminal in the folder and run <code>sha256sum -c SHA256SUMS</code> (on a Mac, <code>shasum -a 256 -c SHA256SUMS</code>). Every line should end in OK. The README inside explains every folder.</p>
+      </Panel>
+      <Panel title="Export or backup?">
+        <p className="small">An export is for you: open files you can read, search or take elsewhere. A <Link to="/settings/backups">backup</Link> is for bringing Ash Tasks itself back after a problem: encrypted with your backup key, and only Ash Tasks can read it.</p>
+      </Panel>
+    </>
+  );
+}
 
 function BackupSettings() {
   const { me } = useBoot();

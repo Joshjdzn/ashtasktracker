@@ -322,6 +322,33 @@ export async function buildFeed(db: Db, userId: number, now: Date): Promise<stri
   return `${lines.map(fold).join('\r\n')}\r\n`;
 }
 
+/**
+ * For the export (server/export): every appointment you made here and every time block, of all time, as one
+ * calendar file other apps can import. Tasks are in the export's tables, and Google's events are in Google.
+ */
+export async function exportCalendar(db: Db, userId: number, now: Date): Promise<string> {
+  const zone = (await db.one<{ tz: string }>(`SELECT current_tz AS tz FROM users WHERE id = $1`, [userId]))!.tz;
+  const ev: string[][] = [];
+  const blocks = await db.query<{ id: number; title: string; start_at: string; end_at: string }>(
+    `SELECT b.id, t.title, b.start_at, b.end_at FROM time_blocks b JOIN tasks t ON t.id = b.task_id
+      WHERE b.user_id = $1 AND b.deleted_at IS NULL ORDER BY b.start_at, b.id`, [userId]);
+  for (const b of blocks) ev.push([`UID:block-${b.id}@ash-tasks`, `DTSTART:${utc(b.start_at)}`, `DTEND:${utc(b.end_at)}`, `SUMMARY:${esc(b.title)}`, 'TRANSP:OPAQUE', 'CATEGORIES:Time block']);
+  const appts = await db.query<{ id: number; title: string; location: string; description: string; all_day: boolean; start_at: string | null; end_at: string | null; start_date: string | null; end_date: string | null; status: string }>(
+    `SELECT e.id, e.title, e.location, e.description, e.all_day, e.start_at, e.end_at, to_char(e.start_date, 'YYYY-MM-DD') AS start_date, to_char(e.end_date, 'YYYY-MM-DD') AS end_date, e.status
+       FROM events e JOIN calendars c ON c.id = e.calendar_id
+      WHERE e.user_id = $1 AND c.source = 'local' AND e.deleted_at IS NULL ORDER BY coalesce(e.start_at::text, e.start_date::text), e.id`, [userId]);
+  for (const a of appts) {
+    const when = a.all_day ? [`DTSTART;VALUE=DATE:${day(a.start_date!)}`, `DTEND;VALUE=DATE:${day(a.end_date!)}`] : [`DTSTART:${utc(a.start_at!)}`, `DTEND:${utc(a.end_at!)}`];
+    ev.push([`UID:appt-${a.id}@ash-tasks`, ...when, `SUMMARY:${esc(a.title)}`, ...(a.location ? [`LOCATION:${esc(a.location)}`] : []), ...(a.description ? [`DESCRIPTION:${esc(a.description)}`] : []),
+      `STATUS:${a.status === 'cancelled' ? 'CANCELLED' : a.status === 'tentative' ? 'TENTATIVE' : 'CONFIRMED'}`, 'TRANSP:OPAQUE', 'CATEGORIES:Appointment']);
+  }
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Ash Tasks//Export//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Ash Tasks (export)', `X-WR-TIMEZONE:${zone}`];
+  const stamp = utc(now);
+  for (const e of ev) lines.push('BEGIN:VEVENT', `DTSTAMP:${stamp}`, ...e, 'END:VEVENT');
+  lines.push('END:VCALENDAR');
+  return `${lines.map(fold).join('\r\n')}\r\n`;
+}
+
 /** Every subscription that's due (hourly, or marked by you): fetched, stored, and tied tasks followed. A failure is noted on the calendar and tried again in an hour. */
 export async function syncIcsAll(d: IcsDeps): Promise<{ calendars: number; changed: number; failed: number }> {
   const now = d.now();
