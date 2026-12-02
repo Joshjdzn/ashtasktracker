@@ -1010,6 +1010,25 @@ export (a restore uses the backup); the old Phase 8 list's system health
     redacted, shown and deleted for good; precision and recall reported
     separately (commitments first), for the rules and on held-out batches.
 
+**Results (12/2).** The full report, with the go/no-go, is
+[release.md](release.md): **not production-ready until three launch checks
+pass** (deploy; R1/R29's off-site round trip; R15's notifications on your
+devices). Built and tested on PGlite and Postgres 16, desktop and phone.
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✅ | [security-review.md](security-review.md): 51 findings, none critical; the 3 high fixed and replayed in tests; 2 medium and 1 low mitigated, 3 info accepted, with reasons. Separate reviewers, not an independent audit. `npm audit`: 0 |
+| 2 | ✅ (separate review) | `test/notify.test.ts`: RFC 8291's vector; every message decrypted by `http_ece`, every VAPID token verified by `jose` |
+| 3 | ✅ (real devices: setup check) | `test/passkeys.test.ts`, `e2e/passkeys.spec.ts` (virtual authenticator, desktop and phone) |
+| 4 | ✅ | `test/export.test.ts` |
+| 5 | ✅ in tests; R1 open for real | `test/recovery.test.ts`, `test/google.test.ts` (a restore), `test/offsite-cleanup.test.ts`; [recovery.md](recovery.md) |
+| 6 | ✅ | [performance.md](performance.md): at ten years, bootstrap 3.8 ms, incremental sync 8.2 ms, search 89.8 ms at p95 |
+| 7 | ✅ | [accessibility.md](accessibility.md); `e2e/a11y.spec.ts`: no axe findings on 32 screens, desktop and phone |
+| 8 | ✅ | [production.md](production.md) §14 |
+| 9 | ✅ | `test/status.test.ts`, `test/jobs.test.ts` (a job interrupted by a restart runs again, once); [operations.md](operations.md) |
+| 10 | ✅ server week; browser: a whole day | `test/week.test.ts` (seven days, both databases); `e2e/workday.spec.ts` (a whole day, desktop and phone) with the offline, two-device and notification specs. A seven-day browser run wasn't built |
+| 11 | ✅ | `test/capture-samples.test.ts`, `test/capture-heldout.test.ts` |
+
 ## 4. Register: deferred requirements and open criteria
 
 Everything that was moved, refined or left open, in one place, so nothing

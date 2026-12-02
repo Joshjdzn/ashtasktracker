@@ -17,7 +17,10 @@ application with its own database.
 | [docs/recurrence.md](docs/recurrence.md) | The recurrence engine: rules, DST, windows, goals and measures, missed policies, edits, 45 edge cases |
 | [docs/plan.md](docs/plan.md) | Decisions made, what still needs you, the nine phases and their acceptance criteria, and the register of everything deferred or open |
 | [docs/production.md](docs/production.md) | Putting it into production: the repository, Railway, the database, variables and secrets, your address, off-site backups, push on each device, Discord, the iPhone Shortcut, sharing from Android, Google Calendar, AI and its costs; how far each integration is proven, and the real-world checks to record |
+| [docs/operations.md](docs/operations.md) | Running it: Settings → Status, what fixes itself and what needs you, updating, rolling back, dependencies, changing secrets |
+| [docs/performance.md](docs/performance.md) | Measured on one, five and ten years of history: what was slow, what was changed, what still grows |
 | [docs/accessibility.md](docs/accessibility.md) | Every major screen on a computer and a phone: what axe, the keyboard and a touch-target check found, what was fixed, and what's left |
+| [docs/release.md](docs/release.md) | The release report after Phase 8: the go/no-go and the three launch checks, what was proven and how, what's open, and what comes from real use |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it's built and why: React vs server-rendered, the design system, data, offline sync, undo, jobs, calendar, notifications, backups, security |
 | [docs/schema.sql](docs/schema.sql) | The target data model (54 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (65 checks) |
 | [CLAUDE.md](CLAUDE.md) | Working rules for anyone (or any agent) changing the code |
@@ -41,15 +44,19 @@ application with its own database.
     to them, time blocks, capacity with your own hours, calendar reminders,
     ICS subscriptions and a private feed, and Google Calendar (*Beta* until
     its real-account check, plan.md R34).
-- **Phase 7 is built and awaiting your review:** what to do first and why
-  (*Your day* on Today, the Overview, the morning agenda), scheduling help
-  (*Find time*, deadline and project risk), one suggestions system (accept,
-  dismiss, snooze, feedback), *Capture text* (pasted messages into reviewed
-  proposals, by rules, offline), *Ask*, *Insights*, and the weekly review's
-  summary and suggestions. AI is optional and off: built and tested against a
-  stand-in, not yet verified against the real provider (plan.md R40).
+- **Phase 7 is built and approved** (12/2): what to do first and why,
+  scheduling help, one suggestions system, *Capture text*, *Ask*, *Insights*
+  and the weekly review's summary. AI is optional and off: tested against a
+  stand-in, not yet against the real provider (plan.md R40).
+- **Phase 8, the last planned phase, is built and awaiting your review:** a
+  security review of the whole app, passkeys, a complete export, backup and
+  recovery tests, performance on ten years of history, accessibility, one
+  production guide, Settings → Status, and a full-week test.
+  **[docs/release.md](docs/release.md) has the go/no-go: not
+  production-ready until three launch checks pass** (deploy; the off-site
+  backup round trip; notifications on your devices).
 - **Results:** per acceptance criterion in
-  [docs/plan.md](docs/plan.md#phase-7-intelligence-and-automation),
+  [docs/plan.md](docs/plan.md#phase-8-final-security-review-and-production-readiness),
   which also tracks everything deferred or still open (§4).
 - **What you set up yourself:** [docs/production.md](docs/production.md); running it: [docs/operations.md](docs/operations.md).
 

@@ -138,7 +138,8 @@ server/
   config.ts             loadConfig(): every environment variable, validated; ENV_VARS (checked against .env.example)
   http.ts               HttpError and helpers, parse() with zod, clientIp
   owner.ts              the one account from OWNER_EMAIL / OWNER_PASSWORD (and its "Me" person); OWNER_PASSWORD_RESET
-  db/                   db.ts (Db: pg or PGlite with pg_trgm, tx, exec, withLock), migrate.ts (MIGRATIONS, SCHEMA_VERSION), migrations/
+  db/                   db.ts (Db: pg or PGlite with pg_trgm, tx, snapshot, exec, withLock; a connection's queries run in turn, so
+                        a Promise.all inside a transaction is safe), migrate.ts (MIGRATIONS, SCHEMA_VERSION), migrations/
   auth/                 password.ts (scrypt), totp.ts (RFC 6238 + recovery codes), sessions.ts (trusted devices, the new token
                         at the second factor, revoking and push), throttle.ts (guarded: counted before checked), device.ts
                         (known devices), passkeys.ts (WebAuthn), lockdown.ts, tokens.ts (API tokens), guard.ts (requireUser,
@@ -147,6 +148,7 @@ server/
   ids.ts                uuidFrom (stable ids from a seed)
   crypto/seal.ts        AES-256-GCM sealing of stored secrets (HKDF from SESSION_SECRET)
   outbox.ts             each account's key pair for sealed changes, and opening them for that account (§8)
+  status.ts             Settings → Status: backups, off-site copies, each job, connections, failed deliveries (Phase 8)
   people/               handlers.ts (notes, Nudge, area reviews), notes.ts (making a note; "Replied" on a finished reply)
   projects/             handlers.ts (custom field, template, review and attachment ops), instantiate.ts (a planned project
                         made exactly once, from a template or a recurring routine)
@@ -177,7 +179,7 @@ server/
                         restore.ts (also into a new database), retention.ts (the ladder), offsite.ts (S3 SigV4 upload,
                         download, list and delete), blobs.ts (attachment content: stored once, kept for backups, copied
                         off-site, §13), offsite-cleanup.ts (off-site retention: old snapshots, and files nothing kept needs)
-  routes/               auth.ts (sign-in, enrolment, reauth), me.ts (bootstrap, profile, undo, password, devices,
+  routes/               auth.ts (sign-in, enrolment, reauth, moving to a new authenticator app), status.ts (Settings → Status), me.ts (bootstrap, profile, undo, password, devices,
                         outbox/unseal), tokens.ts, backups.ts, data.ts (ops, sync, search, history, a routine's history,
                         archive, capture, a project's history, everything finished with a person, the commitment
                         history a page at a time), notify.ts (history, read, act, settings, Discord, push subscriptions,
@@ -230,7 +232,9 @@ test/                   vitest: unit and API suites (PGlite, or real PostgreSQL 
 e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks, security, routines, phase3,
                         settle-in, studio, workday, calendar, google, intel) and phone (phone, workday) specs, on the production
                         build; helpers.ts; fake-google-server.ts (the stand-in for Google the specs use)
-scripts/                dev.mjs; eval-capture.ts (R40: the capture evaluation against a real AI provider, by hand only)
+scripts/                dev.mjs; eval-capture.ts (R40: the capture evaluation against a real AI provider, by hand only);
+                        verify-export.ts, backup-drill.ts; seed-history.ts, measure.ts, measure-browser.ts (Phase 8: years
+                        of made-up history, and the timings in docs/performance.md; never against a real account)
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
@@ -269,14 +273,14 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 |---|---|
 | Account | `users` (one row today, `role='owner'`). Created on first start from `OWNER_EMAIL` + `OWNER_PASSWORD`. Sign-up doesn't exist. |
 | Password | scrypt (N=2¹⁵, r=8, p=3: one of OWASP's settings equal to N=2¹⁷) with a random salt, compared in constant time; older hashes verify and are upgraded at the next sign-in. Changed in Settings (needs the current password and a code, both throttled like signing in). |
-| Second factor | **TOTP** (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step), **mandatory**: the first sign-in enrols it. Replay is refused (the last accepted step is stored). 10 single-use recovery codes, stored as SHA-256 hashes (they're high-entropy). |
-| Passkeys (Phase 8, R14) | WebAuthn through **SimpleWebAuthn** (`server/auth/passkeys.ts`, `client/src/passkeys.ts`): several per account, named, with when each was last used, each removable. **User verification is required**, so a passkey on its own signs in with both factors; it also stands in for the code at the code step and to confirm it's you. Challenges are random, stored (`webauthn_challenges`), single-use, good for 5 minutes and bound to their purpose (and, to register or confirm, to the account and session); the relying party is `PUBLIC_URL`'s host. The signature counter only moves forward (a copied authenticator is refused). Adding or removing one needs a fresh code; TOTP and recovery codes stay, so losing every passkey loses nothing. Passkeys are credentials: never in a backup or an export. |
+| Second factor | **TOTP** (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step), **mandatory**: the first sign-in enrols it. Replay is refused (the last accepted step is stored). 10 single-use recovery codes, stored as SHA-256 hashes (they're high-entropy). **Move to a new authenticator app** (Settings → Security; Phase 8): with a second factor just given, a new secret replaces the old once a code from it matches; recovery codes and passkeys stay, and the change is announced. A secret that can't be opened (after `SESSION_SECRET` changed) counts as no app: recovery codes and passkeys still sign in (D91). |
+| Passkeys (Phase 8, R14) | WebAuthn through **SimpleWebAuthn** (`server/auth/passkeys.ts`, `client/src/passkeys.ts`): several per account, named, with when each was last used, each removable. **User verification is required**, so a passkey on its own signs in with both factors; it also stands in for the code at the code step and to confirm it's you. Challenges are random, stored (`webauthn_challenges`), single-use, good for 5 minutes and bound to their purpose (and, to register or confirm, to the account and session); the relying party is `PUBLIC_URL`'s host. The signature counter only moves forward (a copied authenticator is refused). **Adding one needs a code typed for it** (authenticator or recovery code, not a passkey and not just a recent sign-in), so a stolen session can't add a passkey that would outlast it; removing one needs a fresh code. Sign-in challenges are limited to 10 a minute per address (600 overall). The lockdown and `OWNER_PASSWORD_RESET` remove every passkey. TOTP and recovery codes stay, so losing every passkey loses nothing. Passkeys are credentials: never in a backup or an export. |
 | Sessions | A random 256-bit token in an `httpOnly`, `SameSite=Lax` cookie (`__Host-ash_tasks_session`, `Secure`, on HTTPS; `ash_tasks_session` in development); only its SHA-256 is stored. A session is *partial* (password only) until the second factor passes: it lasts 10 minutes, shows in Devices as "password entered, no code yet", and can only reach `/api/auth/*`. **When the second factor passes, a new session replaces it** (a new token), so a token planted before you signed in is never the one signed in. **Trusted devices** (*Keep me signed in on this device*, on by default): signed in for **90 days** from the last use (or **a year**, your choice in Settings → Devices), sliding, with the cookie re-sent as it slides; **no session outlives 400 days** from when it began. Choosing a year needs a fresh code; going back to 90 days shortens every trusted session at once. Untrusted: 12 hours. A **device cookie** (`ash_tasks_device`, 400 days, hashed in `sessions.device_hash`) marks a browser you've finished signing in on: a *known device*. |
 | Re-authentication | Only for rare, sensitive actions: downloading or restoring a backup, exporting, changing the password, creating an API token, new recovery codes, adding or removing a passkey, setting Discord or turning push on, the calendar feed, connecting Google, longer trusted days, the lockdown. These need a code (or a passkey) from the last 10 minutes (`sessions.mfa_at`). Everyday use never asks. |
-| Throttling (`server/auth/throttle.ts`) | Every password, code and passkey goes through `guarded`: under one advisory lock the limits are checked and the attempt **written as a failure first**, then the secret is checked and only then marked a success, so requests sent all at once are counted one by one. Wrong codes are counted **apart** from wrong passwords and never cleared by a right password. Strangers: per address 10, per account 10 passwords / **5 codes** in 15 minutes and **20 codes a day**, 200 passwords / 50 codes overall. A known device has its own 10, so strangers can't lock you out of it. From the third wrong code after a right password, one notice says someone has your password. Counted from `login_attempts`, so restarts don't reset it. The address is the one `TRUST_PROXY_HOPS` proxies saw, never one the caller wrote. |
+| Throttling (`server/auth/throttle.ts`) | Every password, code and passkey goes through `guarded`: under one advisory lock the limits are checked and the attempt **written as a failure first**, then the secret is checked and only then marked a success, so requests sent all at once are counted one by one. Wrong codes are counted **apart** from wrong passwords and never cleared by a right password. Strangers: per address 10, per account 10 passwords / **5 codes** in 15 minutes and **20 codes a day**, 200 passwords / 50 codes overall. A known device has its own 10 (and a daily ceiling on codes, so a stolen laptop can't work through them), so strangers can't lock you out of it. From the third wrong code after a right password, one notice says someone has your password. Counted from `login_attempts`, so restarts don't reset it. The address is the one `TRUST_PROXY_HOPS` proxies saw, never one the caller wrote. |
 | API tokens | `at_` + 32 random bytes, shown once, stored hashed, scoped (`capture`, `read`, `write`, `backup`), optionally expiring (90 days or a year), revocable, with last-used time. Bearer only (no cookies, so no CSRF exposure). A token without `read` gets back whether each change worked, never the records. |
 | Push and Discord | Turning push on, or setting a Discord webhook, needs a fresh code (a stolen session can't send your reminders elsewhere). A push subscription belongs to the session that made it: signing out or revoking that device turns its push off. |
-| Lockdown | *Sign out everywhere and turn off access* (Settings → Devices, with a fresh code): every other session (and its push), every API token, the calendar feed and the Discord webhook, in one transaction. |
+| Lockdown (`server/auth/lockdown.ts`) | *Sign out everywhere and turn off access* (Settings → Devices, with a fresh code), in one transaction: ends every other session (and its push) and **forgets those devices** (a stolen laptop no longer counts as one you've signed in on), revokes every API token, turns off the calendar feed, removes the Discord webhook and **every passkey** (one could have been added from a stolen session). This device stays signed in. |
 | Recovery | `OWNER_PASSWORD_RESET=1` resets the password to `OWNER_PASSWORD`, clears the second factor and recovery codes and runs the lockdown with passkeys included, **once per password** (a keyed hash of the password it used is kept, so a restart with the variable still set changes nothing), logged loudly. Remove it afterwards. Anyone with Railway access controls the app anyway. |
 | This device | A sign-out made offline is finished when the device is back online, and the app doesn't open from the device's copy until then. A device that hasn't heard from the server that you're signed in for **14 days** clears its copy as if signed out (unsaved changes sealed for the server first): a lost device kept offline doesn't keep your tasks readable. The device's own disk encryption and screen lock remain the main protection of the copy. |
 | Logs | Errors are logged by their route pattern and kind (`server/log.ts`): never the address as sent (it can hold a feed secret or an OAuth code), and for database errors only the code, constraint, table and column, never the values. |
@@ -311,7 +315,9 @@ refused even under concurrency. Each phase moves its tables into
 | **Time blocks** (`time_blocks`): a task, a start and an end, `done_at`, and the copy in Google (`remote_*`) | Time set aside without copying the task; several per task; a done block can record its time once (`time_entries.block_id`) (D60) |
 | **Integrity in the database**: cycle triggers (serialised by advisory locks), shape CHECKs, partial unique indexes | Holds whichever code path writes |
 | **Fractional-index `rank` keys** | Reorder by writing one row |
-| **Full-text search + `pg_trgm`** | Typo-tolerant search and duplicate detection without another service |
+| **Full-text search + `pg_trgm`** | Typo-tolerant search and duplicate detection without another service. Fuzzy matches are written as the operators (`q <% title`, `name % q`) with their thresholds set for the transaction, so the trigram indexes answer them; `word_similarity(q, title) > 0.45` reads every row (D88) |
+| **An index under every foreign key from `tasks`** (`carried_into_id`, `section_id`, `rule_id`, `area_id`, `parent_id`, and `project_id` including tasks in the trash) | Deleting a row these name otherwise reads every task: restoring ten years spent 108 of 125 s on it (migrations 017 and 018, D89) |
+| **Hot queries answered from indexes** (migration 018): "changed since" on every synced table; a new task's place after the last one (`tasks_top_rank`); the sync's task and project queries and a project's history written as unions of indexed lookups, not an `OR` with subqueries | An incremental sync with nothing new read every task (24 ms → 0.1 ms on ten years); placing a new task read every task (10 ms → 0.1 ms) (D92) |
 | **Attachments in Postgres**: content once per account by SHA-256 (`blobs`), rows that name it (`attachments`, on a task or a project); 25 MB a file, 1 GB an account | No second storage service. Snapshots carry the rows, not the bytes, and content is kept while any snapshot could need it (§13, D51). Object storage later if needed (past ~1 GB). |
 
 **Idempotency, everywhere it matters:** task `idempotency_key` (per user) ·
@@ -446,7 +452,11 @@ source of truth; each device keeps **a copy** and **an outbox**
 
 All in-process (`node-cron`), each under `pg_try_advisory_lock(job)` and
 recorded in `job_runs (job, run_key)`. A second process, or a re-run of the
-same period, finds the row and skips it.
+same period, finds the row and skips it. A failed run is retried after 15
+minutes; a run a restart or crash cut off (its row still `running`, and no
+process holding the job's lock) is picked up at the next tick. Settings →
+Status shows each job's last run and what a failed one said
+(`server/status.ts`, [docs/operations.md](docs/operations.md)).
 
 | Job | When | Phase |
 |---|---|---|
@@ -826,6 +836,13 @@ stored in the database, sent to a device or logged.
   `npm start`. Migrations and the startup backup run before listening, and
   `/healthz` gates traffic.
 
+- **Performance** (Phase 8, [docs/performance.md](docs/performance.md)):
+  `npm run seed:history -- --years N` writes one, five or ten years of a
+  made-up life into an empty database; `npm run measure` times the main
+  requests and the device's own work on it, and `npm run measure:browser` the
+  screens in Chromium, on a computer and on a phone-sized screen with the CPU
+  slowed 4×.
+
 ## 16. Decisions log
 
 | # | Decision | Status |
@@ -908,14 +925,19 @@ stored in the database, sent to a device or logged.
 | D76 | The AI client gets its address and key only from `server/config.ts` (the SDK would otherwise read stray `ANTHROPIC_*` variables), and API tokens can't use AI (signed-in only) | Decided (security, cost) |
 | D77 | The Overview gains *What's next* and *Suggestions*; Today's briefing loads after the page; the shell carries no suggestion count, keeping the first download under 800 kB | Decided |
 | D78 | Text addressed to the app or an AI ("ignore previous instructions", "approve all") is set aside by the rules and never proposed | Decided (a held-out finding) |
-| D79 | Passkeys through SimpleWebAuthn (an established library), user verification required, so a passkey alone signs in with both factors; TOTP stays mandatory and recovery codes stay; challenges stored, single-use, 5 minutes, bound to purpose, account and session; passkeys never in backups or exports | Decided (Phase 8, R14) |
+| D79 | Passkeys through SimpleWebAuthn (an established library), user verification required, so a passkey alone signs in with both factors; TOTP stays mandatory and recovery codes stay; adding one needs a typed code; challenges stored, single-use, 5 minutes, bound to purpose, account and session, and limited per address; passkeys never in backups or exports | Decided (Phase 8, R14) |
 | D80 | The sign-in throttle records each attempt as a failure before checking it, under one lock; wrong codes are counted apart from wrong passwords (5 per 15 minutes, 20 a day from strangers); a known device has its own allowance | Decided (security review AUTH-1, AUTH-2, AUTH-4) |
 | D81 | A new session token when the second factor passes; partial sessions last 10 minutes and are listed; no session outlives 400 days; `__Host-` cookie on HTTPS | Decided (AUTH-7, AUTH-9) |
-| D82 | Turning push on or setting Discord needs a fresh code; push belongs to the session that made it; one lockdown action ends every other session, token, the feed and Discord | Decided (AUTH-6, EXT-3) |
+| D82 | Turning push on or setting Discord needs a fresh code; push belongs to the session that made it; one lockdown action ends every other session and forgets those devices, and turns off every token, the feed, Discord and every passkey | Decided (AUTH-6, EXT-3) |
 | D83 | A device that hasn't confirmed it's signed in for 14 days clears its copy (unsaved changes sealed first); an offline sign-out is finished when back online | Decided (EXT-4, EXT-5) |
 | D84 | The export is separate from the backup: one account, unencrypted open formats readable without Ash Tasks, checksums and a manifest, no credentials, a fresh code to download, streamed; importing it isn't built (a restore uses a backup) | Decided (Phase 8, R30) |
 | D85 | The security review was done by separate reviewers (separate agent sessions given the code and the threat model, not the author's conclusions), plus the author; Web Push is also checked against independent implementations (http_ece, jose) in CI. No human third-party audit has been done: the report says so | Decided (Phase 8 #1, R22) |
 | D86 | Error logs carry the route pattern and the error's kind (for database errors: code, constraint, table, column), never values or the address as sent | Decided (AUTH-11, EXT-7) |
 | D87 | `OWNER_PASSWORD_RESET` happens once per password and runs the lockdown, passkeys included | Decided (AUTH-10) |
+| D88 | Fuzzy search uses pg_trgm's operators with per-transaction thresholds, so indexes answer it (search on ten years: 117 ms → 4 ms) | Decided (Phase 8 performance) |
+| D89 | Every foreign key from `tasks` has an index (migration 017) | Decided (Phase 8 performance) |
+| D90 | A long task list shows its first 100 rows, with Show more and Show all; a project's reorderable List shows every row | Decided (Phase 8 performance: a large backlog took seconds to render on a phone) |
+| D91 | A stored secret sealed under an earlier `SESSION_SECRET` doesn't stop the app: the outbox key is made again, and the authenticator app's codes can't be checked (recovery codes and passkeys still sign in) | Decided (Phase 8 operations) |
+| D92 | The hot paths' queries are written so an index answers each part (unions, not `OR` with subqueries; `parent_id IS NULL` / `= $2`, not `IS NOT DISTINCT FROM`); docs/performance.md lists them with their plans | Decided (Phase 8 performance) |
 | D93 | On a phone every control is a 44 px target: one block at the end of `app.css` (and of `calendar.css`, `intel.css`) raises small buttons, filters and fields there, and links that stand on their own get the area from padding cancelled by a negative margin, so nothing moves; the exceptions (links in sentences, secondary chips, labelled checkboxes, events sized by their length) are in docs/accessibility.md | Decided (Phase 8 accessibility) |
 | D94 | An element's accessible name holds its visible words in their order, with anything only for screen readers after them (WCAG 2.5.3); axe runs on 32 screens, desktop and phone, with data on them, and cleans up after itself | Decided (Phase 8 accessibility) |
