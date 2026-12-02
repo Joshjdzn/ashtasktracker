@@ -50,7 +50,7 @@ Phase 0. Each phase ends usable, and from the end of Phase 2 you can live in it.
 P0 Foundation → P1 Tasks, capture, offline → P2 Routines, Today, Communications → P3 Notifications & PWA
                                                      ├→ P4 People & commitments
                                                      └→ P5 Projects, templates, weekly review
-                                        P3 + P5 → P6 Calendar & Google → P7 Intelligence → P8 Insights & hardening
+                                        P3 + P5 → P6 Calendar & Google → P7 Intelligence → P8 Security & production readiness
 ```
 
 ### Definition of done (every phase, every PR)
@@ -857,10 +857,17 @@ the daily briefing and the weekly summary, and capacity-based project risk
    progressive disclosure, history and conflict-safe Undo; both databases,
    desktop and phone.
 
-**Status: built, awaiting your review (12/2/2026).** Everything works with
-no AI provider; AI is built, tested against a stand-in, and **not yet
-verified** against the real provider (R40). Built and tested as below, on
-PGlite and Postgres 16, desktop and phone.
+**Status: approved (12/2/2026).** You approved the implementation, the
+decisions, the tests and the Phase 6 conditions' resolution, and in particular
+the deterministic-first design, optional AI, explained recommendations,
+changes only by approval, the one suggestions system and a fully working app
+without an AI provider. Your decisions on what was open: AI stays
+*unverified* until tested against the real provider (R40); capture samples
+only when you choose them, kept on your device (R41); suggestion thresholds
+unchanged until real use says otherwise (R42); Insights performance measured
+in Phase 8 (R43); Google write access stays out of scope (R36). Everything
+works with no AI provider. Built and tested as below, on PGlite and
+Postgres 16, desktop and phone.
 
 **Results (12/2).**
 
@@ -868,7 +875,7 @@ PGlite and Postgres 16, desktop and phone.
 |---|---|---|
 | 1 | ✅ | `test/intel.test.ts`: tiers and every reason in words (overdue, due, a promise, preparation by how close, a follow-up due, a closing routine window, what it unblocks, fit with today's open time; never a length without an estimate); nothing changed; **property test** (300 runs): a task marked urgent, must or due today is never ranked below the same task without it. `e2e/intel.spec.ts`: *Your day* with its reasons and *How this is ordered*. `test/ask.test.ts`: the same order answers "most important today". |
 | 2 | ✅ | `test/intel.test.ts`: open slots after what a task waits for, when it's available, before its deadline; sessions of up to 90 minutes, one a day, saying when they don't fit; only optional work moved off an overloaded day, never past a deadline or what depends on it; deadline risk cumulative and explained, unestimated tasks named and not counted; project risk (R35); preparation before an appointment; **property test** (150 generated weeks): no slot outside open time or a day's free time, before now, after a deadline, before its availability or what it waits for, and none overlapping. Applied only by your choice: `e2e/intel.spec.ts` (*Find time*, *Block it*). |
-| 3 | ✅ (rules) | `test/capture-extract.test.ts` over 69 messages, chats, emails and notes (`test/fixtures/capture-eval.ts`): 100% precision and recall on the whole set, every proposal quoting words that are in the text. **Honestly:** that's after tuning on it. The two held-out batches, each scored before any change for it, were 76.5% (first) and 78.6% (second) precision; the general gaps they showed were fixed (R41). Ambiguous dates and people have no value until you choose; duplicates start unticked; text addressed to the app is set aside; what you keep is one batch, one Undo, on the server and on the device offline. `e2e/intel.spec.ts`: review, a two-way date settled, edited, one left out, added, undone; offline. |
+| 3 | ✅ (rules) | `test/capture-extract.test.ts` over 69 messages, chats, emails and notes (`test/fixtures/capture-eval.ts`), every proposal quoting words that are in the text. **The rules were tuned on this set**, so their score on it only shows they still handle what was fixed; it says nothing about messages they haven't seen. What does: the two held-out batches, each scored on first sight, before any change for it, at 76.5% and 78.6% precision. Their general gaps were fixed, which makes them tuned too (R41). Ambiguous dates and people have no value until you choose; duplicates start unticked; text addressed to the app is set aside; what you keep is one batch, one Undo, on the server and on the device offline. `e2e/intel.spec.ts`: review, a two-way date settled, edited, one left out, added, undone; offline. |
 | 4 | ✅ (stand-in; real provider: R40) | `test/ai.test.ts`: off until set up and turned on with consent; capture sends only the instructions, the date and the text (byte for byte); the real SDK's HTTP body checked through a stand-in API (model, fixed address, structured output, effort, fallback, nothing else); failing, slow (deadline), malformed, declined and too-long all fall back with a plain message and are counted; the daily limit stops requests without sending; an injection that "obeys" can only produce a task title you'd have to approve, and nothing changes; the ledger keeps no text. |
 | 5 | ✅ | `test/intel.test.ts`: each detector on its case and not on a near miss; stable keys, fingerprints that change only with the facts; dismissed and accepted stay away, snoozed returns on its day, stale ones vanish. `test/intel-api.test.ts`: two devices dismissing at once make one row; it syncs; Undo brings it back; accepting is one batch with its action; a stranger's subject refused; a restore keeps decisions without duplicating or resurrecting; the notice once a day however often or concurrently the job runs, and not after a dismissal. Offline: decisions and proposals apply on the device first (`test/capture-extract.test.ts`, the store). `e2e/intel.spec.ts`: accepted and undone, dismissed with a reason, brought back, snoozed. |
 | 6 | ✅ | `test/insights.test.ts`: on a seeded history, every figure in all ten tables matches one worked out by hand; each says how it's counted; no scores, grades or streaks; CSV quoting; the route. `e2e/intel.spec.ts`: *How it's counted* and a CSV download. |
@@ -892,24 +899,116 @@ PGlite and Postgres 16, desktop and phone.
 | Testing: recommendation accuracy, capacity, project risk, ambiguity, duplicates, conflicting commitments, dismissal and snoozing, stale suggestions, AI failures and timeouts, malformed answers, injection, unauthorized actions, sensitive data, limits, offline, concurrency, restore; both databases, desktop and phone | `test/intel.test.ts` (24), `test/intel-api.test.ts` (8), `test/capture-extract.test.ts` (9), `test/ai.test.ts` (8), `test/ask.test.ts` (8), `test/insights.test.ts` (8), `e2e/intel.spec.ts` (8), `e2e/phone.spec.ts` (Phase 7 on a phone) |
 | AI not called working until checked for real | R40 open; setup.md §8 has the check |
 
-### Phase 8: Security, portability and production readiness
+### Phase 8: Final security review and production readiness
 
-**Scope** (your 12/1 brief): security, production readiness, performance,
-accessibility, full exports, backup verification, passkeys, independent
-security reviews and final usability refinement. Insights moved to Phase 7.
-Export (JSON, CSV,
-ICS); import (own JSON, CSV; Todoist, TickTick, Things and Apple Reminders if
-wanted); a system health page; a performance pass; an accessibility audit; a
-security review; runbooks.
+The last planned phase (your brief, 12/2): no new major features before
+launch. After it, Ash Tasks is used day to day and improved from real
+experience.
+
+**Scope**
+1. **Security review of the whole application**, not just recent work:
+   authentication and sessions, passkeys, TOTP, recovery codes and account
+   recovery, trusted devices and revocation, CSRF, XSS, SQL injection and
+   SSRF (the DNS rebinding fix reviewed again), authorization and account
+   isolation, offline data, API token permissions, OAuth credential storage,
+   attachments, backup encryption, secrets, rate limiting, dependencies, AI
+   injection and unauthorized operations, logs and error messages, the
+   private calendar feed. Findings classified by severity with evidence;
+   every critical and high one resolved before release. **R22**: Web Push
+   reviewed by a separate reviewer, and its output checked against
+   independent implementations; never called an independent audit if it
+   isn't one.
+2. **Passkeys (R14)**, through an established WebAuthn library: several
+   passkeys, named, with last use, each revocable; recovery codes, TOTP and
+   the password stay; fresh authentication before security-sensitive changes.
+3. **Data ownership (R30):** a complete export that doesn't need Ash Tasks to
+   be read: machine-readable JSON, CSV for structured records, readable
+   Markdown, attachments in folders, history, routines and occurrences,
+   projects, templates, areas, people, notes, commitments, time, calendar
+   links and blocks, custom fields and preferences; a versioned manifest with
+   checksums; no credentials. Clearly not the same thing as the encrypted
+   disaster-recovery backup.
+4. **Backup and disaster recovery:** the whole lifecycle tested (below) and a
+   recovery procedure you can follow without knowing the code. The off-site
+   criterion (R1) stays open until a real backup has made the round trip.
+5. **Performance** on one, five and ten years of realistic personal history
+   (R43 included), measured where you'd feel it, with the conditions and
+   sizes reported; slow queries, needless loading, missing indexes and heavy
+   client work investigated. No optimizing for a number alone.
+6. **Accessibility and usability** of every major screen on desktop and
+   phone, reducing daily friction without new settings or features, in the
+   existing identity.
+7. **One production setup guide**, every integration rated: implemented,
+   tested locally, tested against a stand-in, verified for real, ready.
+   AI's costs, limits and the real-provider check; paid AI never turned on
+   by itself.
+8. **Production operations** without new services or recurring costs:
+   health checks, error reporting, job failures, backup and sync status,
+   migrations, rollback, dependency updates, and which problems need you.
+9. **A full week** of real use, end to end, both databases, desktop and
+   phone.
+10. **The release report** with a go/no-go, blockers kept apart from future
+    enhancements.
+
+Also from Phase 7's review: **capture samples (R41)**, only ones you choose,
+kept on your device, redactable, inspectable and permanently deletable, never
+sent anywhere without separate consent; capture precision and recall tracked
+separately, on genuinely held-out samples, with incorrect or missed
+commitments counted first.
+
+**Not built** (frozen scope): import from other apps, and import of the
+export (a restore uses the backup); the old Phase 8 list's system health
+*charts* (the status page reports, it doesn't chart).
 
 **Acceptance criteria**
-1. No chart shows a score, grade or streak-shaming copy. Every chart has a table and CSV.
-2. On the large seed (20 k tasks / 80 k occurrences): Today, Overview and All Tasks p95 < 150 ms; search p95 < 200 ms.
-3. axe finds no serious or critical issues. A keyboard-only walkthrough of S1–S17 passes.
-4. A restore from the off-site copy into a new database passes the deep-equal drill.
-5. The security checklist (ARCHITECTURE.md §5–6, §13) is reviewed item by item, with evidence linked.
-6. **An independent review of the Web Push implementation** (R22): encryption, VAPID signing and key handling, subscription and endpoint handling, beyond the RFC test vector.
-7. **Passkeys** (R14) built and reviewed with the rest of authentication.
+1. **Security:** every area above reviewed with its evidence
+   (`docs/security-review.md`), by reviewers separate from the code's author
+   as well as by the author; every finding classified (critical, high,
+   medium, low) with evidence and its resolution; no critical or high finding
+   open; `npm audit` shows nothing high or critical that production uses.
+2. **Web Push (R22):** reviewed by a separate reviewer against RFC 8291,
+   8188, 8292 and 8030; the app's messages decrypted and its VAPID tokens
+   verified by independent implementations; findings resolved; the report
+   says exactly what kind of review it was.
+3. **Passkeys (R14):** register several, name them, see when each was last
+   used, revoke one; sign in with one; invalid, expired, reused and
+   cross-account challenges, a replayed assertion, a revoked or another
+   account's credential and a wrong origin are refused; recovery codes and
+   TOTP still recover the account; sensitive changes need fresh
+   authentication. Browser-tested with a virtual authenticator on desktop
+   and phone; real devices are a setup check.
+4. **Export (R30):** every user table is exported or listed as left out with
+   its reason (a test fails on a new table that's neither); the manifest's
+   checksums verify, and a changed or missing file is caught; no password,
+   TOTP secret, recovery code, token, refresh token, key or webhook appears;
+   attachments come out byte for byte; readable without Ash Tasks.
+5. **Recovery:** restore into a fresh database (with attachments, from an
+   older backup, while the app is busy) deep-equals what was backed up;
+   corrupt, truncated and wrong-key backups and missing attachment objects
+   are refused or reported without changing anything; an interrupted backup
+   or restore leaves the previous state; offline devices reconnecting after a
+   restore keep their queued changes without duplicates; calendars reconcile
+   without duplicate events; retention changes never delete an attachment
+   still needed. `docs/recovery.md` walks through it.
+6. **Performance:** on the ten-year dataset, Today, Overview, All tasks and an
+   incremental sync answer at p95 under 150 ms on the server, search under 200 ms;
+   Insights, export and backup measured and reported; the first screen and
+   the offline start measured in the browser on a throttled phone profile;
+   no query on the hot paths without a suitable index.
+7. **Accessibility:** axe finds no serious or critical issue on any major
+   screen, desktop and phone; keyboard-only use of the daily flows works with
+   visible focus; dialogs trap and return focus; findings and fixes listed.
+8. **Production guide:** every integration rated on the five levels with
+   evidence; nothing external marked verified without it.
+9. **Operations:** health and readiness checks; job failures, backup age,
+   off-site status and sync errors visible in the app; jobs resume after a
+   restart without running twice; the runbook says what needs you.
+10. **The week:** a seven-day scenario on both databases and a browser week on
+    desktop and phone pass, including offline periods, two devices at once,
+    notifications, failing integrations and a restore.
+11. **Capture samples (R41):** saved only by your choice, on the device only,
+    redacted, shown and deleted for good; precision and recall reported
+    separately (commitments first), for the rules and on held-out batches.
 
 ## 4. Register: deferred requirements and open criteria
 
@@ -932,7 +1031,7 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R11 | Keep a removed routine occurrence as a standalone task (from the editor) | Phase 2 | Phase 3 | **Done**: `test/routines.test.ts` E18, `e2e/routines.spec.ts` |
 | R12 | Routines in *Must do* / *Could do* (Phase 2 #6), "completes when all ticked" (Phase 2 #3) | Phase 2 | — | **Closed**: refined, approved 12/1 (own lane; a tick per platform) |
 | R13 | Background Sync API | Phase 1 | — | **Closed**: not needed (the outbox sends on reconnect, focus, open and every minute) |
-| R14 | Passkeys (WebAuthn) as the second factor and quick sign-in; TOTP stays as the fallback | Phase 3 scope | Phase 8 (with the security review) | **Deferred (your decision 12/1).** Phase 8 #7. TOTP with 90-day trusted devices covers sign-in until then. |
+| R14 | Passkeys (WebAuthn) as the second factor and quick sign-in; TOTP stays as the fallback | Phase 3 scope | Phase 8 #3 | Open (building now). TOTP with 90-day trusted devices covers sign-in until then. |
 | R15 | Real-device push: desktop Chrome, Android Chrome, the iPhone Home Screen app and Discord, within 60 s; Done from an Android notification (Phase 3 #4) | Phase 3 | When you deploy | **Open**: needs `PUBLIC_URL` over HTTPS and your devices; steps in setup.md |
 | R16 | A daily notification cap with overflow to a digest (plan and product.md §14) | Phase 3 scope | Later, if real use calls for it | **Deferred (your decision 12/1):** no hard cap now; volume controls stay a possible enhancement based on real use. |
 | R17 | The iOS Shortcut on your iPhone (Phase 3 #5) | Phase 3 | When you deploy | **Open**: the API and revocation are tested; the Shortcut steps are in setup.md |
@@ -940,7 +1039,7 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R19 | Appointments in the Overview, and the week's load against capacity | Phase 3 (Overview brief) | Phase 6 | **Done**: *Coming up* lists your appointments, *This week's time* each day's load against your free time; Today and the end of the day too (Phase 6 #8) |
 | R20 | Calendar-change and suggestion notifications | Phase 3 scope | Phases 6 and 7 | **Done**: calendar changes (Phase 6 #8); suggestions: the morning agenda is the daily briefing (top three), and urgent ones send at most one notice a day, in the app only by default (Phase 7 #8; `test/intel-api.test.ts`, `test/day.test.ts`). Delivery on real devices is R38. |
 | R21 | Notes log entries for *Nudge* and *Followed up* (with R2) | Phase 3 | Phase 4 | **Done**: Nudge logs on the person and the task |
-| R22 | An independent review of the whole Web Push implementation, beyond the RFC 8291 vector (your request 12/1) | Phase 3 | Phase 8 (#6) | Open |
+| R22 | An independent review of the whole Web Push implementation, beyond the RFC 8291 vector (your request 12/1) | Phase 3 | Phase 8 #2 | Open (in review) |
 | R23 | *Nudge* opening their app with a drafted message (the plan's S8). Your brief defines Nudge as recording the follow-up, sending nothing; a deep link would need their phone number or address kept here | Phase 4 scope | Phase 5 | **Done** (approved 12/1): Phase 5 #9. Nothing is sent; a link only opens your app. Opening Messages or WhatsApp on your phone is a real-device check (with R15). |
 | R24 | Templates, recurring projects (with R6), Board and Timeline, custom fields, the weekly review | Phase 5 | Phase 5 | **Done**: Phase 5 #1–7 |
 | R25 | A project's stall threshold per project (`stall_after_days`) and capacity-based "deadline at risk" (fixed at 14 days and "a week, more than half open" for now) | Phase 4 | Phase 5 | **Done** (approved 12/1): your defaults in Settings → Projects, a project's own in its settings (Phase 5 #9). Capacity-based risk waits for the calendar (R19). |
@@ -948,20 +1047,20 @@ as **Done** (with where it's proven) or **Closed** (by your decision).
 | R27 | *Kept and cancelled* with the whole history: server pages, search and filters (the device keeps two weeks) | Phase 4 | Phase 5 | **Done**: Phase 5 #9; offline it shows the two weeks the device keeps, and says so |
 | R28 | Dragging rows in a project's List (only the Board is dragged; the List shows the Board's order) | Phase 5 | Phase 6 (start) | **Done** (approved 12/1): drag a row within or between sections, Alt+↑/↓ from the keyboard (announced), a Move button on a phone and Move up/down in the row menu; the same rule as the Board (`planMove`), so the Board and views sorted by hand keep the same order; one Undo. `test/phase5.test.ts` (the List moves rows with the Board’s rules), `e2e/studio.spec.ts`, `e2e/phone.spec.ts` |
 | R29 | Attachment files' off-site round trip on your real bucket: uploaded, listed under their keyed names, fetched back after a restore into a new database (tested against a fake S3 in CI) | Phase 5 | When you deploy, with R1 | **Open**: needs your bucket (§2 #2) |
-| R30 | A downloaded backup file holds the attachment rows, not the files (they come back from the database or the bucket); a full export with files is Phase 8's export | Phase 5 | Phase 8 (export) | Open |
+| R30 | A downloaded backup file holds the attachment rows, not the files (they come back from the database or the bucket); a full export with files is Phase 8's export | Phase 5 | Phase 8 #4 | Open (building now) |
 | R31 | The weekly review's calendar step (next week's appointments) and suggestions step | Phase 5 brief | Phases 6 and 7 | **Done**: calendar step (Phase 6 #8); *The week in brief* first and a *Suggestions* step (Phase 7 #8; `test/phase5.test.ts`, `e2e/phone.spec.ts`) |
 | R32 | Starter templates (moving, a trip, monthly finances) offered when you have none | Phase 5 | Phase 6 (start) | **Done** (approved 12/1): eight starters (moving home, a room or studio, a trip, monthly finances, annual admin, home maintenance, an event, a general project) in `shared/templates/starters.ts`, with no people or fields; looked at on their own page and copied into your templates only when you choose *Add to my templates*; no project is made. `test/starters.test.ts` (each plans cleanly from a month end and across a clock change), `e2e/studio.spec.ts` |
 | R33 | Off-site attachment files are never deleted from the bucket: a file you remove (and its local content, once no kept snapshot needs it) stays there, encrypted under a name that gives nothing away. Proposed: delete the off-site copy once no off-site snapshot could need it, which needs the app to know your bucket's snapshot retention | Phase 5 | Phase 6 (start) | **Done** (approved 12/1): Ash Tasks keeps off-site snapshots for `BACKUP_OFFSITE_RETENTION_DAYS` (90) and deletes a file only when no attachment (trash included), kept snapshot here or in the bucket (read back, not assumed), recent upload or backup or restore in progress needs it, and only after 7 more days; otherwise it keeps everything and records why. Dry run, audit (`offsite_cleanup_runs`), retries; Settings → Backups shows the policy, the last run and a preview. `test/offsite-cleanup.test.ts` (shared content, trash, local and off-site snapshots, retention changes, failed deletions, a backup or restore in progress or begun mid-run, unreadable snapshots, a failed listing). The real bucket run is R29. |
 | R34 | Google Calendar's real-account checklist (Phase 6 #11): counts match for 30 days, edits arrive within 2 minutes with push and 10 with polling, one repeat moved moves only its links, *ask* asks once per move, blocks round-trip, revoked access shows *Reconnect* within one cycle, two hours of downtime catch up without duplicates, a forced 410 keeps every link | Phase 6 | When you deploy | **Open**: needs your Google Cloud OAuth client (setup.md), `PUBLIC_URL` over https for push, and your account. Google is labelled *Beta* until it's recorded (your decision 12/1). |
 | R35 | A project's "deadline at risk" from capacity (R25's fixed rule stays meanwhile) | Phase 4 (R25) | Phase 7 | **Done**: `projectRisks()` counts a project's open estimates (tasks without a deadline at the project's) with everything else due by then against your free time until its deadline, says what it counted and what it couldn't, and shows on the Overview, Ask and as a suggestion (`test/intel.test.ts`, `test/ask.test.ts`). R25's rule stays alongside. |
-| R36 | Changing your real Google appointments from here (the `calendar.events` scope) | Phase 6 brief ("without explicit authorization") | Not planned | **Not now (your decision 12/1)** (D55): Ash Tasks only reads them |
+| R36 | Changing your real Google appointments from here (the `calendar.events` scope) | Phase 6 brief ("without explicit authorization") | Not planned | **Not now (your decisions 12/1 and 12/2)** (D55): Ash Tasks only reads them; broader write access stays out of scope |
 | R37 | Calendar subscriptions: pin the checked address for the connection (DNS rebinding) | Phase 6 | Before production (your decision 12/1) | **Done**: `server/net/safe-fetch.ts` resolves once per hop, refuses any non-public answer (private, reserved, documentation and IPv6 forms that carry them, including hex-mapped `::ffff:7f00:1`, which the earlier check missed), connects to exactly the checked address while TLS verifies the host's name, checks each redirect the same way (three at most), and limits size (5 MB) and time (20 s). `test/safe-fetch.test.ts`: a DNS server that changes its answer, a rebinding through a redirect, mixed answers, disguised addresses, redirect tricks, oversize and stalled answers, and a real TLS socket (pinned address used, a later DNS answer ignored, the wrong name refused). Addresses that need a sign-in aren't supported. |
 | R38 | Notifications actually delivered in production (bell, push, Discord): calendar reminders, appointment-change notices, and from Phase 7 suggestions and the daily briefing | Phase 6 | When you deploy (with R15) | **Open (your decision 12/1)**: planned and de-duplicated in tests; delivery is checked only on the real service and devices |
 | R39 | Email-in capture, a separate automations engine, *Light day* mode, tunable attention weights (the original Phase 7 list) | Plan (Phase 7) | Not built (scope frozen, your brief 12/1) | **Not built** (D73): email-in needs inbound mail and its cost; automations are suggestions you accept (D69); the rest wait for real use |
-| R40 | AI capture and the assistant against the real provider: the evaluation set at ≥ 90% precision, the injection set harmless, costs within your limits | Phase 7 | When you add a key | **Open**: CI uses a stand-in provider (and checks the real SDK's request through a stand-in API); `npm run eval:capture -- --yes` runs the 69 messages against the real one (setup.md §8). AI is not called working until this is recorded. |
-| R41 | Capture by rules on text it hasn't seen: the two held-out batches scored 76.5% and 78.6% precision on first sight (the 90% criterion holds on the whole set after fixing what they showed). Unseen writing will do worse than the tested set | Phase 7 | Phase 8, with real use | **Open**: collect real messages you paste (with your permission, kept locally) as a further held-out set; AI capture (R40) is the remedy for messy text |
-| R42 | Suggestion volume and usefulness in real use: the detectors' thresholds (three days to a follow-up, two weeks to neglected, 0.75 title similarity, 90-minute sessions) are first guesses | Phase 7 | Phase 8, from your feedback | **Open**: feedback (useful, not useful, wrong, handled) is stored per suggestion to tune them |
-| R43 | Insights at scale: computed per request from your history; fine at today's size, unmeasured on the large seed | Phase 7 | Phase 8 (performance) | Open |
+| R40 | AI capture and the assistant against the real provider: the evaluation set at ≥ 90% precision, the injection set harmless, costs within your limits | Phase 7 | When you add a key | **Open; AI stays *unverified* until it's done (your decision 12/2)**: CI uses a stand-in provider (and checks the real SDK's request through a stand-in API); `npm run eval:capture -- --yes` runs the evaluation against the real one (setup.md §8). |
+| R41 | Capture by rules on text it hasn't seen: the two held-out batches scored 76.5% and 78.6% precision on first sight. The tuned set's score isn't representative of unseen messages | Phase 7 | Phase 8, then real use | **Your decision 12/2:** samples only when you explicitly choose one, kept on your device only, never collected automatically; you can redact, inspect and permanently delete them; sending one anywhere needs separate consent. Precision and recall tracked separately, on genuinely held-out samples, incorrect or missed commitments first. Phase 8 #11. |
+| R42 | Suggestion volume and usefulness in real use: the detectors' thresholds (three days to a follow-up, two weeks to neglected, 0.75 title similarity, 90-minute sessions) are first guesses | Phase 7 | Real use | **Kept as they are (your decision 12/2)**: improved from actual use, not speculative tuning; feedback (useful, not useful, wrong, handled) is stored per suggestion for that |
+| R43 | Insights at scale: computed per request from your history; fine at today's size, unmeasured on a large history | Phase 7 | Phase 8 #6 (your decision 12/2) | Open |
 
 ## 5. What's verified where
 
