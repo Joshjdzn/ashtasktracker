@@ -11,11 +11,11 @@ import { type Area, type Project, type ProjectHealth, type Ref, type Routine, ty
 import { type Commitment, LONG_WAIT_DAYS, ledger, waitSignals, waitingModel } from '../tasks/commitments';
 import { type ProjectFlag, type Progress, areaReviewDue, nextActions, progressOf, projectFlags, tasksOf } from '../tasks/projects';
 
-export const STEPS = ['done', 'inbox', 'overdue', 'deadlines', 'calendar', 'projects', 'waiting', 'promises', 'routines', 'areas', 'priorities', 'mind'] as const;
+export const STEPS = ['summary', 'done', 'inbox', 'overdue', 'deadlines', 'calendar', 'projects', 'waiting', 'promises', 'routines', 'areas', 'suggestions', 'priorities', 'mind'] as const;
 export type Step = (typeof STEPS)[number];
 export const STEP_TITLE: Record<Step, string> = {
-  done: 'What you got done', inbox: 'Your Inbox', overdue: 'Unfinished and overdue', deadlines: 'Due in the next week', calendar: 'Next week on your calendar', projects: 'Your projects',
-  waiting: 'Waiting on others', promises: 'What you owe', routines: 'Routines and weekly goals', areas: 'Areas due a review', priorities: 'Next week’s priorities',
+  summary: 'The week in brief', done: 'What you got done', inbox: 'Your Inbox', overdue: 'Unfinished and overdue', deadlines: 'Due in the next week', calendar: 'Next week on your calendar', projects: 'Your projects',
+  waiting: 'Waiting on others', promises: 'What you owe', routines: 'Routines and weekly goals', areas: 'Areas due a review', suggestions: 'Suggestions', priorities: 'Next week’s priorities',
   mind: 'Anything else on your mind?',
 };
 
@@ -106,9 +106,11 @@ export function weeklyReview(d: { tasks: Task[]; projects: Project[]; areas: Are
 }
 
 /** Is there anything in a step? An empty one is skipped. */
-/** `calendar`: how much next week has on the calendar (appointments, events, blocks, preparation), from the device. */
-export function hasContent(w: WeeklyReview, step: Step, questions = 0, calendar = 0): boolean {
+/** `calendar`: how much next week has on the calendar (appointments, events, blocks, preparation), from the device; `suggestions`: how many are shown. */
+export function hasContent(w: WeeklyReview, step: Step, questions = 0, calendar = 0, suggestions = 0): boolean {
   switch (step) {
+    case 'summary': return true;
+    case 'suggestions': return suggestions > 0;
     case 'done': return w.done.length + w.finishedProjects.length > 0;
     case 'inbox': return w.inbox.length > 0;
     case 'overdue': return w.overdue.length + w.carried.length + questions > 0;

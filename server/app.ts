@@ -32,6 +32,9 @@ import { registerAttachments } from './routes/attachments';
 import { registerGoogle } from './routes/google';
 import { registerCalendar } from './routes/calendar';
 import { registerNotify } from './routes/notify';
+import { registerAi } from './routes/ai';
+import { registerInsights } from './routes/insights';
+import { anthropicProvider, type AiProvider } from './ai/provider';
 
 export interface AppCtx {
   db: Db;
@@ -44,6 +47,8 @@ export interface AppCtx {
   fetch: typeof fetch;
   /** fetching addresses you type in (calendar subscriptions): the system's DNS and a pinned socket, or stand-ins in tests */
   net?: IcsNet;
+  /** an AI provider (Phase 7), when one is configured: the real one, or a stand-in in tests */
+  ai?: AiProvider | null;
 }
 
 /** Routes anyone may call, each with its reason. Everything else must call a guard. */
@@ -72,7 +77,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
 };
 
-export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean; fetch?: typeof fetch; net?: IcsNet }): Promise<FastifyInstance & { routeList: string[] }> {
+export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean; fetch?: typeof fetch; net?: IcsNet; ai?: AiProvider | null }): Promise<FastifyInstance & { routeList: string[] }> {
   const { db, config } = opts;
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 1024 * 1024 }) as unknown as FastifyInstance & { routeList: string[] };
   const ctx: AppCtx = {
@@ -80,6 +85,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
     secureCookies: (req) => config.production || req.protocol === 'https',
     fetch: opts.fetch ?? ((...a) => fetch(...a)),
     net: opts.net,
+    ai: opts.ai !== undefined ? opts.ai : config.ai ? anthropicProvider(config.ai) : null,
   };
 
   const routeList: string[] = [];
@@ -158,6 +164,8 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
   registerAttachments(app, ctx);
   registerGoogle(app, ctx);
   registerCalendar(app, ctx);
+  registerAi(app, ctx);
+  registerInsights(app, ctx);
   registerNotify(app, ctx);
 
   // the built client (production); in development Vite serves it and proxies /api here

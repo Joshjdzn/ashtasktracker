@@ -36,3 +36,50 @@
 .plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .aside-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--r-row); background: var(--panel-2); }
 .aside-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; overflow-wrap: anywhere; }
+
+/* capture text: the review */
+.cap-text { min-height: 160px; resize: vertical; font: inherit; line-height: 1.5; }
+.cap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.cap-item { background: var(--panel-2); border-radius: var(--r-row); padding: 12px; }
+.cap-item.off { opacity: .62; }
+.cap-head { display: flex; gap: 10px; align-items: flex-start; }
+.cap-check { width: 22px; height: 22px; margin: 11px 4px 0; accent-color: var(--yellow); flex: none; }
+.cap-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.cap-kind { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cap-kind .select.sm { min-height: 36px; padding: 4px 10px; width: auto; }
+.cap-title { width: 100%; }
+.cap-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cap-facts .chip { white-space: normal; }
+.said { font-size: 10.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; padding: 1px 6px; border-radius: var(--r-pill); }
+.said.stated { color: var(--mint); background: color-mix(in srgb, var(--mint) 12%, transparent); }
+.said.inferred { color: var(--yellow); background: color-mix(in srgb, var(--yellow) 12%, transparent); }
+.cap-flag { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--text); background: color-mix(in srgb, var(--yellow) 8%, transparent); border-radius: var(--r-sm); padding: 6px 10px; }
+.cap-flag .inline-icon { color: var(--yellow); }
+.cap-flag .btn { min-height: 36px; }
+.cap-checklist { margin: 0; padding-left: 20px; font-size: 13px; color: var(--text-2); }
+.cap-quote { margin: 0; font-size: 12.5px; color: var(--text-3); overflow-wrap: anywhere; }
+.cap-skipped summary { cursor: pointer; font-size: 13px; color: var(--text-2); min-height: 44px; display: flex; align-items: center; }
+.cap-skipped ul { margin: 0; padding-left: 20px; font-size: 13px; color: var(--text-3); }
+.cap-actions .btn { min-height: 44px; }
+.plain-bullets { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+
+/* ask */
+.ask-form { display: flex; gap: 10px; }
+.ask-form .input { flex: 1; min-width: 0; }
+.ask-examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ask-chip { border: 0; cursor: pointer; min-height: 36px; white-space: normal; text-align: left; font: inherit; font-size: 12.5px; font-weight: 600; }
+.ask-items { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; overflow-wrap: anywhere; }
+.ask-items a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.ask-how { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; align-self: flex-start; }
+.ask-ai { border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.ask-ai-head { margin: 0; font-size: 12.5px; color: var(--lavender); display: flex; align-items: center; gap: 6px; }
+.ask-ai-text { margin: 0; white-space: pre-wrap; }
+@media (max-width: 520px) { .ask-form { flex-direction: column; } }
+
+/* insights: tables that scroll inside their panel, never the page */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.insight-table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+.insight-table th { text-align: left; font-size: 12px; font-weight: 700; color: var(--text-2); padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.insight-table td { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.insight-table td.num { text-align: right; }
+.insight-table tr:last-child td { border-bottom: 0; }

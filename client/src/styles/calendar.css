@@ -301,3 +301,7 @@
   .cal-chip-item, .cal-more { min-height: 32px; }
   .cal-sub-add { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Find time (Phase 7): open slots or work sessions for a task */
+.find-time { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.find-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 12px; border-radius: var(--r-sm); background: var(--panel-2); font-size: 14px; }

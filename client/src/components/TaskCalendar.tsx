@@ -3,7 +3,7 @@
 // task has either, or when you add one.
 
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CalendarClock, Link2, Plus, Timer } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, Link2, Plus, Search, Timer } from 'lucide-react';
 import { addDays } from '../../../shared/time/civil';
 import { civilOf } from '../../../shared/time/zone';
 import type { Task } from '../../../shared/tasks/model';
@@ -17,6 +17,11 @@ import { minutesLabel } from '../format';
 import { BlockSheet, EventSheet, LinkEditor, NewSheet, eventWhen } from './CalendarSheets';
 import { Picker } from './Picker';
 import { Button } from './ui';
+import '../styles/intel.css';
+import { useWorld } from '../intel/use';
+import { sessionsFor, slotsFor, type SlotProposal } from '../../../shared/intel/schedule';
+import { clockWord, dayWord, mins } from '../../../shared/intel/words';
+import type { ApplyableOp } from '../../../shared/ops';
 
 export function TaskCalendar({ task, adding }: { task: Task; adding: boolean }) {
   const data = useData();
@@ -25,6 +30,7 @@ export function TaskCalendar({ task, adding }: { task: Task; adding: boolean }) 
   const [sheet, setSheet] = useState<{ kind: 'event' | 'block'; ref: CalEvent['id'] } | { kind: 'new' } | null>(null);
   const [tying, setTying] = useState(false);
   const [picked, setPicked] = useState<CalEvent | null>(null);
+  const [finding, setFinding] = useState(false);
   const links = linksOfTask(data, task.id);
   const blocks = blocksOfTask(data, task.id);
   const blockedMin = blocks.reduce((n, b) => n + Math.round((Date.parse(b.endAt) - Date.parse(b.startAt)) / 60_000), 0);
@@ -66,8 +72,10 @@ export function TaskCalendar({ task, adding }: { task: Task; adding: boolean }) 
         <div className="cal-actions">
           <Button variant="sm" icon={<Plus aria-hidden />} onClick={() => setSheet({ kind: 'new' })}>Block time</Button>
           <Button variant="sm ghost" icon={<Link2 aria-hidden />} aria-expanded={tying} onClick={() => { setTying((v) => !v); setPicked(null); }}>Tie to an appointment</Button>
+          <Button variant="sm ghost" icon={<Search aria-hidden />} aria-expanded={finding} onClick={() => setFinding((v) => !v)}>Find time</Button>
         </div>
       )}
+      {finding && <FindTime task={task} onDone={() => setFinding(false)} />}
       {tying && !picked && (
         <div className="cal-pick">
           <Picker options={options} placeholder="Find an appointment or event" empty="Nothing in the next four months matches."
@@ -84,6 +92,48 @@ export function TaskCalendar({ task, adding }: { task: Task; adding: boolean }) 
       {sheet?.kind === 'event' && <EventSheet eventRef={sheet.ref} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'block' && <BlockSheet blockRef={sheet.ref} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'new' && <NewSheet date={startDate} time={task.scheduledTime ?? (startDate === day.today ? nextQuarter(day.time) : '09:00')} taskRef={task.id} onClose={() => setSheet(null)} />}
+    </div>
+  );
+}
+
+/**
+ * Open time for this task from your calendar and hours (shared/intel/schedule.ts): a few options, or, for a long one, work
+ * sessions before its deadline. Only with an estimate; nothing is blocked until you choose.
+ */
+function FindTime({ task, onDone }: { task: Task; onDone: () => void }) {
+  const w = useWorld();
+  const act = useActions();
+  const day = useDay();
+  const t = w.task(task.id) ?? task;
+  const plan = useMemo(() => sessionsFor(w, t), [w, t]);
+  const slots = useMemo(() => ('sessions' in plan ? null : slotsFor(w, t, { max: 3 })), [w, t, plan]);
+  const blockOps = (list: SlotProposal[]): ApplyableOp[] => list.map((x) => ({ id: crypto.randomUUID(), type: 'block.create', key: crypto.randomUUID(), taskRef: task.id, fields: { startAt: x.startAt, endAt: x.endAt } }));
+  const when = (x: SlotProposal) => `${dayWord(x.date, day.today).replace(/^./, (c) => c.toUpperCase())} ${clockWord(x.start)}–${clockWord(x.end)}`;
+  if ('sessions' in plan) {
+    return (
+      <div className="find-time">
+        <p className="cal-help">{plan.why}</p>
+        {plan.sessions.length > 0 && (
+          <>
+            <ul className="plain-list">{plan.sessions.map((x) => <li key={x.startAt} className="find-row"><span>{when(x)}</span><span className="dim">{mins(x.minutes)}</span></li>)}</ul>
+            <Button variant="sm" icon={<Check aria-hidden />} onClick={() => { act.intel.apply('schedule', `Blocked ${plan.sessions.length} sessions for ${task.title}`, blockOps(plan.sessions)); onDone(); }}>Block these sessions</Button>
+          </>
+        )}
+      </div>
+    );
+  }
+  if (!slots || !Array.isArray(slots)) return <div className="find-time"><p className="cal-help">{slots && 'text' in slots ? slots.text : ('text' in plan ? plan.text : '')}</p></div>;
+  return (
+    <div className="find-time">
+      <p className="cal-help">Open time for about {mins(slots[0]!.minutes)}, from your hours and calendar{t.deadlineDate ? `, before its deadline ${dayWord(t.deadlineDate, day.today)}` : ''}.</p>
+      <ul className="plain-list">
+        {slots.map((x) => (
+          <li key={x.startAt} className="find-row">
+            <span>{when(x)}</span>
+            <Button variant="sm ghost" onClick={() => { act.intel.apply('schedule', `Blocked ${when(x)} for ${task.title}`, blockOps([x])); onDone(); }}>Block it</Button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

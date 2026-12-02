@@ -10,8 +10,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  Archive, Bell, CalendarCheck2, CalendarDays, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Hourglass, Inbox, Keyboard, LayoutDashboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
-  Lightbulb, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users, Handshake,
+  Archive, BarChart3, Bell, CalendarCheck2, ClipboardPaste, CalendarDays, CalendarRange, CloudOff, Filter, Folder, FolderKanban, Hourglass, Inbox, Keyboard, LayoutDashboard, LayoutGrid, ListTodo, LogOut, Menu as MenuIcon,
+  Lightbulb, MessageCircleQuestion, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users, Handshake,
 } from 'lucide-react';
 import type { Bootstrap } from '../../../shared/api';
 import { useSuggestions } from '../intel/use';
@@ -48,6 +48,7 @@ export const NAV_META: Record<string, { label: string; to: string; icon: ReactNo
   today: { label: 'Today', to: '/', icon: <CalendarCheck2 aria-hidden />, end: true, key: 't' },
   suggestions: { label: 'Suggestions', to: '/suggestions', icon: <Lightbulb aria-hidden />, key: 's' },
   inbox: { label: 'Inbox', to: '/inbox', icon: <Inbox aria-hidden />, key: 'i' },
+  capture: { label: 'Capture text', to: '/capture', icon: <ClipboardPaste aria-hidden />, key: 'x' },
   upcoming: { label: 'Upcoming', to: '/upcoming', icon: <CalendarRange aria-hidden />, key: 'u' },
   calendar: { label: 'Calendar', to: '/calendar', icon: <CalendarDays aria-hidden />, key: 'e' },
   routines: { label: 'Routines', to: '/routines', icon: <Repeat aria-hidden />, key: 'l' },
@@ -58,6 +59,8 @@ export const NAV_META: Record<string, { label: string; to: string; icon: ReactNo
   projects: { label: 'Projects', to: '/projects', icon: <FolderKanban aria-hidden />, key: 'p' },
   areas: { label: 'Areas', to: '/areas', icon: <LayoutGrid aria-hidden /> },
   people: { label: 'People', to: '/people', icon: <Users aria-hidden />, key: 'o' },
+  insights: { label: 'Insights', to: '/insights', icon: <BarChart3 aria-hidden /> },
+  ask: { label: 'Ask', to: '/ask', icon: <MessageCircleQuestion aria-hidden /> },
   archive: { label: 'Archive', to: '/archive', icon: <Archive aria-hidden />, key: 'r' },
 };
 const FOOT = [

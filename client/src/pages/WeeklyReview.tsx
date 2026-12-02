@@ -23,6 +23,9 @@ import { CaptureBox } from '../components/QuickAdd';
 import { Button, PageHead } from '../components/ui';
 import { FLAG_SHORT, ProgressLine, flagText } from './Projects';
 import { dayInline, dayOfInstant, shortDay } from '../format';
+import { useSuggestions, useWorld } from '../intel/use';
+import { weeklySummary } from '../../../shared/intel/briefing';
+import { SuggestionList } from '../components/Intel';
 
 const MAX_PRIORITIES = 5;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -38,7 +41,8 @@ export function WeeklyReviewPage() {
     { today: day.today, zone: day.tz, rollover: day.rollover, weekStart: day.weekStart, selfId: day.selfId, health: data.settings.projectHealth }), [allTasks, data, day]);
   const saved = data.reviews.get(`weekly:${w.period}`);
   const calendar = useWeekCount(w.next.from);
-  const steps = STEPS.filter((s) => hasContent(w, s, asked.length, calendar));
+  const { shown: suggestions } = useSuggestions();
+  const steps = STEPS.filter((s) => hasContent(w, s, asked.length, calendar, suggestions.length));
   const [step, setStep] = useState<Step | null>(null);
   // where you were (on this device or another), else the first step with something in it
   const current: Step = step ?? (saved && !saved.completedAt && steps.includes(saved.step as Step) ? saved.step as Step : steps[0]!);
@@ -93,6 +97,8 @@ function StepBody({ step, w }: { step: Step; w: ReturnType<typeof weeklyReview> 
   const day = useDay();
   const act = useActions();
   switch (step) {
+    case 'summary': return <WeekSummary />;
+    case 'suggestions': return <WeekSuggestions />;
     case 'done': return (
       <div className="stack s3">
         <p className="muted">{plural(w.done.length, 'task')} done in the last seven days{w.finishedProjects.length ? `, and ${plural(w.finishedProjects.length, 'project')} finished: ${w.finishedProjects.map((p) => p.name).join(', ')}` : ''}.</p>
@@ -192,6 +198,38 @@ function Priorities({ period, candidates }: { period: string; candidates: Task[]
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+/** The week behind and ahead in a few lines (shared/intel/briefing.ts weeklySummary): what got done, promises kept, routines, what's at risk. */
+function WeekSummary() {
+  const w = useWorld();
+  const data = useData();
+  const s = useMemo(() => weeklySummary(w, data.suggestions), [w, data.suggestions]);
+  const r = s.routines;
+  return (
+    <div className="stack s3">
+      <ul className="plain-bullets">
+        <li>{plural(s.done.length, 'task')} finished in the last seven days{s.kept ? `, ${s.kept} of them ${s.kept === 1 ? 'a promise or request' : 'promises or requests'} kept` : ''}.</li>
+        {r.done + r.late + r.missed > 0 && <li>Routines: {r.done} done in their window, {r.late} done late, {r.missed} not done in their window.</li>}
+        <li>{s.dueNext.length ? `${plural(s.dueNext.length, 'task')} due in the next seven days.` : 'Nothing is due in the next seven days.'}</li>
+        {s.projects.length > 0 && <li>Projects that need you: {s.projects.slice(0, 4).map((p) => `${p.project.name} (${p.why})`).join('; ')}.</li>}
+        {s.risks.map((x) => <li key={'project' in x ? `p${String(x.project.id)}` : x.due}>{x.why}</li>)}
+        {s.suggestions.length > 0 && <li>{plural(s.suggestions.length, 'suggestion')} to look at, a few steps on.</li>}
+      </ul>
+      <p className="dim small">Counted from your records on this device. <Link to="/insights">Insights</Link> has the longer view.</p>
+    </div>
+  );
+}
+
+/** The suggestions step (R31): the ones you haven't set aside, to accept, snooze or dismiss as you go. */
+function WeekSuggestions() {
+  const { shown } = useSuggestions();
+  return (
+    <div className="stack s3">
+      <p className="muted">Found in your records by plain rules. Accept, snooze or dismiss each; dismissed ones stay away until their facts change.</p>
+      <SuggestionList list={shown} />
     </div>
   );
 }

@@ -15,6 +15,7 @@ export const ENV_VARS = [
   'BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_REGION', 'BACKUP_S3_ACCESS_KEY_ID',
   'BACKUP_S3_SECRET_ACCESS_KEY', 'BACKUP_S3_PREFIX', 'BACKUP_OFFSITE_RETENTION_DAYS', 'BACKUP_OFFSITE_CLEANUP',
   'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_BASE_URL',
+  'AI_PROVIDER', 'ANTHROPIC_API_KEY', 'AI_MODEL', 'AI_EFFORT', 'AI_DAILY_LIMIT', 'AI_MONTHLY_LIMIT', 'AI_TIMEOUT_MS', 'AI_MAX_INPUT_CHARS', 'AI_MAX_OUTPUT_TOKENS',
   'RAILWAY_GIT_COMMIT_SHA',
 ] as const;
 
@@ -41,6 +42,24 @@ export interface GoogleConfig {
   apiBase: string;
 }
 
+/**
+ * An AI provider (Phase 7), used only when you ask (reading pasted text, a free-form question) and only once you've
+ * turned it on in Settings. Off unless AI_PROVIDER is set. The key is a secret: never logged, never sent to a device.
+ */
+export interface AiConfig {
+  provider: 'anthropic';
+  apiKey: string;
+  model: string;
+  effort: 'low' | 'medium' | 'high';
+  /** requests a day and a month, across capture and questions (the limits you set; they stop requests, never charge more) */
+  dailyLimit: number;
+  monthlyLimit: number;
+  timeoutMs: number;
+  /** pasted text longer than this isn't sent (read by the rules instead) */
+  maxInputChars: number;
+  maxOutputTokens: number;
+}
+
 export interface Config {
   production: boolean;
   port: number;
@@ -61,6 +80,7 @@ export interface Config {
   offsite: OffsiteConfig | null;
   /** null until GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set */
   google: GoogleConfig | null;
+  ai: AiConfig | null;
   version: string;
   warnings: string[];
 }
@@ -111,6 +131,28 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 
   const defaultTz = get('DEFAULT_TZ') ?? 'America/New_York';
   if (!isValidZone(defaultTz)) problems.push(`DEFAULT_TZ "${defaultTz}" isn't a time zone (use a name like America/New_York).`);
+
+  // an AI provider: off unless set; when set, it needs its key, and limits that are numbers
+  let ai: AiConfig | null = null;
+  const aiProvider = get('AI_PROVIDER');
+  if (aiProvider && aiProvider !== 'off') {
+    const num = (k: (typeof ENV_VARS)[number], dflt: number, min: number, max: number) => {
+      const v = Number(get(k) ?? dflt);
+      if (!Number.isInteger(v) || v < min || v > max) problems.push(`${k} must be a whole number from ${min} to ${max}.`);
+      return v;
+    };
+    const effort = get('AI_EFFORT') ?? 'low';
+    if (aiProvider !== 'anthropic') problems.push('AI_PROVIDER must be "anthropic" or "off".');
+    if (!['low', 'medium', 'high'].includes(effort)) problems.push('AI_EFFORT must be low, medium or high.');
+    const apiKey = get('ANTHROPIC_API_KEY');
+    if (!apiKey) problems.push('AI_PROVIDER=anthropic needs ANTHROPIC_API_KEY (from the Claude Console).');
+    ai = {
+      provider: 'anthropic', apiKey: apiKey ?? '', model: get('AI_MODEL') ?? 'claude-opus-5-5', effort: effort as AiConfig['effort'],
+      dailyLimit: num('AI_DAILY_LIMIT', 20, 0, 10_000), monthlyLimit: num('AI_MONTHLY_LIMIT', 300, 0, 100_000),
+      timeoutMs: num('AI_TIMEOUT_MS', 45_000, 1_000, 300_000), maxInputChars: num('AI_MAX_INPUT_CHARS', 12_000, 200, 100_000),
+      maxOutputTokens: num('AI_MAX_OUTPUT_TOKENS', 4_000, 256, 32_000),
+    };
+  }
 
   const ownerEmail = get('OWNER_EMAIL') ?? (production ? null : 'owner@example.com');
   const ownerPassword = get('OWNER_PASSWORD') ?? (production ? null : 'change-me-locally');
@@ -163,7 +205,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     production, port, host: get('HOST') ?? (production ? '0.0.0.0' : '127.0.0.1'),
     databaseUrl, pgSsl: flag(get('PGSSL')), dataDir: get('DATA_DIR') ?? 'data/pglite', staticDir, publicUrl,
     sessionSecret, ownerEmail, ownerPassword, ownerPasswordReset: flag(get('OWNER_PASSWORD_RESET')),
-    backupKey, backupKeyId, defaultTz, jobs: get('JOBS') !== 'off', offsite, google,
+    backupKey, backupKeyId, defaultTz, jobs: get('JOBS') !== 'off', offsite, google, ai,
     version: get('RAILWAY_GIT_COMMIT_SHA')?.slice(0, 7) ?? 'dev', warnings,
   };
 }

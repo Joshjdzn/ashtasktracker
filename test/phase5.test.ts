@@ -536,7 +536,8 @@ describe('the weekly review’s content (pure)', () => {
     expect(w.promises.map((x) => x.task.title)).toEqual(['Promised Mom the photos']);
     expect(w.projects.map((p) => `${p.project.name}: ${p.flags.map((f) => f.rule).join(',')}`)).toEqual(['Studio: at_risk']);
     expect(w.routines.map((r) => `${r.routine.title} ${r.done}/${r.missed} ${r.goal ? `${r.goal.progress} of ${r.goal.target}` : ''}`.trim())).toEqual(['Gym 0/0 3 of 4', 'Texts 1/1']);
-    expect(STEPS.filter((s) => hasContent(w, s))).toEqual(['done', 'inbox', 'overdue', 'deadlines', 'projects', 'waiting', 'promises', 'routines', 'priorities', 'mind']);
+    expect(STEPS.filter((s) => hasContent(w, s))).toEqual(['summary', 'done', 'inbox', 'overdue', 'deadlines', 'projects', 'waiting', 'promises', 'routines', 'priorities', 'mind']);
+    expect(hasContent(w, 'suggestions', 0, 0, 2)).toBe(true);
   });
 });
 

@@ -49,6 +49,9 @@ const WeeklyReviewPage = lazy(() => import('./pages/WeeklyReview').then((m) => (
 const ProjectsPage = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectsPage })));
 const ProjectPage = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectPage })));
 const CalendarPage = lazy(() => import('./pages/Calendar').then((m) => ({ default: m.CalendarPage })));
+const CapturePage = lazy(() => import('./pages/Capture').then((m) => ({ default: m.CapturePage })));
+const InsightsPage = lazy(() => import('./pages/Insights').then((m) => ({ default: m.InsightsPage })));
+const AskPage = lazy(() => import('./pages/Ask').then((m) => ({ default: m.AskPage })));
 const SuggestionsPage = lazy(() => import('./pages/Suggestions').then((m) => ({ default: m.SuggestionsPage })));
 const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
 
@@ -148,6 +151,9 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="notifications" element={later(<NotificationsPage />)} />
         <Route path="overview" element={later(<OverviewPage />)} />
         <Route path="suggestions" element={later(<SuggestionsPage />)} />
+        <Route path="capture" element={later(<CapturePage />)} />
+        <Route path="ask" element={later(<AskPage />)} />
+        <Route path="insights" element={later(<InsightsPage />)} />
         <Route path="review" element={later(<ReviewPage />)} />
         <Route path="review/week" element={later(<WeeklyReviewPage />)} />
         <Route path="waiting" element={later(<WaitingPage />)} />

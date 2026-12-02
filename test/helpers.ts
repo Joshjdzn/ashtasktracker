@@ -12,6 +12,7 @@ import { migrate } from '../server/db/migrate';
 import { ensureOwner } from '../server/owner';
 import { base32Decode, hotp, stepAt } from '../server/auth/totp';
 import { CSRF_HEADER, SESSION_COOKIE } from '../shared/api';
+import type { AiProvider } from '../server/ai/provider';
 
 export const TEST_URL = process.env.TEST_DATABASE_URL?.trim() || null;
 export const OWNER = { email: 'owner@example.com', password: 'correct horse battery staple' };
@@ -57,12 +58,12 @@ export class Clock {
   advance(ms: number) { this.t += ms; }
 }
 
-export async function testApp(opts: { db?: Db; config?: Config; clock?: Clock; fetch?: typeof fetch; net?: IcsNet } = {}) {
+export async function testApp(opts: { db?: Db; config?: Config; clock?: Clock; fetch?: typeof fetch; net?: IcsNet; ai?: AiProvider | null } = {}) {
   const db = opts.db ?? (await freshDb());
   const config = opts.config ?? testConfig();
   const clock = opts.clock ?? new Clock();
   await ensureOwner(db, config);
-  const app = await buildApp({ db, config, now: clock.now, fetch: opts.fetch, net: opts.net });
+  const app = await buildApp({ db, config, now: clock.now, fetch: opts.fetch, net: opts.net, ai: opts.ai ?? null });
   return { app, db, config, clock };
 }
 

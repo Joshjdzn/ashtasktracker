@@ -126,6 +126,7 @@ const APPLYABLE = [
   z.object({ ...base, type: z.literal('project.update'), ref, changes: ProjectFields, base: z.record(z.string(), z.unknown()) }),
   /** an area reviewed: its cadence starts again */
   z.object({ ...base, type: z.literal('area.reviewed'), ref }),
+  z.object({ ...base, type: z.literal('routine.create'), key: uuid, fields: RoutineFields, rule: RuleSpecSchema, ruleKey: uuid }),
 ] as const;
 export const ApplyableOpSchema = z.discriminatedUnion('type', APPLYABLE);
 export type ApplyableOp = z.infer<typeof ApplyableOpSchema>;
@@ -175,7 +176,6 @@ export const OpSchema = z.discriminatedUnion('type', [
     z.object({ key: z.literal('calendar'), value: CalendarPrefsSchema.nullable() }),
   ]) }),
   // routines (docs/recurrence.md)
-  z.object({ ...base, type: z.literal('routine.create'), key: uuid, fields: RoutineFields, rule: RuleSpecSchema, ruleKey: uuid }),
   z.object({ ...base, type: z.literal('routine.update'), ref, changes: RoutineFields, base: z.record(z.string(), z.unknown()) }),
   /** a new schedule from a date on ("this and future"; "all" is from today): past occurrences are untouched */
   z.object({ ...base, type: z.literal('routine.reschedule'), ref, ruleKey: uuid, rule: RuleSpecSchema, from: civil, keepAsTasks: z.array(z.string().max(40)).max(200).default([]) }),
