@@ -792,7 +792,7 @@ fails if the code reads one that isn't listed.
 | `BACKUP_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_PREFIX` | for off-site | S3-compatible storage |
 | `BACKUP_OFFSITE_RETENTION_DAYS`, `BACKUP_OFFSITE_CLEANUP` | no | How long off-site snapshots are kept (90 days); cleanup `on`, `dry-run` or `off` (§13) |
 | `OWNER_PASSWORD_RESET` | recovery only | See §6 |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Google Calendar | The OAuth client from Google Cloud (docs/setup.md); without them, Connect explains what's missing |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Google Calendar | The OAuth client from Google Cloud (docs/production.md §11); without them, Connect explains what's missing |
 | `GOOGLE_BASE_URL` | tests only | Points Google's addresses at a stand-in; refused in production |
 | `AI_PROVIDER`, `ANTHROPIC_API_KEY` | for AI (optional) | `anthropic` and its key turn AI on for this server (each person still turns it on in Settings → AI); `off` or unset, everything runs on rules (§11a) |
 | `AI_MODEL`, `AI_EFFORT`, `AI_DAILY_LIMIT`, `AI_MONTHLY_LIMIT`, `AI_TIMEOUT_MS`, `AI_MAX_INPUT_CHARS`, `AI_MAX_OUTPUT_TOKENS` | no | `claude-opus-5-5`, `low`, 20 a day, 300 a month, 45 s, 12 000 characters, 4 000 tokens |

@@ -16,7 +16,7 @@ application with its own database.
 | [docs/product.md](docs/product.md) | What it does: principles, scenarios, the task model, Today's lanes, Communications, capture, routines, people, projects, calendar, reviews, navigation |
 | [docs/recurrence.md](docs/recurrence.md) | The recurrence engine: rules, DST, windows, goals and measures, missed policies, edits, 45 edge cases |
 | [docs/plan.md](docs/plan.md) | Decisions made, what still needs you, the nine phases and their acceptance criteria, and the register of everything deferred or open |
-| [docs/setup.md](docs/setup.md) | What only you can set up: deploying with its address, push on each device, Discord, the iPhone Shortcut, sharing from Android, and the real-world checks to record |
+| [docs/production.md](docs/production.md) | Putting it into production: the repository, Railway, the database, variables and secrets, your address, off-site backups, push on each device, Discord, the iPhone Shortcut, sharing from Android, Google Calendar, AI and its costs; how far each integration is proven, and the real-world checks to record |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it's built and why: React vs server-rendered, the design system, data, offline sync, undo, jobs, calendar, notifications, backups, security |
 | [docs/schema.sql](docs/schema.sql) | The target data model (54 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (65 checks) |
 | [CLAUDE.md](CLAUDE.md) | Working rules for anyone (or any agent) changing the code |
@@ -50,7 +50,7 @@ application with its own database.
 - **Results:** per acceptance criterion in
   [docs/plan.md](docs/plan.md#phase-7-intelligence-and-automation),
   which also tracks everything deferred or still open (§4).
-- **What you set up yourself:** [docs/setup.md](docs/setup.md).
+- **What you set up yourself:** [docs/production.md](docs/production.md); running it: [docs/operations.md](docs/operations.md).
 
 ## Running it
 

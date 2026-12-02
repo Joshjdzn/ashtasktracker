@@ -83,7 +83,7 @@ export function AiSettings() {
         <p className="dim small">Never automatically, never on a schedule. What it suggests is shown for you to approve; it can’t change anything itself.</p>
       </Panel>
       {!status.available ? (
-        <Panel title="Not set up"><p>This server has no AI provider configured. The owner can add one (docs/setup.md §8): an Anthropic API key, and limits.</p></Panel>
+        <Panel title="Not set up"><p>This server has no AI provider configured. The owner can add one (docs/production.md §12): an Anthropic API key, and limits.</p></Panel>
       ) : (
         <Panel title="What’s sent" sub={`To ${status.provider === 'anthropic' ? 'Anthropic' : status.provider} (${status.model ?? ''}).`}>
           <div className="stack s3">

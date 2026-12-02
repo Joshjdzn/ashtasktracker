@@ -21,7 +21,7 @@ const redirectUri = (ctx: AppCtx, req: FastifyRequest) => `${(ctx.config.publicU
 export function registerGoogle(app: FastifyInstance, ctx: AppCtx) {
   const deps = (): SyncDeps => ({ db: ctx.db, config: ctx.config, seal: ctx.seal, fetch: ctx.fetch, now: ctx.now });
   const google = () => {
-    if (!ctx.config.google) throw badRequest('Google Calendar isn’t set up on this server yet: it needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (docs/setup.md).');
+    if (!ctx.config.google) throw badRequest('Google Calendar isn’t set up on this server yet: it needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (docs/production.md §11).');
     return ctx.config.google;
   };
 
