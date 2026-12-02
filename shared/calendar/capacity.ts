@@ -12,7 +12,7 @@
 // outside your hours, two busy events at once. Suggestions name a task you
 // could move and a day with room; nothing moves until you say so.
 
-import { addDays, type CivilDate, minutesOf, weekdayOf } from '../time/civil';
+import { addDays, type CivilDate, minutesOf, parts, weekdayOf } from '../time/civil';
 import { civilOf } from '../time/zone';
 import { type Task, TERMINAL } from '../tasks/model';
 import type { Availability, CalEvent, TimeBlock } from './model';
@@ -101,7 +101,11 @@ export function dayCapacity(d: DayInput): DayCapacity {
   const fromNow = (s: Span | null): Span | null => (s ? clip([Math.max(s[0], lo), s[1]]) : null);
   const hours: Span[] = merge((d.availability.days[String(weekdayOf(d.date)) as keyof Availability['days']] ?? []).map(([a, b]) => fromNow([minutesOf(a), minutesOf(b)])).filter((s): s is Span => !!s));
   const prot: Span[] = d.availability.protected.filter((p) => p.weekdays.includes(weekdayOf(d.date))).map((p) => [minutesOf(p.from), minutesOf(p.to)] as Span);
-  const timed = d.events.filter((e) => busyEvent(e) && !e.allDay && e.startAt && e.endAt);
+  // only what could touch this day, before the slower conversion to local time: a day's margin either side of the
+  // date's UTC midnight covers every zone's offset, and spanOn then decides exactly (a device keeps months of events)
+  const day = parts(d.date), midnight = Date.UTC(day.y, day.m - 1, day.d);
+  const near = (startIso: string, endIso: string) => Date.parse(endIso) > midnight - 86_400_000 && Date.parse(startIso) < midnight + 2 * 86_400_000;
+  const timed = d.events.filter((e) => busyEvent(e) && !e.allDay && e.startAt && e.endAt && near(e.startAt, e.endAt));
   const busyAllDay = d.events.some((e) => busyEvent(e) && e.allDay && e.startDate! <= d.date && e.endDate! > d.date);
   const eventSpans = timed.map((e) => ({ e, s: spanOn(d.date, e.startAt!, e.endAt!, d.zone) })).filter((x): x is { e: CalEvent; s: Span } => !!x.s);
   const buffer = d.availability.bufferMin;
@@ -111,7 +115,7 @@ export function dayCapacity(d: DayInput): DayCapacity {
   const busyIn = intersect(busy, afterProtected);
   const available = subtract(afterProtected, busy);
 
-  const blocks = d.blocks.filter((b) => !b.deletedAt).map((b) => ({ b, s: fromNow(spanOn(d.date, b.startAt, b.endAt, d.zone)) })).filter((x): x is { b: TimeBlock; s: Span } => !!x.s);
+  const blocks = d.blocks.filter((b) => !b.deletedAt && near(b.startAt, b.endAt)).map((b) => ({ b, s: fromNow(spanOn(d.date, b.startAt, b.endAt, d.zone)) })).filter((x): x is { b: TimeBlock; s: Span } => !!x.s);
   const blockedMin = total(merge(blocks.map((x) => x.s)));
   const blockedFor = new Map<string, number>();
   for (const { b, s } of blocks) blockedFor.set(String(b.taskId), (blockedFor.get(String(b.taskId)) ?? 0) + (s[1] - s[0]));

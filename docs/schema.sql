@@ -455,6 +455,11 @@ CREATE INDEX tasks_responses      ON tasks (user_id, channel) WHERE channel IS N
 CREATE INDEX tasks_project        ON tasks (project_id, section_id, rank) WHERE deleted_at IS NULL;
 CREATE INDEX tasks_area           ON tasks (area_id) WHERE deleted_at IS NULL;
 CREATE INDEX tasks_parent         ON tasks (parent_id) WHERE parent_id IS NOT NULL;
+-- Phase 8: an index under each foreign key from tasks, so deleting what it names doesn't read every task (docs/performance.md)
+CREATE INDEX tasks_carried_into   ON tasks (carried_into_id) WHERE carried_into_id IS NOT NULL;
+CREATE INDEX tasks_section        ON tasks (section_id) WHERE section_id IS NOT NULL;
+CREATE INDEX tasks_rule           ON tasks (rule_id) WHERE rule_id IS NOT NULL;
+CREATE INDEX tasks_area           ON tasks (area_id) WHERE area_id IS NOT NULL;
 CREATE INDEX tasks_open_windows   ON tasks (window_end) WHERE kind = 'occurrence' AND completed_at IS NULL;
 CREATE INDEX tasks_completed      ON tasks (user_id, completed_at) WHERE completed_at IS NOT NULL;
 CREATE INDEX tasks_follow_up      ON tasks (next_follow_up_at) WHERE completed_at IS NULL AND next_follow_up_at IS NOT NULL;

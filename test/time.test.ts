@@ -44,6 +44,31 @@ describe('zones: compatible disambiguation (docs/recurrence.md §6)', () => {
   it("doesn't crash on a day that never existed (Apia skipped 12/30/2011)", () => {
     expect(() => resolve('2011-12-30', '10:00', 'Pacific/Apia')).not.toThrow();
   });
+  it('civilOf answers the same from its cache as from Intl, to the second, across DST changes and odd offsets', () => {
+    const fresh = (ms: number, zone: string) => {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(ms).map((x) => [x.type, x.value]));
+      return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+    };
+    const zones = ['America/New_York', 'Europe/London', 'Australia/Lord_Howe', 'Asia/Kolkata', 'Pacific/Chatham', 'Africa/Monrovia', 'Pacific/Apia', 'UTC'];
+    // around the 2026 changes, each minute's first and last second, and a 1971 instant (Monrovia was -0:44:30 then: not cached)
+    const instants = [Date.parse('1971-06-01T12:00:00Z'), Date.parse('1971-06-01T12:00:29Z'), Date.parse('1971-06-01T12:00:31Z')];
+    for (const base of ['2026-03-08T06:58:00Z', '2026-03-29T00:58:00Z', '2026-10-03T15:28:00Z', '2026-11-01T05:58:00Z', '2026-12-01T15:00:00Z']) {
+      for (let s = 0; s < 6 * 60; s += 29) instants.push(Date.parse(base) + s * 1000);
+    }
+    for (const zone of zones) for (const ms of [...instants, ...instants]) expect(civilOf(ms, zone), `${zone} ${new Date(ms).toISOString()}`).toEqual(fresh(ms, zone));
+    // and anywhere in twenty years, in zones with odd offsets and odd rules (Ramadan, midnight changes, negative DST)
+    let seed = 7;
+    const next = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const from = Date.parse('2015-01-01T00:00:00Z'), span = Date.parse('2035-01-01T00:00:00Z') - from;
+    for (const zone of ['Asia/Kathmandu', 'America/St_Johns', 'Africa/Casablanca', 'America/Santiago', 'Europe/Dublin', 'Pacific/Kiritimati', 'Australia/Adelaide', 'Asia/Tehran', ...zones]) {
+      for (let i = 0; i < 400; i++) { const ms = from + Math.floor(next() * span); expect(civilOf(ms, zone), `${zone} ${new Date(ms).toISOString()}`).toEqual(fresh(ms, zone)); }
+    }
+    // a caller changing what it got back doesn't change the next answer
+    const a = civilOf(Date.parse('2026-12-01T15:00:00Z'), 'UTC');
+    a.time = '99:99';
+    expect(civilOf(Date.parse('2026-12-01T15:00:00Z'), 'UTC').time).toBe('15:00');
+  });
 });
 
 describe('the logical day', () => {

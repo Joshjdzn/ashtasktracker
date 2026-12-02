@@ -55,18 +55,27 @@ export async function openPostgres(url: string, opts: { ssl?: 'off' | 'encrypt' 
   pool.on('error', (err) => console.warn(`[db] idle connection lost: ${err.message}`));
 
   type Runner = { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> };
+  // One connection runs one query at a time. Queries sent together on it (a Promise.all inside a
+  // transaction) wait their turn here, in order, rather than in pg's own queue, which pg 9 removes.
+  const queues = new WeakMap<pg.PoolClient, Promise<unknown>>();
+  const send = (c: pg.PoolClient, sql: string, params?: unknown[]) => {
+    const next = (queues.get(c) ?? Promise.resolve()).then(() => c.query(sql, params));
+    queues.set(c, next.catch(() => undefined));
+    return next;
+  };
+  const on = (c: pg.PoolClient): Runner => ({ query: (sql, params) => send(c, sql, params) });
   const make = (runner: Runner, client: pg.PoolClient | null): Db => {
     async function within<T>(begin: string, fn: (db: Db) => Promise<T>): Promise<T> {
       if (client && inTx.has(client)) return fn(db);
       const c = client ?? (await pool.connect());
       try {
-        await c.query(begin);
+        await send(c, begin);
         inTx.add(c);
-        const out = await fn(make(c, c));
-        await c.query('COMMIT');
+        const out = await fn(make(on(c), c));
+        await send(c, 'COMMIT');
         return out;
       } catch (err) {
-        await c.query('ROLLBACK').catch(() => undefined);
+        await send(c, 'ROLLBACK').catch(() => undefined);
         throw err;
       } finally {
         inTx.delete(c);
@@ -83,12 +92,12 @@ export async function openPostgres(url: string, opts: { ssl?: 'off' | 'encrypt' 
       async withLock(key, fn) {
         const c = client ?? (await pool.connect());
         try {
-          const got = (await c.query('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok', [key])).rows[0] as { ok: boolean };
+          const got = (await send(c, 'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok', [key])).rows[0] as { ok: boolean };
           if (!got.ok) return { acquired: false as const };
           try {
-            return { acquired: true as const, value: await fn(make(c, c)) };
+            return { acquired: true as const, value: await fn(make(on(c), c)) };
           } finally {
-            await c.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]);
+            await send(c, 'SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]);
           }
         } finally {
           if (!client) c.release();

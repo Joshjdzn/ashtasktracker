@@ -8,7 +8,7 @@
 // in NOT_BACKED_UP. A test fails when a migration adds a table to neither.
 
 import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
+import { createGzip } from 'node:zlib';
 import type { Config } from '../config';
 import type { Db } from '../db/db';
 import { SCHEMA_VERSION } from '../db/migrate';
@@ -132,14 +132,17 @@ export async function storedColumns(db: Db, table: string): Promise<{ name: stri
 export async function exportTables(db: Db): Promise<Record<string, Row[]>> {
   return db.snapshot(async (s) => {
     const tables: Record<string, Row[]> = {};
-    for (const t of BACKUP_TABLES) {
-      const cols = t.columns
-        ? Object.entries(t.columns).map(([as, expr]) => `${expr} AS ${as}`).join(', ')
-        : (await storedColumns(s, t.name)).map((c) => c.name).join(', ');
-      tables[t.name] = await s.query<Row>(`SELECT ${cols} FROM ${t.name}${t.where ? ` WHERE ${t.where}` : ''} ORDER BY ${t.orderBy}`);
-    }
+    for (const t of BACKUP_TABLES) tables[t.name] = await tableRows(s, t);
     return tables;
   });
+}
+
+/** One table's rows, as a snapshot holds them. */
+async function tableRows(db: Db, t: TableSpec): Promise<Row[]> {
+  const cols = t.columns
+    ? Object.entries(t.columns).map(([as, expr]) => `${expr} AS ${as}`).join(', ')
+    : (await storedColumns(db, t.name)).map((c) => c.name).join(', ');
+  return db.query<Row>(`SELECT ${cols} FROM ${t.name}${t.where ? ` WHERE ${t.where}` : ''} ORDER BY ${t.orderBy}`);
 }
 
 export type SnapshotReason = 'scheduled' | 'startup' | 'manual' | 'before_restore' | 'before_import' | 'uploaded';
@@ -156,22 +159,44 @@ export async function createSnapshot(db: Db, config: Config, reason: SnapshotRea
 async function takeSnapshot(db: Db, config: Config, reason: SnapshotReason, opts: { force?: boolean; now?: Date })
   : Promise<{ id: number; skipped: false } | { id: number | null; skipped: true }> {
   const now = opts.now ?? new Date();
-  const tables = await exportTables(db);
+  // One table at a time, from one consistent view: each is read, written into the file and let go before the next,
+  // so a long history never sits in memory whole (ten years: ~700 MB at the peak before, docs/performance.md).
+  // The file is the JSON of a BackupData, byte for byte, and the hash is of {schemaVersion, tables}, as it always was.
+  const head = JSON.stringify({ format: 'ash-tasks-backup', version: 1, schemaVersion: SCHEMA_VERSION, createdAt: now.toISOString() } satisfies Omit<BackupData, 'tables'>);
+  const hash = createHash('sha256').update(`{"schemaVersion":${JSON.stringify(SCHEMA_VERSION)},"tables":{`);
+  const gzip = createGzip();
+  const chunks: Buffer[] = [];
+  gzip.on('data', (c: Buffer) => chunks.push(c));
+  const ended = new Promise<void>((ok, fail) => { gzip.on('end', ok); gzip.on('error', fail); });
+  const write = (text: string) => new Promise<void>((ok, fail) => { gzip.write(text, (err) => (err ? fail(err) : ok())); });
+  const counts: Record<string, number> = {};
+  let refs: string[] = [];
+  await write(`${head.slice(0, -1)},"tables":{`);
+  await db.snapshot(async (s) => {
+    for (const [i, t] of BACKUP_TABLES.entries()) {
+      const rows = await tableRows(s, t);
+      counts[t.name] = rows.length;
+      if (t.name === 'attachments') refs = blobRefsOf({ attachments: rows });
+      const part = `${i ? ',' : ''}${JSON.stringify(t.name)}:${JSON.stringify(rows)}`;
+      hash.update(part);
+      await write(part);
+    }
+  });
+  hash.update('}}');
+  gzip.end('}}');
+  await ended;
   // the attachment files these rows name must outlive this snapshot (server/backup/blobs.ts)
-  await markBackedUp(db, now, blobRefsOf(tables));
-  const hashed = JSON.stringify({ schemaVersion: SCHEMA_VERSION, tables });
-  const sha = createHash('sha256').update(hashed).digest();
+  await markBackedUp(db, now, refs);
+  const sha = hash.digest();
   if (!opts.force) {
     const latest = await db.one<{ id: number; sha256: Buffer }>(`SELECT id, sha256 FROM backups ORDER BY created_at DESC, id DESC LIMIT 1`);
     if (latest && Buffer.from(latest.sha256).equals(sha)) return { id: latest.id, skipped: true };
   }
-  const data: BackupData = { format: 'ash-tasks-backup', version: 1, schemaVersion: SCHEMA_VERSION, createdAt: now.toISOString(), tables };
-  const file = encryptBackup(gzipSync(Buffer.from(JSON.stringify(data))), config.backupKey, config.backupKeyId);
-  const counts = Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length]));
+  const file = encryptBackup(Buffer.concat(chunks), config.backupKey, config.backupKeyId);
   const row = await db.one<{ id: number }>(
     `INSERT INTO backups (created_at, reason, sha256, size_bytes, data, key_id, table_counts, schema_version, blob_refs)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-    [now.toISOString(), reason, sha, file.length, file, config.backupKeyId, JSON.stringify(counts), SCHEMA_VERSION, blobRefsOf(tables)],
+    [now.toISOString(), reason, sha, file.length, file, config.backupKeyId, JSON.stringify(counts), SCHEMA_VERSION, refs],
   );
   await pruneSnapshots(db, config, now);
   return { id: row!.id, skipped: false };

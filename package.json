@@ -18,7 +18,9 @@
     "verify": "npm run typecheck && npm run lint && npm test && npm run build",
     "eval:capture": "tsx scripts/eval-capture.ts",
     "export:verify": "tsx scripts/verify-export.ts",
-    "backup:drill": "tsx scripts/backup-drill.ts"
+    "backup:drill": "tsx scripts/backup-drill.ts",
+    "seed:history": "tsx scripts/seed-history.ts",
+    "measure": "tsx scripts/measure.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

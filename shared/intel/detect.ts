@@ -16,7 +16,7 @@ import type { Op, ApplyableOp, SuggestionRef } from '../ops';
 import type { Task } from '../tasks/model';
 import { areaReviewDue, lastActivity, nextActions, projectFlags } from '../tasks/projects';
 import { waitSignals } from '../tasks/commitments';
-import { similarity } from '../search/fuzzy';
+import { trigramSimilarity, trigrams } from '../search/fuzzy';
 import type { SuggestionKind, SuggestionState } from './kinds';
 import { eventWhen } from './focus';
 import { deadlineRisks, lighten, prepGaps, projectRisks, sessionsFor, Taken, unblockers } from './schedule';
@@ -253,26 +253,30 @@ export const DUPLICATE_SIMILARITY = 0.75;
 
 /** Pairs of open tasks whose titles are nearly the same (same project, or both in none), neither inside the other. */
 export function duplicates(w: World): [Task, Task, number][] {
-  const words = (t: Task) => [...new Set(norm(t.title).split(' ').filter((x) => x.length >= 3 && !STOP.has(x)))];
-  const index = new Map<string, Task[]>();
+  // each title's words, normal form and trigrams, worked out once (not once per pair)
   const cands = w.open.filter((t) => t.kind === 'task');
-  for (const t of cands) for (const x of words(t)) index.set(x, [...(index.get(x) ?? []), t]);
+  const facts = new Map(cands.map((t) => {
+    const n = norm(t.title);
+    return [t, { n, words: [...new Set(n.split(' ').filter((x) => x.length >= 3 && !STOP.has(x)))], grams: trigrams(t.title), key: w.key(t.id) }] as const;
+  }));
+  const index = new Map<string, Task[]>();
+  for (const t of cands) for (const x of facts.get(t)!.words) { const list = index.get(x); if (list) list.push(t); else index.set(x, [t]); }
   const seen = new Set<string>();
   const out: [Task, Task, number][] = [];
   let checks = 0;
   for (const t of cands) {
-    const mine = words(t);
-    for (const x of mine) {
+    const a = facts.get(t)!;
+    for (const x of a.words) {
       for (const u of index.get(x) ?? []) {
         if (u === t || checks > 50_000) continue;
-        const [ka, kb] = [w.key(t.id), w.key(u.id)].sort();
-        const pair = `${ka}|${kb}`;
+        const b = facts.get(u)!;
+        const pair = a.key < b.key ? `${a.key}|${b.key}` : `${b.key}|${a.key}`;
         if (seen.has(pair)) continue;
         seen.add(pair);
         checks++;
         if (String(t.projectId != null ? w.key(t.projectId) : '') !== String(u.projectId != null ? w.key(u.projectId) : '')) continue;
-        if ((t.parentId != null && w.key(t.parentId) === w.key(u.id)) || (u.parentId != null && w.key(u.parentId) === w.key(t.id))) continue;
-        const sim = norm(t.title) === norm(u.title) ? 1 : similarity(t.title, u.title);
+        if ((t.parentId != null && w.key(t.parentId) === b.key) || (u.parentId != null && w.key(u.parentId) === a.key)) continue;
+        const sim = a.n === b.n ? 1 : trigramSimilarity(a.grams, b.grams);
         if (sim >= DUPLICATE_SIMILARITY) out.push([t, u, sim]);
       }
     }

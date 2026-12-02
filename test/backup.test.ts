@@ -3,7 +3,9 @@
 // safety snapshot before every restore, and the retention ladder.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
+import { SCHEMA_VERSION } from '../server/db/migrate';
 import { createSnapshot, exportTables, BACKUP_TABLES, NOT_BACKED_UP } from '../server/backup/snapshot';
 import { readBackupFile, restoreBackup } from '../server/backup/restore';
 import { decryptBackup } from '../server/backup/crypto';
@@ -35,11 +37,39 @@ describe('snapshots', () => {
     expect(JSON.stringify(data)).not.toMatch(/password_hash|totp_secret|recovery_codes|token_hash|sealed/);
   });
 
+  it('are written a table at a time, byte for byte the JSON of every table, with the same hash as ever', async () => {
+    const at = new Date('2026-12-01T15:00:00Z');
+    const r = await createSnapshot(t.db, t.config, 'manual', { force: true, now: at });
+    const row = (await t.db.one<{ data: Buffer; sha256: Buffer; table_counts: Record<string, number> }>(`SELECT data, sha256, table_counts FROM backups WHERE id = $1`, [r.id]))!;
+    const tables = await exportTables(t.db);
+    const plain = gunzipSync(decryptBackup(Buffer.from(row.data), t.config.backupKey, t.config.backupKeyId)).toString();
+    expect(plain).toBe(JSON.stringify({ format: 'ash-tasks-backup', version: 1, schemaVersion: SCHEMA_VERSION, createdAt: at.toISOString(), tables }));
+    expect(Buffer.from(row.sha256).toString('hex')).toBe(createHash('sha256').update(JSON.stringify({ schemaVersion: SCHEMA_VERSION, tables })).digest('hex'));
+    expect(row.table_counts).toEqual(Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length])));
+  });
+
   it('are skipped when nothing changed (unless forced)', async () => {
     const a = await createSnapshot(t.db, t.config, 'scheduled');
     const b = await createSnapshot(t.db, t.config, 'scheduled');
     expect(b.skipped).toBe(true);
     expect(b.id).toBe(a.id);
+  });
+
+  it('can send queries together inside a transaction: they run in turn on its connection, in order', async () => {
+    const warnings: string[] = [];
+    const listen = (w: Error) => warnings.push(w.message);
+    process.on('warning', listen);
+    try {
+      const got = await t.db.tx((x) => Promise.all(Array.from({ length: 20 }, (_, i) => x.one<{ n: number }>(`SELECT $1::int AS n, pg_sleep(0.001)::text AS s`, [i]))));
+      expect(got.map((g) => g!.n)).toEqual(Array.from({ length: 20 }, (_, i) => i));
+      // a failing one fails the transaction, and the connection is fine afterwards
+      await expect(t.db.tx((x) => Promise.all([x.query(`SELECT 1`), x.query(`SELECT * FROM no_such_table`), x.query(`SELECT 2`)]))).rejects.toThrow();
+      expect((await t.db.one<{ n: number }>(`SELECT 3::int AS n`))!.n).toBe(3);
+      await new Promise((ok) => setTimeout(ok, 10));
+      expect(warnings.filter((m) => /already executing a query/.test(m))).toEqual([]);
+    } finally {
+      process.off('warning', listen);
+    }
   });
 
   it('cover every table: backed up, or deliberately left out', async () => {

@@ -15,7 +15,8 @@
 // Tasks itself (server/backup).
 
 import { createHash } from 'node:crypto';
-import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { crc32, deflateRawSync } from 'node:zlib';
+import { Zip, type ZipInputFile, ZipPassThrough } from 'fflate';
 import type { Db } from '../db/db';
 import { SCHEMA_VERSION } from '../db/migrate';
 import type { Row } from '../backup/snapshot';
@@ -110,10 +111,18 @@ export async function* exportZip(db: Db, userId: number, now: Date, onDone?: (m:
   const zip = new Zip((err, chunk) => { if (err) failed = err; else out.push(chunk); });
   const files: ManifestFile[] = [];
   const add = (path: string, data: Uint8Array, compress = true, listed = true) => {
-    const f = compress ? new ZipDeflate(`${root}/${path}`, { level: 6 }) : new ZipPassThrough(`${root}/${path}`);
-    f.mtime = now;
-    zip.add(f);
-    f.push(data, true);
+    if (compress) {
+      // compressed by Node's zlib (native: several times faster than fflate's own deflate at the same level), then
+      // handed to the zip as a deflated entry with its size and CRC
+      const f: ZipInputFile = { filename: `${root}/${path}`, size: data.length, crc: crc32(data), compression: 8, mtime: now };
+      zip.add(f);
+      f.ondata!(null, deflateRawSync(data, { level: 6 }), true);
+    } else {
+      const f = new ZipPassThrough(`${root}/${path}`);
+      f.mtime = now;
+      zip.add(f);
+      f.push(data, true);
+    }
     if (listed) files.push({ path, bytes: data.length, sha256: sha256(data) });
   };
   function* drain(): Generator<Uint8Array> {
@@ -128,9 +137,11 @@ export async function* exportZip(db: Db, userId: number, now: Date, onDone?: (m:
     add(`data/${name}.json`, utf8(`${JSON.stringify(rows, null, 1)}\n`));
     yield* drain();
   }
-  for (const f of [...csvFiles(tables, zone), ...markdownFiles(tables, zone)]) {
-    add(f.path, utf8(f.text));
-    yield* drain();
+  for (const files of [csvFiles(tables, zone), markdownFiles(tables, zone)]) {
+    for (const f of files) {
+      add(f.path, utf8(f.text));
+      yield* drain();
+    }
   }
   add('calendar/ash-tasks.ics', utf8(await exportCalendar(db, userId, now)));
   yield* drain();

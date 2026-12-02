@@ -14,7 +14,11 @@ export function trigrams(s: string): Set<string> {
 
 /** pg_trgm's similarity: shared trigrams over all trigrams (0…1). */
 export function similarity(a: string, b: string): number {
-  const ta = trigrams(a), tb = trigrams(b);
+  return trigramSimilarity(trigrams(a), trigrams(b));
+}
+
+/** similarity() of two texts' trigrams, worked out once (comparing many texts with each other). */
+export function trigramSimilarity(ta: Set<string>, tb: Set<string>): number {
   if (!ta.size || !tb.size) return 0;
   let shared = 0;
   for (const t of ta) if (tb.has(t)) shared++;

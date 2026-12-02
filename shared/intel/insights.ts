@@ -41,10 +41,22 @@ const median = (xs: number[]) => { if (!xs.length) return null; const s = [...xs
 
 export function insights(x: InsightsInput): Section[] {
   const k = (r: Ref | null | undefined) => (r == null ? '' : String(r));
-  const day = (iso: string | null) => (iso ? civilOf(new Date(iso), x.zone).date : null);
+  // a year's tasks ask for the same days and weeks many times: each is worked out once
+  const days = new Map<string, string>(), weekStarts = new Map<string, string>();
+  const day = (iso: string | null) => {
+    if (!iso) return null;
+    let d = days.get(iso);
+    if (d === undefined) { d = civilOf(new Date(iso), x.zone).date; days.set(iso, d); }
+    return d;
+  };
   const first = addDays(weekStartOf(x.today, x.weekStart), -7 * (x.weeks - 1));
   const weeks = Array.from({ length: x.weeks }, (_, i) => addDays(first, i * 7));
-  const weekOf = (d: string | null) => (d && d >= first && d <= x.today ? weekStartOf(d, x.weekStart) : null);
+  const weekOf = (d: string | null) => {
+    if (!d || d < first || d > x.today) return null;
+    let w = weekStarts.get(d);
+    if (w === undefined) { w = weekStartOf(d, x.weekStart); weekStarts.set(d, w); }
+    return w;
+  };
   const tasks = x.tasks.filter((t) => !t.deletedAt && t.kind !== 'occurrence');
   const occs = x.tasks.filter((t) => !t.deletedAt && t.kind === 'occurrence' && t.scheduledDate && t.scheduledDate >= first && t.scheduledDate < x.today);
   const done = tasks.filter((t) => t.status === 'done' && weekOf(day(t.completedAt)));
@@ -54,8 +66,10 @@ export function insights(x: InsightsInput): Section[] {
 
   // 1. completion over time, beside the weight of what was done
   {
+    const doneByWeek = new Map<string, Task[]>();
+    for (const t of done) { const w = weekOf(day(t.completedAt))!; const list = doneByWeek.get(w); if (list) list.push(t); else doneByWeek.set(w, [t]); }
     const rows = weeks.map((w) => {
-      const ws = done.filter((t) => weekOf(day(t.completedAt)) === w);
+      const ws = doneByWeek.get(w) ?? [];
       const dl = ws.filter((t) => t.deadlineDate);
       return [w, ws.length, ws.filter(isMust).length, `${dl.filter(onTime).length} of ${dl.length}`, hours(ws.reduce((n, t) => n + (t.estimateMin ?? 0), 0))];
     });
@@ -84,9 +98,11 @@ export function insights(x: InsightsInput): Section[] {
   // 3. routine consistency (no streaks)
   {
     const byRoutine = new Map<string, Task[]>();
-    for (const o of occs) byRoutine.set(k(o.routineId), [...(byRoutine.get(k(o.routineId)) ?? []), o]);
+    for (const o of occs) { const list = byRoutine.get(k(o.routineId)); if (list) list.push(o); else byRoutine.set(k(o.routineId), [o]); }
+    const routineBy = new Map<string, Routine>();
+    for (const q of x.routines) if (!routineBy.has(k(q.id))) routineBy.set(k(q.id), q);
     const rows = [...byRoutine.entries()].map(([rid, list]) => {
-      const r = x.routines.find((q) => k(q.id) === rid);
+      const r = routineBy.get(rid);
       const inWindow = list.filter((o) => o.status === 'done' && (!o.windowEnd || (o.completedAt ?? '') <= o.windowEnd)).length;
       const late = list.filter((o) => o.status === 'done' && o.windowEnd && (o.completedAt ?? '') > o.windowEnd).length;
       const missed = list.filter((o) => o.status === 'missed').length, skipped = list.filter((o) => o.status === 'skipped').length;
@@ -101,6 +117,9 @@ export function insights(x: InsightsInput): Section[] {
   // 4. time by project and area (recorded)
   {
     const byTask = new Map(x.tasks.map((t) => [k(t.id), t]));
+    const projectBy = new Map<string, Project>(), areaBy = new Map<string, Area>();
+    for (const q of x.projects) if (!projectBy.has(k(q.id))) projectBy.set(k(q.id), q);
+    for (const q of x.areas) if (!areaBy.has(k(q.id))) areaBy.set(k(q.id), q);
     const sum = new Map<string, number>();
     let total = 0;
     for (const e of x.timeEntries) {
@@ -108,8 +127,8 @@ export function insights(x: InsightsInput): Section[] {
       if (!d || d < first || d > x.today) continue;
       const m = Math.max(0, (Date.parse(e.endedAt) - Date.parse(e.startedAt)) / 60_000);
       const t = byTask.get(k(e.taskId));
-      const p = t?.projectId != null ? x.projects.find((q) => k(q.id) === k(t.projectId)) : undefined;
-      const a = x.areas.find((q) => k(q.id) === k(t?.areaId ?? p?.areaId ?? null));
+      const p = t?.projectId != null ? projectBy.get(k(t.projectId)) : undefined;
+      const a = areaBy.get(k(t?.areaId ?? p?.areaId ?? null));
       const key = `${a?.name ?? 'No area'}|${p?.name ?? (t?.kind === 'occurrence' ? 'Routines' : 'No project')}`;
       sum.set(key, (sum.get(key) ?? 0) + m);
       total += m;

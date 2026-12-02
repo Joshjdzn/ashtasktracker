@@ -37,8 +37,38 @@ export function offsetMinutes(zone: string, at: number): number {
   return m[1] === '-' ? -mins : mins;
 }
 
+// civilOf is called for every date shown or counted, so it has a fast path. For each zone and UTC day it asks Intl
+// for the offset at the day's start, middle and end; when they agree (every day but the few with a clock change),
+// the date and time are worked out from the offset. Otherwise, and for instants before 1980 (offsets then could
+// include seconds, like Monrovia's -0:44:30), Intl answers each one.
+const CIVIL_SINCE = Date.UTC(1980, 0, 1);
+const DAY_MS = 86_400_000;
+const steadyOffsets = new Map<string, number | null>();
+const two = (n: number) => (n < 10 ? `0${n}` : String(n));
+
+/** The zone's offset through one whole UTC day, or null when it changes that day. */
+function steadyOffset(zone: string, day: number): number | null {
+  const key = `${zone} ${day}`;
+  let off = steadyOffsets.get(key);
+  if (off === undefined) {
+    const t = day * DAY_MS, a = offsetMinutes(zone, t);
+    off = a === offsetMinutes(zone, t + DAY_MS / 2) && a === offsetMinutes(zone, t + DAY_MS - 1) ? a : null;
+    if (steadyOffsets.size >= 20_000) steadyOffsets.clear();
+    steadyOffsets.set(key, off);
+  }
+  return off;
+}
+
 /** The calendar date and wall time an instant shows in a zone. */
 export function civilOf(at: Date | number, zone: string): { date: CivilDate; time: WallTime } {
+  const ms = typeof at === 'number' ? at : at.getTime();
+  const off = ms >= CIVIL_SINCE ? steadyOffset(zone, Math.floor(ms / DAY_MS)) : null;
+  if (off === null) return civilNow(ms, zone);
+  const l = new Date(ms + off * 60_000);
+  return { date: fromParts(l.getUTCFullYear(), l.getUTCMonth() + 1, l.getUTCDate()), time: `${two(l.getUTCHours())}:${two(l.getUTCMinutes())}` };
+}
+
+function civilNow(at: number, zone: string): { date: CivilDate; time: WallTime } {
   let f = formatters.get(zone);
   if (!f) {
     f = new Intl.DateTimeFormat('en-US', {
