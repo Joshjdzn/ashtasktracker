@@ -1,4 +1,4 @@
-// The assistant (Phase 7, docs/product.md §19): questions about your own
+// The assistant (Phase 7, docs/product.md §15.3): questions about your own
 // records. The common ones are answered here by rules, on the device, offline
 // and without AI, each answer listing the records it's built from. A
 // free-form question can go to an AI provider when you've turned it on (the

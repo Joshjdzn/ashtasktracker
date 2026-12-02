@@ -1,5 +1,5 @@
 // Proactive suggestions: useful things to do, found in your own records by
-// plain rules (docs/product.md §17). Each one says what it noticed and why,
+// plain rules (docs/product.md §15.1). Each one says what it noticed and why,
 // and offers an action you approve (made through the usual operations, so it's
 // one Undo), or Dismiss, Snooze, and a word on whether it helped.
 //
@@ -298,6 +298,5 @@ export function shown(all: Suggestion[], states: Map<string, SuggestionState>, t
   return all.filter((s) => visible(s, states.get(s.key), today));
 }
 
-/** The suggestion's name for an op that refers to it. */
-export const refOf = (s: Suggestion): SuggestionRef => ({ kind: s.kind, subjects: s.subjects, fingerprint: s.fingerprint });
+export { refOf } from './kinds';
 export type { Op };

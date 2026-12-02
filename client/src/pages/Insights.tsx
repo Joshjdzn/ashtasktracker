@@ -1,4 +1,4 @@
-// Insights (docs/product.md §20): your history, counted plainly. Each section
+// Insights (docs/product.md §15): your history, counted plainly. Each section
 // says how it's counted, shows its table, and saves it as CSV. No scores,
 // grades or streaks. Worked out by the server (it has more history than this
 // device keeps), so it needs a connection.

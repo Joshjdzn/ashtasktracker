@@ -14,7 +14,7 @@ async function add(page: Page, ...lines: string[]) {
   for (const l of lines) { await quickBox(page).fill(l); await quickBox(page).press('Enter'); }
   await page.keyboard.press('Escape');
 }
-const row = (page: Page, name: string | RegExp) => page.locator('main').getByRole('listitem', { name });
+const row = (page: Page, name: string | RegExp) => page.locator('main').getByRole('listitem', { name }).last(); // on Today, the lane's row (its copy in Your day at the top comes first)
 const region = (page: Page, name: string) => page.locator('main').getByRole('region', { name, exact: true });
 async function person(page: Page, name: string) {
   await page.goto('/people');

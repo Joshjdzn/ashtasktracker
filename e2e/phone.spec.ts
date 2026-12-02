@@ -7,6 +7,7 @@ test('every page fits the phone, with a thumb-reach tab bar', async ({ page }) =
     '/settings/security', '/settings/devices', '/settings/tokens', '/settings/backups', '/whats-new', '/routines', '/routines/new',
     '/routines/new?preset=communication', '/communications', '/focus', '/overview', '/review', '/waiting', '/notifications', '/settings/notifications', '/settings/this-device', '/commitments', '/archive?view=projects', '/templates', '/templates/starters/travel',
     '/calendar?view=day', '/calendar?view=week', '/calendar?view=month', '/calendar?view=agenda', '/settings/calendar',
+    '/suggestions', '/capture', '/ask', '/insights', '/settings/ai', '/review/week',
     `/share?text=${encodeURIComponent('A long shared note with a link https://example.com/a/very/long/path/that/should/wrap/rather/than/scroll/sideways?q=1')}`]) {
     await page.goto(path);
     await expect(page.locator('h1')).toBeVisible();
@@ -46,7 +47,8 @@ test('the sign-in page fits the phone', async ({ browser }) => {
   await ctx.close();
 });
 
-const row = (page: Page, title: string) => page.locator('main').getByRole('listitem', { name: title });
+// a task's row in the lists (on Today, the last one: its copy in Your day at the top comes first)
+const row = (page: Page, title: string) => page.locator('main').getByRole('listitem', { name: title }).last();
 
 test('capture with the + button, open a task full screen, and go back', async ({ page }) => {
   await page.goto('/');
@@ -329,3 +331,38 @@ async function bigEnough(l: Locator) {
   expect(b!.height).toBeGreaterThanOrEqual(44);
   expect(b!.width).toBeGreaterThanOrEqual(36);
 }
+
+test('capture text, suggestions and ask on a phone: everything fits, and every control is easy to tap', async ({ page }) => {
+  await page.goto('/capture');
+  await page.getByLabel('Text').fill(`From: Ken Moss
+Subject: Slides
+
+Can you review the slides by Thursday? I'll send the final numbers tomorrow. Please confirm the room before 3/4.`);
+  await page.getByRole('button', { name: 'Read it' }).tap();
+  await expect(page.locator('.cap-item')).toHaveCount(3);
+  await noSidewaysScroll(page);
+  for (const el of await page.locator('.cap-item .cap-check, .cap-actions .btn, .cap-flag .btn').all()) {
+    const b = await el.boundingBox();
+    if (b) expect(Math.max(b.height, b.width), await el.getAttribute('aria-label') ?? '').toBeGreaterThanOrEqual(22);
+  }
+  for (const el of await page.locator('.cap-actions .btn').all()) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: 'test-results/phase7-phone-capture.png', fullPage: true });
+  await page.getByRole('button', { name: /^Add \d/ }).tap();
+  await saved(page);
+
+  await page.goto('/ask');
+  await page.getByRole('button', { name: 'What should I prepare for tomorrow?' }).tap();
+  await expect(page.getByRole('region', { name: 'What should I prepare for tomorrow?' })).toBeVisible();
+  await noSidewaysScroll(page);
+
+  await page.goto('/suggestions');
+  await expect(page.locator('h1')).toHaveText('Suggestions');
+  await noSidewaysScroll(page);
+  for (const el of await page.locator('.sugg-actions .btn').all()) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: 'test-results/phase7-phone-suggestions.png', fullPage: true });
+
+  await page.goto('/insights');
+  await expect(page.locator('main').getByRole('region', { name: 'Finished, week by week' })).toBeVisible();
+  await noSidewaysScroll(page);
+  await page.screenshot({ path: 'test-results/phase7-phone-insights.png', fullPage: true });
+});

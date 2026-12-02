@@ -1,5 +1,5 @@
 // What deserves your attention next, and why: Today's "Next up" and the
-// Overview (docs/product.md §16). It is an ordering by plain rules, never a
+// Overview (docs/product.md §5, Your day). It is an ordering by plain rules, never a
 // hidden score, and it never changes anything.
 //
 // Every candidate falls into the first tier whose rule it meets:

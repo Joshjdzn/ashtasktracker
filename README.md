@@ -18,12 +18,12 @@ application with its own database.
 | [docs/plan.md](docs/plan.md) | Decisions made, what still needs you, the nine phases and their acceptance criteria, and the register of everything deferred or open |
 | [docs/setup.md](docs/setup.md) | What only you can set up: deploying with its address, push on each device, Discord, the iPhone Shortcut, sharing from Android, and the real-world checks to record |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it's built and why: React vs server-rendered, the design system, data, offline sync, undo, jobs, calendar, notifications, backups, security |
-| [docs/schema.sql](docs/schema.sql) | The target data model (53 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (60 checks) |
+| [docs/schema.sql](docs/schema.sql) | The target data model (54 tables), checked by [schema-checks.sql](docs/schema-checks.sql) (65 checks) |
 | [CLAUDE.md](CLAUDE.md) | Working rules for anyone (or any agent) changing the code |
 
 ## Status
 
-- **Phases 0–5 are built and approved:**
+- **Phases 0–6 are built and approved** (Phase 6 conditionally, its conditions met):
   - sign-in with mandatory two-step verification, devices, API tokens,
     conflict-safe undo, background jobs, encrypted backups;
   - tasks, capture (bulk too) and offline sync;
@@ -36,13 +36,19 @@ application with its own database.
     projects, your own fields, files, the weekly review, contact details and
     drafted follow-ups, project health thresholds, the whole commitment
     history.
-- **Phase 6 is built and awaiting your review:** the calendar (Day, Week,
-  Month, Agenda), appointments and the tasks tied to them, time blocks,
-  capacity with your own hours, calendar reminders, ICS subscriptions and a
-  private feed, and Google Calendar (*Beta* until its real-account check,
-  plan.md R34).
+  - the calendar (Day, Week, Month, Agenda), appointments and the tasks tied
+    to them, time blocks, capacity with your own hours, calendar reminders,
+    ICS subscriptions and a private feed, and Google Calendar (*Beta* until
+    its real-account check, plan.md R34).
+- **Phase 7 is built and awaiting your review:** what to do first and why
+  (*Your day* on Today, the Overview, the morning agenda), scheduling help
+  (*Find time*, deadline and project risk), one suggestions system (accept,
+  dismiss, snooze, feedback), *Capture text* (pasted messages into reviewed
+  proposals, by rules, offline), *Ask*, *Insights*, and the weekly review's
+  summary and suggestions. AI is optional and off: built and tested against a
+  stand-in, not yet verified against the real provider (plan.md R40).
 - **Results:** per acceptance criterion in
-  [docs/plan.md](docs/plan.md#phase-6-calendar-and-google),
+  [docs/plan.md](docs/plan.md#phase-7-intelligence-and-automation),
   which also tracks everything deferred or still open (§4).
 - **What you set up yourself:** [docs/setup.md](docs/setup.md).
 

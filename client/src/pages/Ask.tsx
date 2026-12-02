@@ -1,4 +1,4 @@
-// Ask (docs/product.md §19): questions about your own records. The common
+// Ask (docs/product.md §15.3): questions about your own records. The common
 // ones are answered on this device by rules (offline too), each answer listing
 // the records it's built from and how it was worked out. A question the rules
 // don't know can go to AI, if you've turned it on: it reads through a few

@@ -881,7 +881,7 @@ CREATE TABLE notifications (
   user_id       bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id            bigserial PRIMARY KEY,
   dedupe_key    text NOT NULL,                   -- 'task:88:scheduled:0:2026-12-01T20:00:00.000Z', 'grp:3:2026-12-01T15:00:00.000Z'
-  category      text NOT NULL CHECK (category IN ('reminder','routine','follow_up','agenda','review','system','escalation','snooze')),
+  category      text NOT NULL CHECK (category IN ('reminder','routine','follow_up','agenda','review','suggestion','system','escalation','snooze')),
   planned       boolean NOT NULL DEFAULT true,   -- made by the planner (which may cancel it if it's no longer wanted)
   priority      text NOT NULL DEFAULT 'normal' CHECK (priority IN ('high','normal','low')),
   title         text NOT NULL CHECK (length(title) <= 300),
@@ -938,7 +938,7 @@ CREATE TABLE deliveries (
 );
 CREATE INDEX deliveries_due ON deliveries (next_attempt_at) WHERE state IN ('pending','held');
 
--- ── Views, templates, suggestions, automations, reviews ────────────────────
+-- ── Views, templates, suggestions, AI usage, reviews ───────────────────────
 
 CREATE TABLE saved_views (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -988,59 +988,48 @@ ALTER TABLE projects ADD CONSTRAINT projects_template_fk FOREIGN KEY (template_i
 ALTER TABLE routines ADD CONSTRAINT routines_template_fk FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL;
 ALTER TABLE routines ADD CONSTRAINT routines_project_needs_template CHECK (creates = 'task' OR template_id IS NOT NULL);
 
--- Raw text handed in for extraction (paste, email-in, share, Shortcut). Purged after a retention period.
-CREATE TABLE sources (
-  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  id            bigserial PRIMARY KEY,
-  kind          text NOT NULL CHECK (kind IN ('paste','email','share','api','discord')),
-  sender        text NOT NULL DEFAULT '',
-  subject       text NOT NULL DEFAULT '',
-  body          text NOT NULL,
-  received_at   timestamptz NOT NULL DEFAULT now(),
-  processed_at  timestamptz,
-  error         text
-);
-
-CREATE TABLE suggestions (
-  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  id          bigserial PRIMARY KEY,
-  origin      text NOT NULL CHECK (origin IN ('ai','calendar','rule','duplicate','reschedule','automation','birthday','follow_up')),
-  source_id   bigint REFERENCES sources(id) ON DELETE SET NULL,
-  kind        text NOT NULL CHECK (kind IN ('create_task','update_task','create_routine','create_person',
-                                            'link_event','reschedule','merge_duplicate','follow_up')),
-  payload     jsonb NOT NULL,                    -- the proposed change, editable before accepting
-  quote       text NOT NULL DEFAULT '',          -- the words it came from
-  reason      text NOT NULL DEFAULT '',
-  confidence  real CHECK (confidence BETWEEN 0 AND 1),
-  status      text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','dismissed','expired')),
-  dedupe_key  text,                              -- the same suggestion is never proposed twice
-  result      jsonb,                             -- what accepting created or changed
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  decided_at  timestamptz
-);
-CREATE UNIQUE INDEX suggestions_dedupe ON suggestions (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
-CREATE INDEX suggestions_pending ON suggestions (user_id, created_at) WHERE status = 'pending';
-
-CREATE TABLE automations (
-  user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+-- As built in Phase 7 (migration 014; ARCHITECTURE.md §15, D65–D74). Suggestions
+-- are never stored: the rules (shared/intel/detect.ts) make them from your
+-- records. Only your decision about one is kept, by its key, with the facts
+-- (fingerprint) it was about: dismissed or accepted stays set aside until the
+-- facts change; snoozed comes back on `until`. Pasted text is never stored
+-- (what you keep becomes ordinary records), and there's no automations engine:
+-- a follow-up or a waiting trigger is a suggestion you accept.
+CREATE TABLE suggestion_states (
   id           bigserial PRIMARY KEY,
-  name         text NOT NULL,
-  enabled      boolean NOT NULL DEFAULT true,
-  trigger      jsonb NOT NULL,                   -- {"on":"task_completed","task_id":88} · {"on":"waiting_overdue"}
-  condition    jsonb NOT NULL DEFAULT '{}',      -- {"outcome":"declined"}
-  action       jsonb NOT NULL,                   -- {"create_from_template":5} · {"suggest":true}
+  user_id      bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key          text NOT NULL CHECK (length(key) BETWEEN 1 AND 600),    -- 'duplicate|task:12|task:40', 'deadline_capacity|date:2026-12-11'
+  kind         text NOT NULL,
+  fingerprint  text NOT NULL CHECK (length(fingerprint) BETWEEN 1 AND 500), -- 'due=2026-11-30'
+  state        text NOT NULL DEFAULT 'open' CHECK (state IN ('open','dismissed','snoozed','accepted')),
+  until        date,
+  feedback     text CHECK (feedback IN ('useful','not_useful','wrong','handled')),
+  note         text NOT NULL DEFAULT '' CHECK (length(note) <= 500),
   created_at   timestamptz NOT NULL DEFAULT now(),
-  updated_at   timestamptz NOT NULL DEFAULT now()
+  updated_at   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, key),
+  CHECK (state <> 'snoozed' OR until IS NOT NULL)
 );
+CREATE INDEX suggestion_states_sync ON suggestion_states (user_id, updated_at);
+CREATE TRIGGER suggestion_states_touch BEFORE UPDATE ON suggestion_states FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
-CREATE TABLE automation_runs (
+-- Requests to an AI provider (only when you've turned it on and pressed an AI
+-- button): counts and sizes, never the text sent or received. The daily and
+-- monthly limits count from here. Not backed up.
+CREATE TABLE ai_requests (
   id             bigserial PRIMARY KEY,
-  automation_id  bigint NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
-  subject_key    text NOT NULL,                  -- what fired it ('task:88:done'): an automation runs once per subject
-  ran_at         timestamptz NOT NULL DEFAULT now(),
-  result         jsonb NOT NULL DEFAULT '{}',
-  UNIQUE (automation_id, subject_key)
+  user_id        bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose        text NOT NULL CHECK (purpose IN ('capture','assistant')),
+  provider       text NOT NULL,
+  model          text NOT NULL,
+  status         text NOT NULL CHECK (status IN ('ok','failed','timeout','malformed','limited')),
+  input_tokens   integer,
+  output_tokens  integer,
+  bytes_sent     integer NOT NULL DEFAULT 0,
+  duration_ms    integer,
+  created_at     timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX ai_requests_user_time ON ai_requests (user_id, created_at);
 
 -- Built in Phase 5 for the weekly review (its content is derived; only where you are is stored).
 CREATE TABLE reviews (

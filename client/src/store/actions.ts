@@ -6,7 +6,8 @@
 import { useMemo } from 'react';
 import type { ApplyableOp, Op, SuggestionRef } from '../../../shared/ops';
 import type { ProposalSource, SuggestionFeedback } from '../../../shared/intel/kinds';
-import { refOf, type SuggestedAction, type Suggestion } from '../../../shared/intel/detect';
+import type { SuggestedAction, Suggestion } from '../../../shared/intel/detect';
+import { refOf } from '../../../shared/intel/kinds';
 import { OPEN_ENDED, PROJECT_STATUSES, type Contact, type HealthOverrides, type Note, type NoteKind, type PersonCategory, type NavPrefs, type OverviewPrefs, type Project, type ProjectHealth, type Ref, type ReviewProgress, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
 import type { CustomField, FieldType, FieldOptions, FieldValue } from '../../../shared/fields';
 import type { InstanceInput, Template, TemplatePayloadInput } from '../../../shared/templates/model';

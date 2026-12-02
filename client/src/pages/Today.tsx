@@ -23,11 +23,12 @@ import { useBoot } from '../components/Shell';
 import { Empty, PageHead } from '../components/ui';
 import { clock, longDate } from '../format';
 import { OccRow, SessionCard } from '../components/Occurrences';
-import { BriefingPanel } from '../components/Briefing';
 import { CLOSED, groupOf, type Occ, occState, sessionRank, sessionsOf, useAgenda } from '../store/routines';
 
 // today's appointments, blocks, capacity and preparation (Phase 6): loaded on its own, after the page
 const TodayCalendar = lazy(() => import('../components/DayCalendar').then((m) => ({ default: m.TodayCalendar })));
+// your day in brief (Phase 7): what to do first and why, suggestions; loaded on its own, after the page
+const BriefingPanel = lazy(() => import('../components/Briefing').then((m) => ({ default: m.BriefingPanel })));
 
 export function TodayPage() {
   const { me } = useBoot();
@@ -69,7 +70,7 @@ export function TodayPage() {
 
       <div className="stack s4">
         <div className="panel capture-panel"><CaptureBox scope={scope} compact placeholder="Add to today… e.g. “call the movers 3pm”" /></div>
-        <BriefingPanel />
+        <Suspense fallback={null}><BriefingPanel /></Suspense>
         {evening && !reviewed && (m.must.length + m.could.length + m.now.length > 0) && (
           <Link to="/review" className="nudge"><Moon aria-hidden />Wrapping up? A two-minute look back, and pick tomorrow’s priorities.<span className="link">Review the day</span></Link>
         )}

@@ -1,4 +1,4 @@
-// Suggestions (docs/product.md §17): useful things to do, found in your own
+// Suggestions (docs/product.md §15.1): useful things to do, found in your own
 // records by plain rules, each with why. Accept one (its action is one Undo),
 // set it aside for a few days, or dismiss it (with a word on why, if you like).
 // Dismissed ones stay away until the facts behind them change; the ones you set

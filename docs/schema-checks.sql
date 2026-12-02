@@ -149,6 +149,15 @@ SELECT expect_fail('unknown notification channel', $q$INSERT INTO notifications 
 INSERT INTO deliveries (notification_id, channel) VALUES ((SELECT id FROM notifications WHERE title = 'Dentist prep'), 'bell');
 SELECT expect_fail('one delivery per channel and device', $q$INSERT INTO deliveries (notification_id, channel) VALUES ((SELECT id FROM notifications WHERE title = 'Dentist prep'), 'bell')$q$);
 
+-- suggestions: one decision per suggestion key; a snooze has its day; the AI ledger has no text
+INSERT INTO suggestion_states (user_id, key, kind, fingerprint, state) VALUES (usr('me@example.com'), 'duplicate|task:1|task:2', 'duplicate', 'renew passport|renew the passport', 'dismissed');
+SELECT expect_fail('one decision per suggestion', $q$INSERT INTO suggestion_states (user_id, key, kind, fingerprint) VALUES (usr('me@example.com'), 'duplicate|task:1|task:2', 'duplicate', 'x')$q$);
+SELECT expect_fail('a snooze needs its day', $q$INSERT INTO suggestion_states (user_id, key, kind, fingerprint, state) VALUES (usr('me@example.com'), 'bottleneck|task:3', 'bottleneck', 'x', 'snoozed')$q$);
+INSERT INTO ai_requests (user_id, purpose, provider, model, status, input_tokens, output_tokens, bytes_sent) VALUES (usr('me@example.com'), 'capture', 'anthropic', 'claude-opus-5-5', 'ok', 812, 90, 1400);
+SELECT expect_fail('unknown AI purpose', $q$INSERT INTO ai_requests (user_id, purpose, provider, model, status) VALUES (usr('me@example.com'), 'autopilot', 'x', 'y', 'ok')$q$);
+SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ai_requests' AND data_type = 'text' AND column_name NOT IN ('purpose','provider','model','status'))
+  THEN 'PASS  the AI ledger keeps no text' ELSE 'FAIL  the AI ledger keeps text' END;
+
 -- history
 UPDATE tasks SET title = 'Call dentist re crown' WHERE id = tsk('Call dentist');
 SELECT CASE WHEN updated_at >= created_at THEN 'PASS  updated_at touched' ELSE 'FAIL' END FROM tasks WHERE title = 'Call dentist re crown';

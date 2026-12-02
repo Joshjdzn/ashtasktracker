@@ -14,7 +14,6 @@ import {
   Lightbulb, MessageCircleQuestion, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Repeat, Search, Settings, Sparkles, Users, Handshake,
 } from 'lucide-react';
 import type { Bootstrap } from '../../../shared/api';
-import { useSuggestions } from '../intel/use';
 import { DEFAULT_NAV, NAV_ITEMS } from '../../../shared/tasks/model';
 import { todayModel } from '../../../shared/tasks/state';
 import { waitingModel } from '../../../shared/tasks/commitments';
@@ -111,12 +110,10 @@ function useNav() {
 function useCounts() {
   const data = useData();
   const day = useDay();
-  const { shown: suggestions } = useSuggestions();
   const m = todayModel(liveTasks(data), day);
   return {
     today: m.counts.overdue + m.must.length + m.now.length, inbox: liveTasks(data).filter((t) => t.status === 'inbox').length, overdue: m.counts.overdue,
     followUps: waitingModel(liveTasks(data), day.selfId, day.today).due.length,
-    suggestions: suggestions.filter((s) => s.urgent).length,
   };
 }
 
@@ -171,7 +168,7 @@ function Frame() {
 
   const name = boot.me.displayName || boot.me.email;
   const status = sync.held ? 'Waiting for you' : !online || sync.offline ? `Offline${sync.pending ? ` · ${sync.pending} to save` : ''}` : sync.pending ? 'Saving…' : 'All saved';
-  const badge = (k: string) => (k === 'inbox' && counts.inbox ? counts.inbox : k === 'today' && counts.today ? counts.today : k === 'waiting' && counts.followUps ? counts.followUps : k === 'suggestions' && counts.suggestions ? counts.suggestions : null);
+  const badge = (k: string) => (k === 'inbox' && counts.inbox ? counts.inbox : k === 'today' && counts.today ? counts.today : k === 'waiting' && counts.followUps ? counts.followUps : null);
   const views = viewList(data).filter((v) => v.pinned);
   const projects = activeProjects(data).filter((p) => p.status !== 'on_hold').slice(0, 12);
   const byProject = tasksByProject(data);

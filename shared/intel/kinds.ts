@@ -30,3 +30,6 @@ export interface SuggestionState {
   note: string;
   updatedAt: string;
 }
+
+/** A suggestion as a decision about it names it (kind, subjects, facts): what suggestion.act and proposal.apply carry. */
+export const refOf = (s: { kind: SuggestionKind; subjects: string[]; fingerprint: string }) => ({ kind: s.kind, subjects: s.subjects, fingerprint: s.fingerprint });

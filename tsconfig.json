@@ -18,5 +18,5 @@
     "isolatedModules": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["shared", "server", "client/src", "test", "e2e", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["shared", "server", "client/src", "test", "e2e", "scripts/*.ts", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
 }

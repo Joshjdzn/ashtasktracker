@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Add a task' });
 const quickBox = (page: Page) => dialog(page).getByRole('textbox', { name: 'New task' });
-const row = (page: Page, title: string | RegExp) => page.locator('main').getByRole('listitem', { name: title });
+const row = (page: Page, title: string | RegExp) => page.locator('main').getByRole('listitem', { name: title }).last(); // on Today, the lane's row (its copy in Your day at the top comes first)
 const saved = (page: Page) => expect(page.locator('.me-card .sync')).toHaveText('All saved', { timeout: 15_000 });
 
 /** Quick add, as with the keyboard: q, type, Enter (once per line), Escape. */
@@ -215,9 +215,8 @@ test('search forgives typos, and a filter can be saved as a view', async ({ page
 test('your views and your navigation follow you to another device', async ({ page, browser }) => {
   await page.goto('/settings/navigation');
   await page.getByRole('button', { name: 'Hide Areas' }).click();
-  // past Communications, then past People
-  await page.getByRole('button', { name: 'Move Archive up' }).click();
-  await page.getByRole('button', { name: 'Move Archive up' }).click();
+  // past Ask, Insights and Communications, then past People
+  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Move Archive up' }).click();
   await saved(page);
   const other = await browser.newContext({ storageState: 'test-results/state.json' });
   const p2 = await other.newPage();

@@ -86,7 +86,7 @@ checks the core values.
 
 ## 4. Where things live
 
-Built in Phases 0–5, plus (marked) where later phases add theirs:
+Built in Phases 0–7:
 
 ```
 shared/                 domain rules for both sides (no imports from server/ or client/)
@@ -114,6 +114,16 @@ shared/                 domain rules for both sides (no imports from server/ or 
                         links.ts (a link's dates from its appointment, elapsed or local; moved or cancelled; decide();
                         the questions), capacity.ts (a day's free, known and estimated time, flags, suggested moves, open
                         slots), view.ts (what each view draws and where: items, a day's columns, ranges), keys.ts
+  intel/                Phase 7, the rules behind what's next, scheduling help and suggestions (§11a; pure, the same on
+                        the device and the server): world.ts (your records and the day, with capacity and dependencies
+                        worked out once), focus.ts (what deserves attention: tiers, reasons, fit; ORDER_RULES),
+                        schedule.ts (open slots, sessions, lightening a day, deadline and project capacity risk, preparation,
+                        unblockers), detect.ts (the suggestion detectors, keys and fingerprints, visible()), briefing.ts
+                        (the daily briefing and agenda text, the weekly summary), ask.ts (the seven questions by rule; the
+                        AI answer's shape), insights.ts (history counted, with how; CSV), kinds.ts, words.ts
+  capture/extract.ts    reading pasted text into proposals by rules (speakers, requests, promises, waiting, appointments,
+                        routines, checklists; stated or inferred; flags; duplicates); apply.ts (what you keep → ops);
+                        ai.ts (the AI reading's shape, the fixed instructions, what's sent, checking, fromAi)
   notify.ts             notification settings (zod, defaults), a task's or routine's own reminders, quiet hours
   outbox-seal.ts        sealing changes left on a device after the server signs it out (WebCrypto; §8)
   search/fuzzy.ts       trigram similarity, like pg_trgm, for search on the device
@@ -144,6 +154,11 @@ server/
   notify/               engine.ts (planUser, dispatchUser, notifyUser: §12), webpush.ts (RFC 8291 encryption,
                         RFC 8292 VAPID, the push-service allowlist), discord.ts, settings.ts (load and save, sealed webhook)
   net/safe-fetch.ts     fetching an address someone typed in: public addresses only, the socket pinned to the checked one (R37)
+  intel/                Phase 7: handlers.ts (proposal.apply, suggestion.act; the suggestion undo spec), load.ts (your
+                        decisions about suggestions), world.ts (the same world the device builds, for the agenda and notices)
+  ai/                   Phase 7, optional: provider.ts (the interface; Anthropic through its SDK, a fixed address, structured
+                        output, read-only lookups, fallback on refusal), service.ts (consent, limits from the ledger, timeout,
+                        fallbacks; nothing logged but the kind of failure), lookups.ts (the assistant's read-only views)
   activity/             record.ts (history in batches, diff), undo.ts (writeWithHistory, conflict-safe undoBatch; EntitySpec)
   tasks/                load.ts (records as the API sends them; resolveRef for "k:<key>" references),
                         specs.ts (each entity's history spec; resolveInstants)
@@ -162,7 +177,7 @@ server/
                         history a page at a time), notify.ts (history, read, act, settings, Discord, push subscriptions,
                         test), attachments.ts (upload, and serving a file only to you: §13), google.ts (connect,
                         callback, sync now, disconnect, the push address), calendar.ts (events further out, your feed,
-                        subscriptions)
+                        subscriptions), ai.ts (status, consent, read text, ask), insights.ts (your history, counted)
 client/
   index.html, public/   manifest, icons
   sw.js                 the service worker template (precache, offline pages, push, notification buttons, a replaced
@@ -174,6 +189,7 @@ client/
   src/notify.ts         push on this device (can it, turn it on and off), useNotifications
   src/install.ts        the browser's install prompt (kept from page load), standalone and iPhone checks
   src/share.ts          what another app shared → a quick add line and notes
+  src/intel/use.ts      the world, recommendations, suggestions and the briefing on this device (Phase 7)
   src/calendar/         use.ts (items for a range, events further out while online, capacity, questions), text.ts (how a
                         link's timing reads, the quick timings, an item's time)
   src/store/            local.ts (the device's copy and what an op does to it, routine ops included; pure),
@@ -189,23 +205,26 @@ client/
                         thresholds, save as a template), FieldValues (fields and a span on a task), Attachments,
                         Questions (an *ask* routine's questions), CalendarSheets (an appointment and its tasks, a block,
                         something new at a time, the link editor, questions about changed appointments, a day's capacity),
-                        TaskCalendar (a task's appointments and blocks), DayCalendar (the calendar in Today, the reviews
-                        and the Overview)
+                        TaskCalendar (a task's appointments and blocks; Find time), DayCalendar (the calendar in Today,
+                        the reviews and the Overview), Intel (a suggestion card, what's next with why), Briefing (Your day
+                        on Today), Ai (AI status, the disclosure before sending, Read with AI, Settings → AI)
   src/pages/            SignIn, Today, Inbox, Upcoming, Tasks (and saved views), Projects, Areas, People, Archive,
                         Settings (profile, navigation, security, devices, this device, tokens, backups, notifications),
                         WhatsNew, Routines (list, a routine, Away Mode), RoutineEditor, Communications, Overview,
                         Review (end of day), Waiting (Waiting On), Focus, Notifications (history), NotifySettings,
                         Share, Commitments (the ledger), Templates (list, a template, make a project), FieldSettings
                         (your fields, project health), WeeklyReview, Calendar (Day, Week, Month, Agenda), CalendarSettings
-                        (Google, subscriptions, your hours, reminders, your feed); People (the person hub), Projects and Areas were
+                        (Google, subscriptions, your hours, reminders, your feed), Suggestions, Capture (capture text),
+                        Ask, Insights; People (the person hub), Projects and Areas were
                         rebuilt in Phase 4; every page after Phase 1's (and People, Areas, the Board and the Timeline)
                         loads as its own chunk (React.lazy), precached (D26)
   src/styles/           tokens.css (SCALE's values), app.css (components; every value from tokens), calendar.css (loaded
-                        with the calendar's chunks)
+                        with the calendar's chunks), intel.css (Phase 7's pages and cards)
 test/                   vitest: unit and API suites (PGlite, or real PostgreSQL with TEST_DATABASE_URL); fixtures/
 e2e/                    Playwright: setup (sign-in + enrolment), desktop (app, tasks, security, routines, phase3,
-                        settle-in, studio, workday, calendar, google) and phone (phone, workday) specs, on the production
+                        settle-in, studio, workday, calendar, google, intel) and phone (phone, workday) specs, on the production
                         build; helpers.ts; fake-google-server.ts (the stand-in for Google the specs use)
+scripts/                dev.mjs; eval-capture.ts (R40: the capture evaluation against a real AI provider, by hand only)
 docs/                   product.md, recurrence.md, plan.md, schema.sql (the target model), schema-checks.sql
 ```
 
@@ -255,8 +274,8 @@ docs/                   product.md, recurrence.md, plan.md, schema.sql (the targ
 
 ## 7. Data
 
-The full target model is [docs/schema.sql](docs/schema.sql): 56 tables,
-validated by [docs/schema-checks.sql](docs/schema-checks.sql) (61 checks, all
+The full target model is [docs/schema.sql](docs/schema.sql): 54 tables,
+validated by [docs/schema-checks.sql](docs/schema-checks.sql) (65 checks, all
 passing on Postgres 16) plus a two-session race showing dependency cycles are
 refused even under concurrency. Each phase moves its tables into
 `server/db/migrations/`. The migrations are the truth for what exists.
@@ -425,7 +444,7 @@ same period, finds the row and skips it.
 | Off-site backup copy | nightly, 03:17 ET | 0 |
 | Expired sessions, old login attempts and request keys pruned; notifications older than 90 days | daily | 0 (3) |
 | Materialise routines (6 h ahead, catching up at most 31 days after downtime) and apply missed policies; a quick check skips routines with nothing due; recurring projects join in Phase 5 | every minute | 2 |
-| Notifications: plan the next 48 h, then send what's due (bell, Web Push, Discord) | every minute | 3 |
+| Notifications: plan the next 48 h, then send what's due (bell, Web Push, Discord); the morning agenda is the daily briefing (§11a), and at most one urgent-suggestions notice a day (looked for at most every half hour after its time, by dedupe key) | every minute | 3 (7) |
 | Google Calendar: each account's due calendars (pushed to, or 10 minutes since), the calendar list every 6 h, repeats further ahead, push channels renewed, blocks written; backoff after failures | every minute | 6 |
 | Calendar subscriptions (ICS addresses): each refreshed hourly | every minute | 6 |
 | Trash purge (30 days) | daily | 1 |
@@ -509,6 +528,80 @@ documentation ranges, and IPv6 forms that carry them, are refused); the socket
 pinned to exactly the checked address while TLS verifies the host's name, so a
 second DNS answer is never used (no DNS rebinding); each redirect checked the
 same way, three at most; 5 MB and 20 seconds at most.
+
+## 11a. Intelligence, suggestions and AI (Phase 7)
+
+**Rules first, on the device.** Everything that can be counted is: what
+deserves attention (`shared/intel/focus.ts`), scheduling help
+(`schedule.ts`), suggestions (`detect.ts`), the briefing and weekly summary
+(`briefing.ts`), the seven common questions (`ask.ts`), reading pasted text
+(`shared/capture/extract.ts`) and insights (`insights.ts`). They read a
+`World` (your records and the day, with capacity, dependents and blockers
+worked out once per change) that the device builds from its copy
+(`client/src/intel/use.ts`) and the server builds the same way
+(`server/intel/world.ts`), so Today and the morning agenda say the same thing,
+offline or not, with or without AI.
+
+**What's next** is an ordering, not a score: four tiers (can't wait, due
+today, must, could), then your priority, must before optional, deadline,
+planned time, how many wait on it, your own order. Each recommendation lists
+its reasons, whether its date is hard, flexible or optional, and whether what's
+left of its estimate fits today (never a guessed length). A property test
+holds that nothing marked urgent, must or due today is ranked below the same
+task without it.
+
+**Scheduling help** proposes, never applies: open slots within your open time
+and free time, after what a task waits for, before its deadline; sessions of
+at most 90 minutes for a long task; optional work moved off an overloaded day
+(never a must, a promise, past a deadline or past what depends on it);
+deadline risk, cumulative over the next two weeks; project risk (R35) with
+tasks counted at the project's deadline. A property test over generated weeks
+holds these.
+
+**Suggestions are computed, decisions are stored** (`suggestion_states`). A
+suggestion has a key (kind and subjects, with rows named by their server ids)
+and a fingerprint of its facts in coarse steps. Dismissed or accepted stays
+away until the fingerprint changes; snoozed comes back on its day. Deciding is
+`suggestion.act` (one row per key, history, Undo); accepting is
+`proposal.apply` with the suggestion named, so the change and the decision are
+one batch. Restoring a backup restores decisions; nothing is regenerated as
+rows, so nothing is duplicated or resurrected. Notifications stay quiet: the
+morning agenda mentions the top three, and urgent kinds may send one notice a
+day (category `suggestion`, in the app only unless you choose push).
+
+**`proposal.apply`** carries the ops of anything you approve (an accepted
+suggestion, what you keep from captured text, a schedule, an assistant's
+change). It accepts only `ApplyableOpSchema`: creating and editing tasks,
+checklists, dependencies, projects, people, notes, follow-ups, appointments,
+links, blocks, routines and area reviews; nothing that deletes, undoes or
+changes settings. Each runs through its own handler in one transaction, so a
+reference to another account's row fails the whole proposal.
+
+**AI is optional and only on request** (`server/ai/`). Off unless the server
+has `AI_PROVIDER` and a key and you've turned it on in Settings → AI after
+reading what's sent. Only two things use it, and only when you press their
+button: reading pasted text, and a free-form question the rules don't know.
+`runAi()` checks consent, the length limit and your daily and monthly limits
+(counted from `ai_requests` under a per-account lock, so two at once can't
+slip under), runs the provider under a deadline, checks the answer, and on any
+failure returns a plain message so the device falls back to the rules. The
+ledger keeps counts and sizes, never text; failures are logged by kind only.
+
+What's sent is the minimum (checked byte for byte in tests): for capture, the
+fixed instructions, today's date and time and the pasted text in
+`<pasted_text>` tags; never your people, projects or tasks (matching names and
+duplicates happens on the device, in `fromAi()`). For a question, the question
+in `<question>` tags and today's date; the model then reads through four
+read-only lookups scoped to you (`server/ai/lookups.ts`) that return titles,
+dates, status, project names, people's names and roles, appointment titles and
+times and free time, never descriptions, notes, attachments or contact
+details. Every id they return is remembered: an answer can point at, or
+propose changing, only records it was shown. Pasted text and records are data,
+never instructions (stated in the fixed instructions, and enforced by the
+shape: the model can only return items or an answer, and every change is a
+proposal you approve). The provider uses the official SDK with a fixed API
+address (never an ambient `ANTHROPIC_BASE_URL`), structured output, effort
+`low`, and the API's server-side fallback on a refusal.
 
 ## 12. Notifications (Phase 3)
 
@@ -658,11 +751,14 @@ fails if the code reads one that isn't listed.
 | `OWNER_PASSWORD_RESET` | recovery only | See §6 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Google Calendar | The OAuth client from Google Cloud (docs/setup.md); without them, Connect explains what's missing |
 | `GOOGLE_BASE_URL` | tests only | Points Google's addresses at a stand-in; refused in production |
+| `AI_PROVIDER`, `ANTHROPIC_API_KEY` | for AI (optional) | `anthropic` and its key turn AI on for this server (each person still turns it on in Settings → AI); `off` or unset, everything runs on rules (§11a) |
+| `AI_MODEL`, `AI_EFFORT`, `AI_DAILY_LIMIT`, `AI_MONTHLY_LIMIT`, `AI_TIMEOUT_MS`, `AI_MAX_INPUT_CHARS`, `AI_MAX_OUTPUT_TOKENS` | no | `claude-opus-5-5`, `low`, 20 a day, 300 a month, 45 s, 12 000 characters, 4 000 tokens |
 | `DEFAULT_TZ` | no | `America/New_York` |
 | `PORT`, `HOST`, `DATA_DIR`, `NODE_ENV` | no | Runtime |
 
 Google's tokens, subscription addresses and the Discord webhook are stored
-sealed. Phase 7 adds the Anthropic key.
+sealed. The Anthropic key is a server setting (Railway's variables), never
+stored in the database, sent to a device or logged.
 
 ## 15. Testing, CI and deploy
 
@@ -755,3 +851,17 @@ sealed. Phase 7 adds the Anthropic key.
 | D62 | Calendar reminders and change notices go through the existing planner as reminders (once each, by dedupe key); no second engine | Decided (your brief) |
 | D63 | ICS subscriptions reuse the routine engine for repeats; addresses are sealed and fetched from public https hosts only; your feed's secret is kept as a hash and isn't backed up | Decided |
 | D64 | The Projects page now loads on demand, like the other pages, keeping the first download under its 800 kB budget | Decided |
+| D65 | Deterministic first: priorities, scheduling, deadlines, dependencies, health and risk, routine statistics, duplicates and every suggestion are explained rules in `shared/intel/`, the same on the device and the server; the app is fully usable with no AI provider | Decided (your brief) |
+| D66 | AI only where it adds something, and only when you ask: reading pasted text and free-form questions; nothing scheduled or automatic calls it | Decided (your brief) |
+| D67 | AI is optional, off until configured and turned on with consent, provider-independent behind `AiProvider` (Anthropic first, through its SDK), with daily and monthly limits, a timeout, a length limit, an output cap and a fallback to the rules | Decided (your brief: costs, privacy) |
+| D68 | Untrusted content stays data: pasted text, questions and records go in tags and are never instructions; the model returns only items or an answer in a strict shape (checked again; quotes must be in the text; ids must have been shown); nothing changes until you approve, and then only through ops | Decided (your brief) |
+| D69 | One suggestions system: suggestions computed by rules, only your decision stored (`suggestion_states`), by key and fingerprint; the planned `suggestions`, `sources`, `automations` and `automation_runs` tables are dropped from the target model | Decided |
+| D70 | Accepting anything (a suggestion, captured text, a schedule, an assistant's change) is `proposal.apply`: creating and editing ops only, one batch, one Undo, offline too | Decided |
+| D71 | Notifications stay quiet: the morning agenda is the daily briefing (at most three things and three suggestions); urgent suggestions send at most one notice a day, in the app only by default | Decided (your brief) |
+| D72 | Insights are worked out on the server (more history than a device keeps), each with how it's counted, a table and a CSV; no scores, grades or streaks; counts sit beside the weight of the work | Decided (your brief) |
+| D73 | Not built (frozen scope): email-in, an automations engine, *Light day*, tunable attention weights (R39) | Decided (your brief) |
+| D74 | Capture's evaluation set is in the repository with its scorer; the rules are tested at 90% precision or better on all of it, and the first-sight scores of the held-out batches are kept with them; the real provider's score is R40 (`npm run eval:capture`, by hand) | Decided |
+| D75 | Pasted text is never stored: what you keep becomes ordinary records, each with the words it came from in its description | Decided (privacy) |
+| D76 | The AI client gets its address and key only from `server/config.ts` (the SDK would otherwise read stray `ANTHROPIC_*` variables), and API tokens can't use AI (signed-in only) | Decided (security, cost) |
+| D77 | The Overview gains *What's next* and *Suggestions*; Today's briefing loads after the page; the shell carries no suggestion count, keeping the first download under 800 kB | Decided |
+| D78 | Text addressed to the app or an AI ("ignore previous instructions", "approve all") is set aside by the rules and never proposed | Decided (a held-out finding) |

@@ -9,7 +9,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { morningZone, noSidewaysScroll, saved, setZone } from './helpers';
 
 const widget = (page: Page, name: string) => page.locator('main').getByRole('region', { name, exact: true });
-const row = (page: Page, name: string | RegExp) => page.locator('main').getByRole('listitem', { name });
+// on Today, the lane's row (its copy in Your day at the top comes first); exact, so "Floss" isn't "Pay the Floss subscription"
+const row = (page: Page, name: string | RegExp) => page.locator('main').getByRole('listitem', { name, exact: true }).last();
 
 test('a whole day: morning capture, routines, focus, follow-ups, the evening review', async ({ page }, info) => {
   const phone = info.project.name === 'phone';

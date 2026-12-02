@@ -228,3 +228,57 @@ Copy this into a PR comment (or keep it with your notes), filled in:
 | R18: a test reaches the Discord channel; deleting the webhook shows *Discord stopped accepting messages* in the app | Discord | | |
 | R1: an off-site backup is uploaded, downloaded, decrypted and restored | Settings → Backups | | |
 | R34 #1–#8: Google Calendar's real-account checklist (§6), one row each | Your Google account | | |
+| R40: `npm run eval:capture -- --yes` precision for the AI (target 90%), and the rules beside it | Terminal | | |
+| R40: Read with AI and Ask with AI work in the app, and the buttons go when AI is turned off | Desktop and phone | | |
+
+## 8. AI (optional)
+
+Ash Tasks works fully without AI: Today's order, suggestions, reading pasted
+text and the common questions all use rules on your device. AI only adds two
+things, and only when you press their button: **Read with AI** on Capture text
+(for messier writing than the rules read), and **Ask with AI** for a question
+the rules don't know. Nothing calls it on a schedule, so it can't spend money
+on its own.
+
+**Turn it on for the server**
+
+1. In the Claude Console (console.anthropic.com), make an API key for this
+   app. Set a monthly spend limit on the Console's billing page too: it's the
+   hard stop, whatever the app does.
+2. In Railway → your service → Variables, add:
+   - `AI_PROVIDER` = `anthropic`
+   - `ANTHROPIC_API_KEY` = the key (a secret: only here, never in a file)
+   - optionally `AI_DAILY_LIMIT` (20) and `AI_MONTHLY_LIMIT` (300) requests,
+     `AI_MODEL` (`claude-opus-5-5`), `AI_EFFORT` (`low`), `AI_TIMEOUT_MS`
+     (45000), `AI_MAX_INPUT_CHARS` (12000), `AI_MAX_OUTPUT_TOKENS` (4000).
+3. Redeploy. A missing key or a bad limit stops the start with a message
+   saying what to fix.
+
+**Turn it on for you:** Settings → AI shows what's sent for each use and to
+whom; tick that you understand, then *Turn AI on*. It shows your requests
+today and this month. At a limit, AI stops and the rules answer.
+
+**What's sent:** for Read with AI, the pasted text and today's date and time;
+nothing else (matching names to your people and finding duplicates happens on
+your device). For Ask with AI, your question and today's date, then the
+records it looks up: task titles, dates and status, project names, the names
+and roles of people on a task, appointment titles and times, free time; never
+descriptions, notes, attachments, contact details or passwords. Requests go
+to Anthropic's API under your key.
+
+**Check it (R40):** with the variables set in a terminal (never committed),
+run the capture evaluation once against the real model:
+
+```bash
+AI_PROVIDER=anthropic ANTHROPIC_API_KEY=… npm run eval:capture -- --yes
+```
+
+It sends the 69 test messages in `test/fixtures/capture-eval.ts` (nothing of
+yours), prints precision and recall for the AI and for the rules side by side,
+and lists each disagreement. Record the numbers in §7. The target is 90%
+precision. It costs 69 requests.
+
+Then, in the app: paste a real message on Capture text, press *Read with AI*,
+check the proposals and the *read by AI* note; ask a question the rules don't
+know on Ask, check its links; turn AI off and confirm both buttons are gone.
+

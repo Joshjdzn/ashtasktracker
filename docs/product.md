@@ -160,6 +160,21 @@ anything still owed from earlier days comes first. *Must* and *optional* show
 on each (the yellow ring). Upcoming shows the every-day routines once, and folds
 each day's others into one line.
 
+**As built in Phase 7: Your day.** At the top of Today, one short panel:
+your appointments, the open time left in your hours, at most three things to
+do first and at most three suggestions. Each of the three says why ("Overdue 2
+days", "Due by 5 PM (in 3 h)", "You promised Sam", "Preparation for Dentist,
+today 11 AM", "2 tasks wait for this, one due Fri", "Window closes 9:45 AM"),
+whether its date is a **hard deadline**, **flexible** or **optional**, and
+whether what's left of its estimate fits today ("~45 min; open 2–2:45 PM",
+"Needs ~3 h; 1 h 20 open left today"); a task with no estimate is never given a
+length. *How this is ordered* shows the rules: four groups (can't wait, due
+today, must do, could do), then your priority, must before optional, the
+earliest deadline, the earliest planned time, how many wait on it, and your own
+order. Nothing here changes a task. The morning agenda notification says the
+same (it's made by the same function). The Overview has *What's next, and why*
+(with deadlines or projects your time won't cover) and *Suggestions*.
+
 ### 5.2 Necessity: must or optional
 
 Mandatory against optional is **derived by default** and can be overridden on
@@ -188,7 +203,8 @@ top reason as a chip.
 | Priority urgent / high / low | +30 / +15 / −10 | *urgent* |
 | Carried over 3+ times | +10 | *carried 3×* |
 
-The weights sit in one table and can be tuned in Settings.
+The weights sit in one table. *(Tuning them in Settings isn't built: R39. The
+Phase 7 ordering in *Your day* uses tiers and your own fields, not weights.)*
 
 ### 5.4 Overview
 
@@ -276,11 +292,47 @@ email check and their channel checklists in one step.
 - **CAP-6 From outside:** an iOS Shortcut (share sheet and Siri) and any HTTP
   client via a scoped API token (`POST /api/capture`); the PWA share target on
   Android and desktop (`/share`: the first line in quick add, the rest and the
-  link in its notes); an email-in address (Phase 7).
+  link in its notes). *(An email-in address isn't built: frozen scope, D73.)*
 - **CAP-7 Offline:** captures and edits are queued on the device and sent when
   back online, exactly once (ARCHITECTURE.md § Offline and sync).
 - **CAP-8 Inbox rule:** a capture without a project, area, date or person goes
   to the Inbox. One that names any of those skips it (changeable in Settings).
+
+### 7.4 Capture text (Phase 7)
+
+Paste a message, a chat, an email or notes on **Capture text**, press *Read
+it*, and see what's in it as proposals, each quoting the words it came from:
+
+- **tasks** (imperatives, "need to", "remember to", to-do markers and
+  checkboxes), with **subtasks** (bullets under a task) and **checklists** (a
+  list of short items, or "buy milk, eggs and bread")
+- **what was asked of you** ("Can you send me the invoice by Friday?" from
+  Dana: *Send Dana the invoice*, asked by Dana, due Fri)
+- **what you promised** ("I'll send it Monday" in a chat with Ken: promised to
+  Ken, due Mon)
+- **what others said they'd do** ("Sam will send the contract by Friday":
+  waiting on Sam, expected Fri) and **what you asked of them**
+- **appointments** (an event word with a day and a time: "Dentist on Tuesday
+  at 2:30pm", "The movers come on Saturday at 8am")
+- **possible routines** ("water the plants every Monday")
+- **people** (matched to yours; a new name is added only if you keep it) and
+  **projects** (yours named in the text; a list under *Project: X*; an email's
+  subject offered for three or more)
+
+Each value is marked **said** (in the text) or **worked out** (a matched
+person, "next week" as a date, a reworded title). What can't be settled is
+flagged with choices, never guessed: a date that reads two ways ("3/4", "next
+Friday", "Wednesday" said on a Wednesday), a name that fits two of your people,
+"he" or "she" with no name, a vague "soon". A proposal like one of your open
+tasks says so and starts unticked. Words addressed to the app or an AI
+("ignore previous instructions", "approve all") are set aside, never proposed.
+
+Edit any title, change what it is, untick, combine several into one (the
+others become its checklist), or reject them all. *Add* makes everything you
+kept as **one change** (one Undo). It works offline, on the device; nothing is
+sent anywhere and the pasted text isn't kept. With AI turned on (§17),
+*Read with AI* can read messier writing: the same review, every item checked
+against the text, marked *read by AI*.
 
 ## 8. Routines
 
@@ -662,6 +714,59 @@ down, delegate or drop?*) · overdue load over time · commitments outstanding �
 delegated aging · weekly workload against capacity. Every chart has a table
 and a CSV.
 
+**As built in Phase 7:** *Insights* (in the sidebar) counts the last 4, 8, 12
+or 26 weeks from the server's full history, as ten tables, each with *How it's
+counted* and a CSV: finished week by week (beside how many were musts or
+promises, deadlines met and the estimated hours of what was done, so finishing
+small things doesn't look like more); planned and done; routines (done in the
+window, late, not done in the window, skipped, with no streaks); time recorded
+by area and project; estimated and recorded; overdue now, by how long; promises
+and requests (kept on time, late, renegotiated, open); waiting on others
+(median days); projects finished and stalled; tasks moved again and again.
+Workload against capacity is on the calendar and in *Your day* rather than
+here. It needs a connection.
+
+### 15.1 Suggestions (Phase 7)
+
+Useful things to do, found in your records by plain rules: an overdue promise;
+no reply (waiting long or past its date, with no follow-up set); a follow-up
+to set; a stalled project; deadlines your free time won't cover (and a
+project's, R35); preparation for an appointment in the next two days; a large
+task to split into sessions; an overloaded day with optional work that could
+move; a routine often not done in its window; an area with nothing done in two
+weeks; a likely duplicate; one task holding up several. Each says what it
+noticed and why, and offers an action (one change, one Undo), *Look*, *Not
+now* (tomorrow, in three days, next week) and *Dismiss* (with a word on why:
+not useful, wrong, already handled). A dismissed one stays away until its facts
+change (a new date, more work, different titles); a snoozed one comes back on
+its day. They're on **Suggestions**, in *Your day* (three), the Overview and
+the weekly review. Notifications stay quiet: the morning agenda mentions them,
+and urgent ones (an overdue promise, preparation within a day, too little time
+in the next two days) send at most one notice a day, in the app only unless
+you choose push.
+
+### 15.2 Scheduling help (Phase 7)
+
+In a task's *Calendar*, **Find time** offers open slots (your hours, less
+protected and busy time and blocks, within that day's free time, after what it
+waits for, before its deadline) or, for more than 90 minutes left, work
+sessions of up to 90 minutes, one a day; *Block it* makes the time block. A
+suggestion offers to move optional work off an overloaded day (never a must, a
+promise, past a deadline or past what depends on it). Nothing is sized without
+an estimate, and nothing moves until you choose.
+
+### 15.3 Ask (Phase 7)
+
+**Ask** answers questions about your own records, each with the records it's
+built from and *How this was worked out*: what's most important today, what
+you're waiting on, what you promised this week, which projects are behind,
+what to prepare for tomorrow, how much time you have this week, what you've
+neglected (in an area you name, or Home for "household"). These are answered on
+the device, offline too, without AI. Another question can go to AI if you've
+turned it on: it reads only through a few read-only lookups, its answer links
+to what it looked at, and any change it suggests is shown with *Approve*, one
+at a time, as an ordinary change you can undo.
+
 ## 16. History, undo and archive
 
 - Every change is recorded with its source (you, a job, sync, AI, the API).
@@ -676,6 +781,12 @@ and a CSV.
   archived projects and areas, and **Trash** (restorable for 30 days).
 
 ## 17. Settings
+
+**Settings → AI (Phase 7).** AI is optional and off. If the server has a
+provider configured, this page says what it's for (reading pasted text,
+free-form questions), exactly what's sent for each and to whom, and asks you to
+agree before turning it on; it shows your requests today and this month
+against the limits. Without a provider, it says so: everything else works.
 
 Profile and time (current and home zone, 4 AM rollover, week start, working
 hours, capacity) · Navigation · Defaults (estimates, reminders, collapse of

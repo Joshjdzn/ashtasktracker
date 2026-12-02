@@ -1,4 +1,4 @@
-// Insights (docs/product.md §20): what happened, counted plainly from your
+// Insights (docs/product.md §15): what happened, counted plainly from your
 // history. No scores, grades or streaks, and nothing that rewards finishing
 // small things over important ones: each count sits beside the weight of the
 // work (must, deadlines met, estimated time), and each says how it's counted.

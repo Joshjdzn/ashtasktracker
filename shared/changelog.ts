@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 13,
+    date: '2026-12-02',
+    title: 'What to do first and why, suggestions, capture from pasted text, Ask, and Insights',
+    body:
+      'Today opens with Your day: your appointments, the open time left, and up to three things to do first, each with why (overdue, due today, a promise, preparation for an appointment, what it unblocks, whether it fits today) and whether its date is a hard deadline, flexible or optional. How this is ordered shows the rules: your own priorities and deadlines decide it, never a hidden score. The morning agenda says the same. Suggestions (in the sidebar, on Today and in the weekly review) point out an overdue promise, no reply, a follow-up to set, a stalled project, deadlines your time won’t cover, unfinished preparation, a routine often not done in its window, a neglected area, a likely duplicate, or one task holding others up. Accept one (it’s one change you can undo), set it aside for a few days, or dismiss it with a word on why; it stays away until its facts change. At most one quiet notice a day for urgent ones (Settings → Notifications). Capture text: paste a message, chat, email or notes and see what it asks of you, what was promised both ways, appointments and things that repeat, each quoting its words and marked said or worked out; a date or name that could mean two things asks you which. Edit, untick, combine or reject them, then add them all as one change. It works offline, on your device. Ask answers the common questions (what’s most important today, what you’re waiting on, what you promised this week, which projects are behind, what to prepare for tomorrow, your free time, what you’ve neglected) from your own records. Find time, in a task’s Calendar, offers open slots or work sessions before its deadline. Insights counts your history (what you finished, planned against done, routines, time, estimates, promises, waiting, projects, what keeps moving), each with how it’s counted and a CSV, with no scores or streaks. AI is optional and off: if the server has it set up, Settings → AI shows exactly what would be sent before you turn it on, and it’s used only when you press Read with AI or Ask with AI.',
+  },
+  {
     id: 12,
     date: '2026-12-01',
     title: 'A calendar: appointments, time blocks, your hours, and Google Calendar (beta)',
