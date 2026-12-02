@@ -42,6 +42,8 @@ function InsightSection({ s, from, to }: { s: Section; from: string; to: string 
     a.click();
     URL.revokeObjectURL(url);
   };
+  // A column of counts, shares ("40%", "3 of 5") and blanks ("–") lines up on the right, header included.
+  const num = s.table.columns.map((_, j) => s.table.rows.every((r) => typeof r[j] === 'number' || /^(–|\d+%|\d+ of \d+)$/.test(String(r[j]))));
   return (
     <Panel title={s.title} sub={s.summary} label={s.title}
       tools={<Button variant="sm ghost" icon={<Download aria-hidden />} disabled={!s.table.rows.length} onClick={save} aria-label={`Save ${s.title} as CSV`}>CSV</Button>}>
@@ -51,8 +53,8 @@ function InsightSection({ s, from, to }: { s: Section; from: string; to: string 
         {s.table.rows.length ? (
           <div className="table-wrap">
             <table className="insight-table">
-              <thead><tr>{s.table.columns.map((c) => <th key={c} scope="col">{c}</th>)}</tr></thead>
-              <tbody>{s.table.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className={typeof v === 'number' ? 'tnum num' : undefined}>{v}</td>)}</tr>)}</tbody>
+              <thead><tr>{s.table.columns.map((c, j) => <th key={c} scope="col" className={num[j] ? 'num' : undefined}>{c}</th>)}</tr></thead>
+              <tbody>{s.table.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className={num[j] ? 'tnum num' : /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? 'tnum day' : undefined}>{v}</td>)}</tr>)}</tbody>
             </table>
           </div>
         ) : <p className="dim small">Nothing to show for these weeks.</p>}

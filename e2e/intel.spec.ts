@@ -107,6 +107,7 @@ Please confirm the access code before 3/4. The movers come on Saturday at 8am.`)
   // edit a title; leave the appointment out
   await send.getByLabel('Title').fill('Send Priya the garage inventory');
   await list.locator('.cap-item').filter({ hasText: 'Movers' }).getByRole('checkbox').uncheck();
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: 'test-results/phase7-capture-review.png', fullPage: true });
   await page.getByRole('button', { name: 'Add 3' }).click();
   await expect(page.getByRole('status').getByText('Added 3 tasks from captured text')).toBeVisible();
@@ -159,12 +160,16 @@ test('insights: each says how it’s counted, and saves as CSV', async ({ page }
   await expect(first).toBeVisible();
   await first.getByRole('button', { name: 'How it’s counted' }).click();
   await expect(first).toContainText('Tasks marked done each week');
+  // counts line up on the right under their headers; words stay on the left
+  await expect(first.getByRole('columnheader', { name: 'Finished', exact: true })).toHaveCSS('text-align', 'right');
+  await expect(first.getByRole('columnheader', { name: 'Week of' })).toHaveCSS('text-align', 'left');
   const overdue = page.locator('main').getByRole('region', { name: 'Overdue now' });
   const download = page.waitForEvent('download');
   await overdue.getByRole('button', { name: 'Save Overdue now as CSV' }).click();
   expect((await download).suggestedFilename()).toMatch(/^ash-tasks-overdue-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
   // no scores or streaks among the figures (the page only says it has none)
   await expect(page.locator('main table, main h2').filter({ hasText: /score|streak|grade/i })).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: 'test-results/phase7-insights.png', fullPage: true });
 });
 
