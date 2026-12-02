@@ -3,10 +3,10 @@
 // with that account's private key on the server; another account's key, or a
 // changed byte, opens nothing.
 import { createECDH } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sealEntries } from '../shared/outbox-seal';
 import { outboxKey, unsealEntries } from '../server/outbox';
-import { call, signInFully, testApp } from './helpers';
+import { call, signInFully, testApp, testConfig } from './helpers';
 
 const pair = () => { const e = createECDH('prime256v1'); e.generateKeys(); return { publicKey: e.getPublicKey().toString('base64url'), privateKey: e.getPrivateKey().toString('base64url') }; };
 
@@ -57,5 +57,29 @@ describe('/api/outbox/unseal', () => {
     expect((await call(t.app, { url: '/api/outbox/unseal', body: { blobs: [mine] } })).status).toBe(401);
     // and a malformed one is refused, not guessed at
     expect((await call(t.app, { url: '/api/outbox/unseal', body: { blobs: [{ ...mine, v: 2 }] }, cookie })).status).toBe(400);
+  });
+
+  it('a key sealed under an earlier SESSION_SECRET is replaced, so the app still opens', async () => {
+    const t = await testApp();
+    const { cookie } = await signInFully(t);
+    const before = (await call(t.app, { url: '/api/bootstrap', cookie })).json.outboxKey as string;
+    const sealedBefore = (await t.db.one<{ value: { sealedPrivate: string } }>(`SELECT value FROM user_settings WHERE key = 'outboxKey'`))!.value.sealedPrivate;
+    // the same database, a server started with a different secret
+    const moved = await testApp({ db: t.db, config: testConfig({ SESSION_SECRET: 'r'.repeat(48) }) });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await call(moved.app, { url: '/api/bootstrap', cookie });
+    expect(res.status).toBe(200);
+    const after = res.json.outboxKey as string;
+    expect(after).toMatch(/^[\w-]{80,}$/);
+    expect(after).not.toBe(before);
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/outbox key could not be opened/);
+    expect(warn.mock.calls.flat().join(' ')).not.toContain(sealedBefore);
+    warn.mockRestore();
+    // what's sealed to the new key opens; from now on it stays the same
+    const entries = [{ seq: 'c1', at: '2026-12-01T15:00:00Z', op: { type: 'task.create', fields: { title: 'Return the drill' } } }];
+    const res2 = await call(moved.app, { url: '/api/outbox/unseal', body: { blobs: [await sealEntries(after, entries)] }, cookie });
+    expect(res2.json).toEqual({ entries: [entries], failed: 0 });
+    expect((await call(moved.app, { url: '/api/bootstrap', cookie })).json.outboxKey).toBe(after);
+    await moved.app.close();
   });
 });

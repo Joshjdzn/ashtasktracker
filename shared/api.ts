@@ -125,3 +125,19 @@ export interface UndoResult {
 export interface ApiErrorBody {
   error: { message: string; fields?: Record<string, string>; code?: string };
 }
+
+/** Settings → Status: what needs you (server/status.ts). */
+export type StatusState = 'ok' | 'attention' | 'off';
+export interface StatusItem {
+  id: string;
+  group: 'Backups' | 'Background jobs' | 'Connections' | 'Notifications' | 'AI';
+  state: StatusState;
+  title: string;
+  /** what's happening, and what to do when it needs you */
+  detail: string;
+  /** when it last worked (or last failed, for a failure), if known */
+  at: string | null;
+  /** where in the app to fix it */
+  link: string | null;
+}
+export interface SystemStatus { checkedAt: string; version: string; schemaVersion: string; attention: number; items: StatusItem[] }

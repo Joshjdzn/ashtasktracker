@@ -1,8 +1,11 @@
 // Background jobs, keyed by period. Each job says which period "now" falls in
 // ("2026-12-01T09" for every 3 hours, "2026-12-01" for nightly), and runs at most
 // once per period: a row in job_runs (job, run_key) is claimed first, under the
-// job's advisory lock. A second process, a restart or an overlapping tick finds
-// the row and skips. A failed run may be retried after 15 minutes.
+// job's advisory lock. A second process or an overlapping tick finds the row and
+// skips. A failed run may be retried after 15 minutes. A run a restart or a crash
+// cut off is picked up again at the next tick: its row still says 'running', and
+// while this process holds the job's lock no other process can be running it, so
+// the row can only belong to one that stopped (every job is idempotent).
 
 import type { IcsNet } from '../calendar/ics';
 import type { Config } from '../config';
@@ -60,7 +63,7 @@ export async function runJob(ctx: JobCtx, job: Job): Promise<RunResult> {
       const claimed = await db.one<{ id: number }>(
         `INSERT INTO job_runs (job, run_key) VALUES ($1, $2)
          ON CONFLICT (job, run_key) DO UPDATE SET status = 'running', started_at = now(), finished_at = NULL, error = NULL
-           WHERE job_runs.status = 'failed' AND job_runs.started_at < now() - interval '15 minutes'
+           WHERE job_runs.status = 'running' OR (job_runs.status = 'failed' AND job_runs.started_at < now() - interval '15 minutes')
          RETURNING id`,
         [job.name, key],
       );

@@ -21,7 +21,7 @@ import { deviceOf, knownDevice } from '../auth/device';
 import {
   base32Encode, hashRecoveryCode, looksLikeRecoveryCode, matchTotp, newRecoveryCodes, newTotpSecret, otpauthUri,
 } from '../auth/totp';
-import { requirePartial, requireUser } from '../auth/guard';
+import { requirePartial, requireRecentMfa, requireUser } from '../auth/guard';
 import { newBatch, record } from '../activity/record';
 
 const Login = z.object({
@@ -48,10 +48,24 @@ export function setSessionCookie(reply: FastifyReply, token: string, secure: boo
   void reply.setCookie(sessionCookieName(secure), token, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge });
 }
 
+/**
+ * The authenticator app's secret, or null when it can't be opened: it was sealed under another SESSION_SECRET (it
+ * was changed). Then codes from the app can't be checked, but recovery codes and passkeys still sign you in, and
+ * Settings → Security sets the app up again (docs/operations.md).
+ */
+function openTotp(ctx: AppCtx, sealed: string): Buffer | null {
+  try {
+    return Buffer.from(ctx.seal.unseal(sealed), 'base64');
+  } catch {
+    console.warn('[auth] the authenticator secret could not be opened (SESSION_SECRET changed?): use a recovery code or a passkey, then set the app up again');
+    return null;
+  }
+}
+
 /** Check a TOTP code (or a recovery code) for a user, consuming it. */
 export async function checkSecondFactor(ctx: AppCtx, user: UserRow, code: string): Promise<'totp' | 'recovery' | null> {
-  if (user.totp_secret_sealed) {
-    const secret = Buffer.from(ctx.seal.unseal(user.totp_secret_sealed), 'base64');
+  const secret = user.totp_secret_sealed ? openTotp(ctx, user.totp_secret_sealed) : null;
+  if (secret) {
     const step = matchTotp(secret, code, ctx.now().getTime(), user.totp_last_step);
     if (step !== null) {
       // only one request can move the step forward, so a code can't be used twice even at once
@@ -143,6 +157,38 @@ export function registerAuth(app: FastifyInstance, ctx: AppCtx) {
     await ctx.db.query(`UPDATE users SET totp_pending_sealed = $2 WHERE id = $1`, [user.id, ctx.seal.seal(secret.toString('base64'))]);
     const uri = otpauthUri(secret, user.email);
     return { secret: base32Encode(secret).replace(/(.{4})/g, '$1 ').trim(), uri, qrSvg: renderSVG(uri, { border: 2 }) };
+  });
+
+  // Moving to a new authenticator app (a new phone, or the old secret can't be opened after SESSION_SECRET changed):
+  // with a second factor just given, a new secret replaces the old once a code from it matches. Recovery codes and
+  // passkeys stay; the change is announced, like a new passkey.
+  app.post('/api/me/authenticator/start', async (req) => {
+    const { user } = requireRecentMfa(req);
+    const secret = newTotpSecret();
+    await ctx.db.query(`UPDATE users SET totp_pending_sealed = $2 WHERE id = $1`, [user.id, ctx.seal.seal(secret.toString('base64'))]);
+    const uri = otpauthUri(secret, user.email);
+    return { secret: base32Encode(secret).replace(/(.{4})/g, '$1 ').trim(), uri, qrSvg: renderSVG(uri, { border: 2 }) };
+  });
+
+  app.post('/api/me/authenticator/confirm', async (req) => {
+    const { user } = requireRecentMfa(req);
+    if (!user.totp_pending_sealed) throw badRequest('Start again: choose Move to a new authenticator app.');
+    const { code } = parse(Code, req.body);
+    const secret = Buffer.from(ctx.seal.unseal(user.totp_pending_sealed), 'base64');
+    const step = matchTotp(secret, code, ctx.now().getTime(), null);
+    if (step === null) {
+      throw badRequest('That code didn’t match. Check your phone’s clock is set automatically, and enter the newest code.', { code: 'That code didn’t match.' });
+    }
+    const now = ctx.now().toISOString();
+    await ctx.db.tx(async (t) => {
+      await t.query(`UPDATE users SET totp_secret_sealed = totp_pending_sealed, totp_pending_sealed = NULL, totp_last_step = $2 WHERE id = $1 AND totp_pending_sealed IS NOT NULL`, [user.id, step]);
+      await record(t, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'account', entityId: user.id, action: 'authenticator_moved' });
+      await t.query(
+        `INSERT INTO notifications (user_id, dedupe_key, category, planned, priority, title, body, link, channels, fire_at)
+         VALUES ($1, $2, 'system', false, 'high', 'Your authenticator app changed', $3, '/settings/security', ARRAY['bell','push'], $4) ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
+        [user.id, `system:authenticator-moved:${now}`, 'Codes now come from the app you just set up; the old one’s codes no longer work. If that wasn’t you, go to Settings → Devices → Sign out everywhere and turn off access.', now]);
+    });
+    return { ok: true };
   });
 
   app.post('/api/auth/enrol/confirm', async (req, reply) => {

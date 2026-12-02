@@ -1355,3 +1355,24 @@ body.focusing main.page-main { padding: 0; }
   .rstep { min-height: 44px; }
   .tl-grid { --tl-label: 120px; }
 }
+
+/* Settings → Status */
+.status-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.status-row { display: flex; gap: 12px; align-items: flex-start; }
+.status-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.status-text p { margin: 0; }
+.status-dot { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: var(--neutral); }
+.status-dot.ok { background: var(--mint); }
+.status-dot.attention { background: var(--red); }
+.status-state { color: var(--text-2); font-size: 12.5px; margin-left: 6px; }
+.status-row.attention .status-state { color: var(--red); }
+
+/* Phone: every control is a 44 px target, small ones included (docs/accessibility.md). Last, so it wins over each control's own size. */
+@media (max-width: 760px) {
+  .btn.sm, .rv-actions .btn.sm, .fbtn.sm, .select.compact, .input.compact, .seg button, .seg.wrap button, .qf, .capture.compact .capture-input { min-height: 44px; }
+  .btn.sm { min-width: 44px; }
+  .icon-btn.sm, .capture-go { width: 44px; height: 44px; }
+  /* links that stand on their own (not in a sentence): a 44 px tap area that moves nothing around them */
+  .widget-link, .lane-toggle, a.link.small, .page-head .crumbs a, .attention-list a, .status-row p a { padding-block: 15px; margin-block: -15px; }
+  .widget-link { padding-inline: 14px; margin-right: -14px; } /* it sits at the right of its heading (margin-left: auto) */
+}

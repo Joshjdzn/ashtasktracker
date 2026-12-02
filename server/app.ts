@@ -36,6 +36,7 @@ import { registerNotify } from './routes/notify';
 import { registerAi } from './routes/ai';
 import { registerInsights } from './routes/insights';
 import { registerExport } from './routes/export';
+import { registerStatus } from './routes/status';
 import { registerPasskeys } from './routes/passkeys';
 import { anthropicProvider, type AiProvider } from './ai/provider';
 
@@ -184,6 +185,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
   registerAi(app, ctx);
   registerInsights(app, ctx);
   registerExport(app, ctx);
+  registerStatus(app, ctx);
   registerPasskeys(app, ctx);
   registerNotify(app, ctx);
 

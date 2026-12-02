@@ -12,15 +12,26 @@ import { SEAL_INFO, type SealedBlob } from '../shared/outbox-seal';
 export async function outboxKey(db: Db, config: Config, userId: number): Promise<{ publicKey: string; privateKey: string }> {
   const s = sealer(config.sessionSecret, 'outbox-key');
   const read = () => db.one<{ value: { publicKey: string; sealedPrivate: string } }>(`SELECT value FROM user_settings WHERE user_id = $1 AND key = 'outboxKey'`, [userId]);
-  let row = await read();
-  if (!row) {
+  const fresh = () => {
     const ecdh = createECDH('prime256v1');
     ecdh.generateKeys();
-    await db.query(`INSERT INTO user_settings (user_id, key, value, secret) VALUES ($1, 'outboxKey', $2, true) ON CONFLICT (user_id, key) DO NOTHING`,
-      [userId, JSON.stringify({ publicKey: ecdh.getPublicKey().toString('base64url'), sealedPrivate: s.seal(ecdh.getPrivateKey().toString('base64url')) })]);
+    return JSON.stringify({ publicKey: ecdh.getPublicKey().toString('base64url'), sealedPrivate: s.seal(ecdh.getPrivateKey().toString('base64url')) });
+  };
+  let row = await read();
+  if (!row) {
+    await db.query(`INSERT INTO user_settings (user_id, key, value, secret) VALUES ($1, 'outboxKey', $2, true) ON CONFLICT (user_id, key) DO NOTHING`, [userId, fresh()]);
     row = await read();
   }
-  return { publicKey: row!.value.publicKey, privateKey: s.unseal(row!.value.sealedPrivate) };
+  try {
+    return { publicKey: row!.value.publicKey, privateKey: s.unseal(row!.value.sealedPrivate) };
+  } catch {
+    // sealed under another SESSION_SECRET (it was changed): a new pair, rather than the app failing to open. What a
+    // device sealed for the old key can't be opened now; /api/outbox/unseal counts those and the device says so.
+    console.warn('[outbox] the stored outbox key could not be opened (SESSION_SECRET changed?): made a new one');
+    await db.query(`UPDATE user_settings SET value = $2 WHERE user_id = $1 AND key = 'outboxKey' AND value = $3::jsonb`, [userId, fresh(), JSON.stringify(row!.value)]);
+    const now = (await read())!;
+    return { publicKey: now.value.publicKey, privateKey: s.unseal(now.value.sealedPrivate) };
+  }
 }
 
 /** Open a sealed list with this account's key. Throws if it was sealed for another account (or tampered with). */

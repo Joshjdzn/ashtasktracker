@@ -53,6 +53,19 @@ describe('running', () => {
     expect(await runJob(c, job)).toBe('ran');
     expect((await db.one<{ status: string }>(`SELECT status FROM job_runs WHERE job = 'flaky'`))?.status).toBe('ok');
   });
+
+  it('picks up a run a restart cut off, once; a finished one stays finished', async () => {
+    let runs = 0;
+    const job: Job = { name: 'nightly', period: dailyAt('03:17'), run: async () => { runs++; } };
+    const c = ctxAt('2026-12-01T15:00:00Z');
+    // the process stopped mid-run: the row still says running, and no one holds the job's lock
+    await db.query(`INSERT INTO job_runs (job, run_key, status, started_at) VALUES ('nightly', '2026-12-01', 'running', now() - interval '2 minutes')`);
+    expect(await runJob(c, job)).toBe('ran');
+    expect(runs).toBe(1);
+    expect((await db.one<{ status: string }>(`SELECT status FROM job_runs WHERE job = 'nightly'`))?.status).toBe('ok');
+    expect(await runJob(c, job)).toBe('already_ran');
+    expect(runs).toBe(1);
+  });
 });
 
 describe.runIf(TEST_URL)('across processes (PostgreSQL)', () => {

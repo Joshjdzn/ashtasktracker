@@ -72,7 +72,7 @@ off-site criterion (plan.md R1): record the date and the output.
 
 1. Sign in with your password, then **Use a recovery code**. Each works once.
 2. Or, if you've added a passkey on another device: **Use a passkey instead**.
-3. Once in: Settings → Devices → **Sign out everywhere and turn off access** (if the phone is lost rather than broken), and set up the authenticator on your new phone: Settings → Security.
+3. Once in: Settings → Devices → **Sign out everywhere and turn off access** (if the phone is lost rather than broken), and set up the authenticator on your new phone: Settings → Security → **Move to a new authenticator app**. Your recovery codes and passkeys stay as they are.
 
 No recovery codes and no passkey? See the next section.
 

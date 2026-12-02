@@ -51,7 +51,7 @@ An internet-facing server on Railway with one owner account. Attackers:
 |---|---|---|---|---|
 | Critical | 0 | 0 | 0 | 0 |
 | High | 3 (AUTH-1, AUTH-2, NEW-1) | 3 | 0 | 0 |
-| Medium | 14 | 12 | 2 (AUTH-4's remainder, EXT-4) | 0 |
+| Medium | 16 | 14 | 2 (AUTH-4's remainder, EXT-4) | 0 |
 | Low | 22 | 21 | 1 (EXT-6's remainder) | 0 |
 | Info | 10 | 7 | 0 | 3 (DATA-9, EXT-9, EXT-10) |
 
@@ -143,6 +143,8 @@ against independent implementations*).
 | ID | Sev. | What | What was done | Status |
 |---|---|---|---|---|
 | A-1 | Low | A backup read each table separately, so changes made meanwhile could leave it naming a row it didn't hold (and fail to restore) | Backups and exports read one consistent view | Fixed (`recovery.test.ts`, on both databases) |
+| A-2 | Med. | After `SESSION_SECRET` changed, the authenticator secret couldn't be opened and sign-in failed with a server error **before recovery codes were tried**: no way in but `OWNER_PASSWORD_RESET` (found while measuring performance) | An unreadable authenticator secret counts as "no app": recovery codes and passkeys still sign in, a warning is logged; docs/operations.md says how to set the app up again | Fixed (`auth.test.ts`; fails without the fix) |
+| A-3 | Med. | After `SESSION_SECRET` changed, every app load failed (`/api/bootstrap` couldn't open the device-outbox key) | A new key pair is made, with a warning; what a device sealed to the old key is counted as unreadable, as before | Fixed (`outbox-seal.test.ts`) |
 
 ## Mitigated and accepted, with reasons
 

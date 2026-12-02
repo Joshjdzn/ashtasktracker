@@ -31,6 +31,7 @@ import { SelectionProvider } from './Selection';
 import { TaskPanel } from './TaskDetail';
 import { OccurrenceProvider } from './Occurrences';
 import { TimerChip } from './Timer';
+import { useStatus } from './Status';
 import { disablePush, useNotifications } from '../notify';
 import { SIGNOUT_KEY } from '../session';
 import { Button, Dialog, useOnline } from './ui';
@@ -137,6 +138,7 @@ function Frame() {
   const navigate = useNavigate();
   const { items, tabs } = useNav();
   const counts = useCounts();
+  const serverStatus = useStatus();
   const [more, setMore] = useState(false);
   const [help, setHelp] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -176,6 +178,7 @@ function Frame() {
 
   const name = boot.me.displayName || boot.me.email;
   const status = sync.held ? 'Waiting for you' : !online || sync.offline ? `Offline${sync.pending ? ` · ${sync.pending} to save` : ''}` : sync.pending ? 'Saving…' : 'All saved';
+  const attention = serverStatus.data?.attention ?? 0;
   const badge = (k: string) => (k === 'inbox' && counts.inbox ? counts.inbox : k === 'today' && counts.today ? counts.today : k === 'waiting' && counts.followUps ? counts.followUps : null);
   const views = viewList(data).filter((v) => v.pinned);
   const projects = activeProjects(data).filter((p) => p.status !== 'on_hold').slice(0, 12);
@@ -219,7 +222,7 @@ function Frame() {
           )}
           <div className="side-foot">
             <nav className="nav" aria-label="More">
-              {FOOT.map((n) => <NavLink key={n.to} to={n.to} title={n.label}>{n.icon}<span className="label">{n.label}</span></NavLink>)}
+              {FOOT.map((n) => <NavLink key={n.to} to={n.to} title={n.label}>{n.icon}<span className="label">{n.label}</span>{n.to === '/settings' && attention > 0 && <Attention n={attention} />}</NavLink>)}
             </nav>
             <TimerChip />
             <BellLink />
@@ -270,7 +273,7 @@ function Frame() {
         <nav className="more-list" aria-label="All sections" onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setMore(false); }}>
           {items.filter((k) => !tabs.includes(k)).map((k) => { const m = NAV_META[k]!; return <NavLink key={k} to={m.to} end={m.end}>{m.icon}{m.label}</NavLink>; })}
           {views.map((v) => <NavLink key={String(v.id)} to={`/views/${String(v.id)}`}><Filter aria-hidden />{v.name}</NavLink>)}
-          {FOOT.map((n) => <NavLink key={n.to} to={n.to}>{n.icon}{n.label}</NavLink>)}
+          {FOOT.map((n) => <NavLink key={n.to} to={n.to}>{n.icon}{n.label}{n.to === '/settings' && attention > 0 && <Attention n={attention} />}</NavLink>)}
           <button className="more-out" onClick={() => void leave()}><LogOut aria-hidden />Sign out</button>
         </nav>
         <p className="dim small">{name} · {status}</p>
@@ -312,9 +315,15 @@ function BellLink({ compact }: { compact?: boolean }) {
     <NavLink to="/notifications" className="icon-btn bell" aria-label={label}><Bell aria-hidden />{unread > 0 && <i className="bell-dot tnum">{unread}</i>}{failing > 0 && !unread && <i className="bell-dot warn">!</i>}</NavLink>
   ) : (
     <nav className="nav" aria-label="Notifications">
-      <NavLink to="/notifications" title={label} aria-label={label}><Bell aria-hidden /><span className="label">Notifications</span>{unread > 0 && <span className="count">{unread}</span>}{failing > 0 && <span className="count hot" title={`${failing} failed this week`}>!</span>}</NavLink>
+      {/* named by its words, then the count in words for screen readers: "Notifications (2 unread)" (WCAG 2.5.3) */}
+      <NavLink to="/notifications" title={label}><Bell aria-hidden /><span className="label">Notifications</span>{unread > 0 && <span className="count" aria-hidden>{unread}</span>}{failing > 0 && <span className="count hot" aria-hidden>!</span>}{(unread > 0 || failing > 0) && <span className="sr-only">({[unread && `${unread} unread`, failing && `${failing} failed`].filter(Boolean).join(', ')})</span>}</NavLink>
     </nav>
   );
+}
+
+/** Settings' "!" when something in Status needs you; screen readers hear how many. */
+function Attention({ n }: { n: number }) {
+  return <><span className="count hot" aria-hidden>!</span><span className="sr-only">({n} {n === 1 ? 'thing needs' : 'things need'} you)</span></>;
 }
 
 function FirstLoad({ offline }: { offline: boolean }) {

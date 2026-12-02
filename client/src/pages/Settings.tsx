@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArchiveRestore, ArrowDown, FileArchive, ArrowUp, BellRing, CalendarDays, Clock3, FolderKanban, SlidersHorizontal, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Activity, ArchiveRestore, ArrowDown, FileArchive, ArrowUp, BellRing, CalendarDays, Clock3, FolderKanban, SlidersHorizontal, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Sparkles, Trash2, Upload } from 'lucide-react';
 import { TOKEN_SCOPES, type ApiTokenInfo, type PasskeyInfo, type BackupStatus, type CleanupRunInfo, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
 import { api, ApiError, useSave } from '../api';
 import { NAV_META, useBoot } from '../components/Shell';
@@ -22,6 +22,7 @@ import { NotifySettingsPage } from './NotifySettings';
 import { CalendarSettings } from './CalendarSettings';
 import { AiSettings } from '../components/Ai';
 import { FieldSettings, ProjectHealthSettings } from './FieldSettings';
+import { StatusSettings } from '../components/Status';
 
 const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = [
   { to: 'profile', title: 'Profile & time', sub: 'Name, time zones, when your day starts', icon: <Clock3 aria-hidden /> },
@@ -37,6 +38,7 @@ const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = 
   { to: 'tokens', title: 'API tokens', sub: 'For Shortcuts and other tools', icon: <KeyRound aria-hidden /> },
   { to: 'export', title: 'Export your data', sub: 'Everything, in files you can open anywhere', icon: <FileArchive aria-hidden /> },
   { to: 'backups', title: 'Backups', sub: 'Encrypted copies, off-site status, restore', icon: <DatabaseBackup aria-hidden /> },
+  { to: 'status', title: 'Status', sub: 'Backups, background jobs and connections: what needs you', icon: <Activity aria-hidden /> },
 ];
 
 const ACTION_TEXT: Record<NonNullable<CleanupRunInfo['decisions']>[number]['action'], string> = { deleted: 'Deleted', would_delete: 'Would delete', kept: 'Kept', failed: 'Couldn’t delete' };
@@ -87,6 +89,7 @@ export function SettingsPage() {
       <Route path="tokens" element={<Section title="API tokens"><TokenSettings /></Section>} />
       <Route path="export" element={<Section title="Export your data"><ExportSettings /></Section>} />
       <Route path="backups" element={<Section title="Backups"><BackupSettings /></Section>} />
+      <Route path="status" element={<Section title="Status"><StatusSettings /></Section>} />
       <Route path="*" element={<Navigate to="/settings" replace />} />
     </Routes>
   );
@@ -255,6 +258,7 @@ function SecuritySettings() {
         </div>
         {me.recoveryCodesLeft <= 3 && <div className="note warn" style={{ marginTop: 12 }}>You’re running low on recovery codes. Make new ones and save them.</div>}
         {newCodes.error && newCodes.error.code !== 'cancelled' && <div style={{ marginTop: 12 }}><FormError error={newCodes.error} /></div>}
+        <MoveAuthenticator />
       </Panel>
       <PasskeysPanel />
       <Panel title="Password">
@@ -281,6 +285,46 @@ function SecuritySettings() {
         <ul className="codes">{codes?.map((c) => <li key={c}>{c}</li>)}</ul>
       </Dialog>
     </>
+  );
+}
+
+/** A new phone, or an app that stopped working: codes come from a new authenticator app once one of its codes matches. */
+function MoveAuthenticator() {
+  const toast = useToast();
+  const reauth = useReauth();
+  const [setup, setSetup] = useState<{ secret: string; qrSvg: string } | null>(null);
+  const [code, setCode] = useState('');
+  const id = useFieldId('new-app-code');
+  const start = useSave(() => reauth(() => api<{ secret: string; qrSvg: string }>('/api/me/authenticator/start', { body: {} })), { onSuccess: (r) => { setCode(''); setSetup(r); } });
+  const confirm = useSave((c: string) => api('/api/me/authenticator/confirm', { body: { code: c } }), {
+    onSuccess: () => { setSetup(null); toast({ kind: 'ok', message: 'Your new authenticator app is set up. Codes from the old one no longer work.' }); },
+  });
+  return (
+    <div className="stack s2" style={{ marginTop: 12 }}>
+      <div><Button variant="sm" onClick={() => start.mutate(undefined)} busy={start.isPending}>Move to a new authenticator app</Button></div>
+      <p className="muted small">For a new phone, or if your app’s codes stopped working. Your recovery codes and passkeys stay as they are.</p>
+      {start.error && start.error.code !== 'cancelled' && <FormError error={start.error} />}
+      <Dialog open={!!setup} onClose={() => setSetup(null)} title="Move to a new authenticator app" sub="Scan this with the new app, then enter the code it shows. Until then, your old app keeps working."
+        footer={<>
+          <Button variant="ghost" onClick={() => setSetup(null)}>Cancel</Button>
+          <Button variant="primary" busy={confirm.isPending} disabled={code.length !== 6} onClick={() => confirm.mutate(code)}>Use the new app</Button>
+        </>}>
+        {setup && (
+          <div className="stack s3">
+            <div className="qr" role="img" aria-label="QR code to add Ash Tasks to your new authenticator app" dangerouslySetInnerHTML={{ __html: setup.qrSvg }} />
+            <details>
+              <summary className="link" style={{ display: 'inline' }}>Can’t scan? Enter the key instead</summary>
+              <div className="secret-box" style={{ marginTop: 10 }} aria-label="Setup key">{setup.secret}</div>
+            </details>
+            <Field label="Code from the new app" htmlFor={id} error={confirm.error?.fields.code}>
+              <input className="input code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} {...fieldProps(id, confirm.error?.fields.code)} />
+            </Field>
+            {confirm.error && !confirm.error.fields.code && <FormError error={confirm.error} />}
+          </div>
+        )}
+      </Dialog>
+    </div>
   );
 }
 

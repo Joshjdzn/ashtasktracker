@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 17,
+    date: '2026-12-02',
+    title: 'Status, and moving to a new authenticator app',
+    body:
+      'Settings → Status shows whether backups, off-site copies, the background jobs, Google Calendar, calendar subscriptions and notifications are working, and says what to do when one needs you; Settings in the sidebar shows ! while anything does. Settings → Security → Move to a new authenticator app sets up codes on a new phone (your recovery codes and passkeys stay). A background job the server was in the middle of when it restarted now runs again instead of waiting for its next turn. Capture text → Keep as a test sample keeps a message and what you kept from it on this device only (hide emails, numbers and links first, or edit it), so you can check how well the rules read your own messages; it’s never sent anywhere, and you can delete each one for good.',
+  },
+  {
     id: 16,
     date: '2026-12-02',
     title: 'Faster with years of history',

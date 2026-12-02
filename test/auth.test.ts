@@ -1,7 +1,7 @@
 // Phase 0 acceptance 1–4: the account, sign-in with mandatory two-step
 // verification, throttling that survives a restart, and devices.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../server/app';
 import { ensureOwner } from '../server/owner';
 import { Clock, OWNER, call, codeAt, freshDb, nextCode, signInFully, testApp, testConfig } from './helpers';
@@ -163,6 +163,60 @@ describe('password and recovery', () => {
     expect((await call(t.app, { url: '/api/auth/login', body: OWNER })).status).toBe(401);
     expect((await call(t.app, { url: '/api/auth/login', body: { email: OWNER.email, password: 'a new long passphrase' } })).status).toBe(200);
     await t.app.close(); await t.db.close();
+  });
+
+  it('after SESSION_SECRET changes, a recovery code still signs in (the app’s codes can’t be checked; nothing fails)', async () => {
+    const t = await testApp();
+    const a = await signInFully(t);
+    const moved = await testApp({ db: t.db, clock: t.clock, config: testConfig({ SESSION_SECRET: 'r'.repeat(48) }) });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const login = await call(moved.app, { url: '/api/auth/login', body: OWNER });
+    expect(login.json.stage).toBe('needs_code');
+    const code = await call(moved.app, { url: '/api/auth/verify', body: { code: nextCode(t, a.secret) }, cookie: login.cookie });
+    expect(code.status).toBe(400);
+    const rc = await call(moved.app, { url: '/api/auth/verify', body: { code: a.recoveryCodes[0] }, cookie: login.cookie });
+    expect(rc.status).toBe(200);
+    expect((await call(moved.app, { url: '/api/auth/status', cookie: rc.cookie })).json.stage).toBe('signed_in');
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/authenticator secret could not be opened/);
+    warn.mockRestore();
+    await moved.app.close(); await t.app.close(); await t.db.close();
+  });
+
+  it('moves to a new authenticator app: after a code from it matches, its codes work and the old app’s don’t; recovery codes stay', async () => {
+    const t = await testApp();
+    const a = await signInFully(t);
+    expect((await call(t.app, { url: '/api/me/authenticator/start', body: {} })).status).toBe(401);
+    const start = await call(t.app, { url: '/api/me/authenticator/start', body: {}, cookie: a.cookie });
+    expect(start.status).toBe(200);
+    const fresh = String(start.json.secret);
+    // a wrong code changes nothing
+    expect((await call(t.app, { url: '/api/me/authenticator/confirm', body: { code: '000000' }, cookie: a.cookie })).status).toBe(400);
+    expect((await call(t.app, { url: '/api/me/authenticator/confirm', body: { code: codeAt(fresh, t.clock.t) }, cookie: a.cookie })).status).toBe(200);
+    expect((await t.db.one<{ n: number }>(`SELECT count(*)::int AS n FROM notifications WHERE dedupe_key LIKE 'system:authenticator-moved:%'`))!.n).toBe(1);
+    // signing in again: the old app's code is refused, the new one's works
+    const login = await call(t.app, { url: '/api/auth/login', body: OWNER });
+    expect((await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, a.secret) }, cookie: login.cookie })).status).toBe(400);
+    expect((await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, fresh) }, cookie: login.cookie })).status).toBe(200);
+    expect((await t.db.one<{ n: number }>(`SELECT jsonb_array_length(recovery_codes)::int AS n FROM users`))!.n).toBe(10);
+    // only with a second factor just given
+    await t.db.query(`UPDATE sessions SET mfa_at = now() - interval '2 hours'`);
+    expect((await call(t.app, { url: '/api/me/authenticator/start', body: {}, cookie: a.cookie })).status).toBe(403);
+    await t.app.close(); await t.db.close();
+  });
+
+  it('after SESSION_SECRET changes: in with a recovery code, move the app, and codes work again', async () => {
+    const t = await testApp();
+    const a = await signInFully(t);
+    const moved = await testApp({ db: t.db, clock: t.clock, config: testConfig({ SESSION_SECRET: 'q'.repeat(48) }) });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const login = await call(moved.app, { url: '/api/auth/login', body: OWNER });
+    const rc = await call(moved.app, { url: '/api/auth/verify', body: { code: a.recoveryCodes[1] }, cookie: login.cookie });
+    const start = await call(moved.app, { url: '/api/me/authenticator/start', body: {}, cookie: rc.cookie });
+    expect((await call(moved.app, { url: '/api/me/authenticator/confirm', body: { code: codeAt(String(start.json.secret), t.clock.t) }, cookie: rc.cookie })).status).toBe(200);
+    const again = await call(moved.app, { url: '/api/auth/login', body: OWNER });
+    expect((await call(moved.app, { url: '/api/auth/verify', body: { code: nextCode(t, String(start.json.secret)) }, cookie: again.cookie })).status).toBe(200);
+    warn.mockRestore();
+    await moved.app.close(); await t.app.close(); await t.db.close();
   });
 
   it('OWNER_PASSWORD_RESET restores the env password and clears two-step verification', async () => {
