@@ -8,12 +8,15 @@ import { isWallTime } from '../../shared/time/civil';
 import { isValidZone } from '../../shared/time/zone';
 import { logicalDate } from '../../shared/time/logicalday';
 import type { AppCtx } from '../app';
-import { badRequest, notFound, parse } from '../http';
+import { badRequest, clientIp, notFound, parse } from '../http';
 import { requireRecentMfa, requireUser } from '../auth/guard';
 import { hashPassword, passwordProblem, verifyPassword } from '../auth/password';
 import { TRUSTED_DAY_CHOICES, listSessions, revokeOtherSessions, revokeSession, setTrustedDays, type UserRow } from '../auth/sessions';
 import { hashRecoveryCode, newRecoveryCodes } from '../auth/totp';
-import { checkSecondFactor } from './auth';
+import { checkSecondFactor, guardedCode } from './auth';
+import { guarded } from '../auth/throttle';
+import { knownDevice } from '../auth/device';
+import { lockDown } from '../auth/lockdown';
 import { diff, newBatch, record } from '../activity/record';
 import { undoBatch } from '../activity/undo';
 import { reresolveFloating } from '../routines/engine';
@@ -104,8 +107,11 @@ export function registerMe(app: FastifyInstance, ctx: AppCtx) {
     const body = parse(Password, req.body);
     const problem = passwordProblem(body.next);
     if (problem) throw badRequest(problem, { next: problem });
-    if (!(await verifyPassword(body.current, user.password_hash))) throw badRequest('Your current password isn’t right.', { current: 'That isn’t your current password.' });
-    if (!(await checkSecondFactor(ctx, user, body.code))) throw badRequest('That code didn’t work.', { code: 'That code didn’t work.' });
+    // both checks count against the same limits as signing in (a stolen session can't guess here instead)
+    const device = session.device_hash ? await knownDevice(ctx.db, user.id, session.device_hash) : null;
+    const current = await guarded(ctx.db, { kind: 'password', ip: clientIp(req), account: user.email.toLowerCase(), device }, () => verifyPassword(body.current, user.password_hash));
+    if (!current) throw badRequest('Your current password isn’t right.', { current: 'That isn’t your current password.' });
+    if (!(await guardedCode(ctx, req, user, session, () => checkSecondFactor(ctx, user, body.code)))) throw badRequest('That code didn’t work.', { code: 'That code didn’t work.' });
     const hash = await hashPassword(body.next);
     let signedOut = 0;
     await ctx.db.tx(async (t) => {
@@ -139,5 +145,11 @@ export function registerMe(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/sessions/revoke-others', async (req) => {
     const { user, session } = requireUser(req);
     return { signedOut: await revokeOtherSessions(ctx.db, user.id, session.id) };
+  });
+
+  // a lost device, or someone may have your password: every other session, token, the feed and Discord, at once
+  app.post('/api/me/lockdown', async (req) => {
+    const { user, session } = requireRecentMfa(req);
+    return lockDown(ctx.db, user.id, session.id);
   });
 }

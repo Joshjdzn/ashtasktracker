@@ -54,8 +54,10 @@ export interface SessionInfo {
   lastSeenAt: string;
   userAgent: string;
   ip: string;
-  /** "Keep me signed in on this device": signed in for a year from its last use */
+  /** "Keep me signed in on this device": signed in for your trusted days from its last use */
   trusted: boolean;
+  /** the password was entered here but not yet the code (it ends by itself after 10 minutes) */
+  partial: boolean;
 }
 
 export interface ApiTokenInfo {
@@ -65,6 +67,8 @@ export interface ApiTokenInfo {
   scopes: TokenScope[];
   createdAt: string;
   lastUsedAt: string | null;
+  /** when it stops working (null: until you revoke it) */
+  expiresAt: string | null;
 }
 
 export interface BackupInfo {

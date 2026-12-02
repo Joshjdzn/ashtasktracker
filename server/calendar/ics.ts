@@ -64,6 +64,9 @@ function parseDuration(v: string): number | null {
 }
 
 /** A calendar's events (VEVENTs; alarms and the rest ignored). */
+/** The most events read from one feed (a calendar's own events, repeats and changed repeats). */
+export const MAX_EVENTS = 20_000;
+
 export function parseIcs(text: string): IcsEvent[] {
   const lines = text.replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
   const out: IcsEvent[] = [];
@@ -84,7 +87,11 @@ export function parseIcs(text: string): IcsEvent[] {
     }
     if (name === 'END') {
       if (ev && depth > 0) { depth--; continue; }
-      if (ev && value.toUpperCase() === 'VEVENT') { if (ev.uid && ev.start) out.push(ev as IcsEvent); ev = null; }
+      if (ev && value.toUpperCase() === 'VEVENT') {
+        if (ev.uid && ev.start) out.push(ev as IcsEvent);
+        ev = null;
+        if (out.length >= MAX_EVENTS) break;
+      }
       continue;
     }
     if (!ev || depth > 0) continue;
@@ -184,6 +191,9 @@ export function icsRows(events: IcsEvent[], from: Date, to: Date, zone: string):
     const key = keyOf(o.recurrenceId!);
     const id = `${o.uid}_${key}`;
     const original = o.recurrenceId!.time === null ? o.recurrenceId!.date : instantOf(o.recurrenceId!, zone).toISOString();
+    // a changed repeat replaces its row, or adds one only while there's room (a feed of nothing but changed
+    // repeats can't get past MAX_ROWS either)
+    if (!rows.has(id) && rows.size >= MAX_ROWS) continue;
     const r = make(o, null, id, o.uid, original);
     if (r) rows.set(id, r);
     else rows.delete(id);
@@ -259,7 +269,10 @@ export async function refreshIcs(d: IcsDeps, cal: { id: number; user_id: number;
 
 // ── your private feed ──
 
-const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+// RFC 5545 §3.3.11 text: every line break (CRLF, CR or LF) becomes \n, and other control characters are dropped,
+// so a title or note can never start a line of its own (a bare CR is a line break to some calendar apps)
+const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n')
+  .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
 const utc = (iso: string | Date) => compact(new Date(iso).toISOString());
 const day = (d: CivilDate) => d.replace(/-/g, '');
 /** Lines longer than 75 octets folded (RFC 5545 §3.1). */

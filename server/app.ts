@@ -14,11 +14,12 @@ import { join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
-import { CSRF_HEADER, SESSION_COOKIE } from '../shared/api';
+import { CSRF_HEADER } from '../shared/api';
+import { errorSummary, routeOf } from './log';
 import type { Config } from './config';
 import type { Db } from './db/db';
 import { HttpError } from './http';
-import { setSessionCookie } from './routes/auth';
+import { sessionCookieName, setSessionCookie } from './routes/auth';
 import { lookupSession } from './auth/sessions';
 import { verifyToken } from './auth/tokens';
 import { sealer, type Sealer } from './crypto/seal';
@@ -65,6 +66,15 @@ export const PUBLIC_ROUTES: Record<string, string> = {
 /** Routes a partial session (password only) may call: finishing sign-in. */
 export const PARTIAL_ROUTES = ['POST /api/auth/verify', 'POST /api/auth/enrol/start', 'POST /api/auth/enrol/confirm'];
 
+/** Whether a request is for the API: by the route it matched, or its decoded path. */
+function apiPath(req: FastifyRequest): boolean {
+  const route = req.routeOptions?.url;
+  if (route) return route.startsWith('/api/');
+  let path = req.url.split('?')[0] ?? '';
+  try { path = decodeURIComponent(path); } catch { /* left as sent */ }
+  return path.startsWith('/api/');
+}
+
 const SECURITY_HEADERS: Record<string, string> = {
   'content-security-policy': [
     "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
@@ -80,7 +90,9 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 export async function buildApp(opts: { db: Db; config: Config; now?: () => Date; logger?: boolean; fetch?: typeof fetch; net?: IcsNet; ai?: AiProvider | null }): Promise<FastifyInstance & { routeList: string[] }> {
   const { db, config } = opts;
-  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 1024 * 1024 }) as unknown as FastifyInstance & { routeList: string[] };
+  const hops = config.trustProxyHops;
+  // believe X-Forwarded-For from the proxies in front (Railway: one), never an address the caller wrote in it
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: (_addr: string, hop: number) => hop < hops, bodyLimit: 1024 * 1024 }) as unknown as FastifyInstance & { routeList: string[] };
   const ctx: AppCtx = {
     db, config, now: opts.now ?? (() => new Date()), seal: sealer(config.sessionSecret, 'stored-secrets'),
     secureCookies: (req) => config.production || req.protocol === 'https',
@@ -107,12 +119,13 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
       reply.removeHeader('x-attachment');
     }
     if (config.production) reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
-    if (req.url.startsWith('/api/') && !reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
+    if (apiPath(req) && !reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
     return payload;
   });
 
   app.addHook('onRequest', async (req, reply) => {
-    if (!req.url.startsWith('/api/')) return;
+    // the route as matched (the router decodes %61pi to api), or the decoded path when nothing matched
+    if (!apiPath(req)) return;
     const bearer = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization ?? ''))?.[1]?.trim();
     const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
     if (unsafe && !bearer) {
@@ -126,7 +139,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
       req.auth = { kind: 'token', tokenId: t.id, userId: t.userId, scopes: t.scopes };
       return;
     }
-    const token = req.cookies[SESSION_COOKIE];
+    const token = req.cookies[sessionCookieName(ctx.secureCookies(req))];
     const found = token ? await lookupSession(db, token) : null;
     req.auth = found ? { kind: 'session', session: found.session, user: found.user, token: token! } : null;
     // the session slid forward: re-send the cookie so the browser keeps it as long
@@ -143,7 +156,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
       const message = e.code === 'FST_ERR_CTP_BODY_TOO_LARGE' ? 'That’s too large to send.' : 'That request couldn’t be read.';
       return reply.status(e.statusCode).send({ error: { message, code: e.code } });
     }
-    console.error(`[api] ${req.method} ${req.url} failed:`, err);
+    console.error(`[api] ${routeOf(req)} failed: ${errorSummary(err)}`);
     return reply.status(500).send({ error: { message: 'Something went wrong on the server. Try again in a moment.', code: 'server_error' } });
   });
 
@@ -152,7 +165,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
       await db.query('SELECT 1');
       return { ok: true, version: config.version };
     } catch (err) {
-      console.error('[health] database check failed:', err);
+      console.error(`[health] database check failed: ${errorSummary(err)}`);
       return reply.status(503).send({ ok: false });
     }
   });

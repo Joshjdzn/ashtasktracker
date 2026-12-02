@@ -9,7 +9,7 @@ import { resolve as resolvePath } from 'node:path';
 import { isValidZone } from '../shared/time/zone';
 
 export const ENV_VARS = [
-  'NODE_ENV', 'PORT', 'HOST', 'DATABASE_URL', 'PGSSL', 'DATA_DIR', 'STATIC_DIR', 'PUBLIC_URL',
+  'NODE_ENV', 'PORT', 'HOST', 'DATABASE_URL', 'PGSSL', 'DATA_DIR', 'STATIC_DIR', 'PUBLIC_URL', 'TRUST_PROXY_HOPS',
   'SESSION_SECRET', 'OWNER_EMAIL', 'OWNER_PASSWORD', 'OWNER_PASSWORD_RESET',
   'BACKUP_ENCRYPTION_KEY', 'DEFAULT_TZ', 'JOBS',
   'BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_REGION', 'BACKUP_S3_ACCESS_KEY_ID',
@@ -65,7 +65,10 @@ export interface Config {
   port: number;
   host: string;
   databaseUrl: string | null;
-  pgSsl: boolean;
+  /** TLS to Postgres: off, encrypted without checking the certificate (PGSSL=1), or checked (PGSSL=verify) */
+  pgSsl: 'off' | 'encrypt' | 'verify';
+  /** how many proxies in front of the server to believe X-Forwarded-For from (Railway: 1) */
+  trustProxyHops: number;
   dataDir: string;
   staticDir: string | null;
   publicUrl: string | null;
@@ -124,6 +127,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }
   const backupKeyId = createHash('sha256').update(backupKey).digest('hex').slice(0, 8);
 
+  const pgSslRaw = (get('PGSSL') ?? '').toLowerCase();
+  const pgSsl = pgSslRaw === 'verify' ? 'verify' : flag(pgSslRaw) ? 'encrypt' : 'off';
+  const trustProxyHops = Number(get('TRUST_PROXY_HOPS') ?? 1);
+  if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0 || trustProxyHops > 5) problems.push('TRUST_PROXY_HOPS must be a whole number from 0 to 5.');
   const publicUrl = get('PUBLIC_URL') ?? null;
   if (publicUrl && !/^https?:\/\/[^\s/]+/.test(publicUrl)) problems.push('PUBLIC_URL must be a full URL, like https://tasks.example.com.');
   // needed from Phase 3 (push) and Phase 6 (Google sign-in); until then a first deploy shouldn't wait on a domain
@@ -203,7 +210,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 
   return {
     production, port, host: get('HOST') ?? (production ? '0.0.0.0' : '127.0.0.1'),
-    databaseUrl, pgSsl: flag(get('PGSSL')), dataDir: get('DATA_DIR') ?? 'data/pglite', staticDir, publicUrl,
+    databaseUrl, pgSsl, trustProxyHops, dataDir: get('DATA_DIR') ?? 'data/pglite', staticDir, publicUrl,
     sessionSecret, ownerEmail, ownerPassword, ownerPasswordReset: flag(get('OWNER_PASSWORD_RESET')),
     backupKey, backupKeyId, defaultTz, jobs: get('JOBS') !== 'off', offsite, google, ai,
     version: get('RAILWAY_GIT_COMMIT_SHA')?.slice(0, 7) ?? 'dev', warnings,

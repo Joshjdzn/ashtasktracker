@@ -9,6 +9,7 @@ import type { Config } from '../config';
 import type { Db } from '../db/db';
 import { addDays } from '../../shared/time/civil';
 import { civilOf } from '../../shared/time/zone';
+import { errorSummary } from '../log';
 
 export interface JobCtx {
   db: Db;
@@ -70,7 +71,7 @@ export async function runJob(ctx: JobCtx, job: Job): Promise<RunResult> {
           [claimed.id, result?.status ?? 'ok', JSON.stringify(result?.detail ?? {})]);
         return 'ran' as const;
       } catch (err) {
-        console.error(`[jobs] ${job.name} (${key}) failed:`, err);
+        console.error(`[jobs] ${job.name} (${key}) failed: ${errorSummary(err)}`);
         await db.query(`UPDATE job_runs SET status = 'failed', finished_at = now(), error = $2 WHERE id = $1`,
           [claimed.id, String((err as Error)?.message ?? err).slice(0, 2000)]);
         return 'failed' as const;
@@ -88,7 +89,7 @@ export function startJobs(ctx: JobCtx, jobs: Job[]): () => void {
   const tick = async () => {
     for (const job of jobs) {
       if (stopped) return;
-      await runJob(ctx, job).catch((err: unknown) => console.error(`[jobs] ${job.name} could not start:`, err));
+      await runJob(ctx, job).catch((err: unknown) => console.error(`[jobs] ${job.name} could not start: ${errorSummary(err)}`));
     }
   };
   void tick();

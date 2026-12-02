@@ -42,7 +42,7 @@ describe('recovery codes', () => {
 describe('passwords', () => {
   it('hash with scrypt and verify in constant time', async () => {
     const h = await hashPassword('correct horse battery staple');
-    expect(h).toMatch(/^scrypt\$15\$8\$1\$/);
+    expect(h).toMatch(/^scrypt\$15\$8\$3\$/);
     expect(await verifyPassword('correct horse battery staple', h)).toBe(true);
     expect(await verifyPassword('correct horse battery stapl', h)).toBe(false);
     expect(await verifyPassword('anything', 'garbage')).toBe(false);

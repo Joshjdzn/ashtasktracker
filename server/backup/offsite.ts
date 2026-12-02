@@ -66,28 +66,44 @@ export function objectKey(cfg: OffsiteConfig, id: number, createdAt: string): st
 export async function putObject(cfg: OffsiteConfig, key: string, body: Buffer, now = new Date(), fetchImpl: typeof fetch = fetch): Promise<void> {
   const url = `${cfg.endpoint}/${cfg.bucket}/${encodePath(key)}`;
   const headers = signS3({ method: 'PUT', url, region: cfg.region, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, body, contentType: 'application/octet-stream', now });
-  const res = await fetchImpl(url, { method: 'PUT', headers, body: new Uint8Array(body), signal: AbortSignal.timeout(120_000) });
+  const res = await fetchImpl(url, { method: 'PUT', headers, body: new Uint8Array(body), signal: AbortSignal.timeout(120_000), redirect: 'error' });
   if (!res.ok) {
     const text = (await res.text().catch(() => '')).slice(0, 300);
     throw new Error(`storage answered ${res.status}${text ? `: ${text}` : ''}`);
   }
 }
 
-/** Fetch an object (null if it isn't there). */
+/** The largest object read back (a snapshot or an attachment file is far smaller): anything bigger isn't ours. */
+export const MAX_OBJECT_BYTES = 300 * 1024 * 1024;
+
+/** Fetch an object (null if it isn't there). Refuses one larger than MAX_OBJECT_BYTES, without reading it all. */
 export async function getObject(cfg: OffsiteConfig, key: string, now = new Date(), fetchImpl: typeof fetch = fetch): Promise<Buffer | null> {
   const url = `${cfg.endpoint}/${cfg.bucket}/${encodePath(key)}`;
   const headers = signS3({ method: 'GET', url, region: cfg.region, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, body: Buffer.alloc(0), now });
-  const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(120_000) });
+  const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(120_000), redirect: 'error' });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`storage answered ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_OBJECT_BYTES) throw new Error(`that object is ${declared} bytes, more than any backup file`);
+  if (!res.body) return Buffer.from(await res.arrayBuffer());
+  const parts: Buffer[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_OBJECT_BYTES) { await reader.cancel(); throw new Error('that object is larger than any backup file'); }
+    parts.push(Buffer.from(value));
+  }
+  return Buffer.concat(parts);
 }
 
 /** Delete an object (a missing one counts as deleted, as S3 itself answers). */
 export async function deleteObject(cfg: OffsiteConfig, key: string, now = new Date(), fetchImpl: typeof fetch = fetch): Promise<void> {
   const url = `${cfg.endpoint}/${cfg.bucket}/${encodePath(key)}`;
   const headers = signS3({ method: 'DELETE', url, region: cfg.region, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, body: Buffer.alloc(0), now });
-  const res = await fetchImpl(url, { method: 'DELETE', headers, signal: AbortSignal.timeout(60_000) });
+  const res = await fetchImpl(url, { method: 'DELETE', headers, signal: AbortSignal.timeout(60_000), redirect: 'error' });
   if (!res.ok && res.status !== 404) {
     const text = (await res.text().catch(() => '')).slice(0, 300);
     throw new Error(`storage answered ${res.status}${text ? `: ${text}` : ''}`);
@@ -108,7 +124,7 @@ export async function listObjects(cfg: OffsiteConfig, prefix: string, now = new 
     if (token) q['continuation-token'] = token;
     const url = `${cfg.endpoint}/${cfg.bucket}?${queryString(q)}`;
     const headers = signS3({ method: 'GET', url, region: cfg.region, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, body: Buffer.alloc(0), now });
-    const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(60_000) });
+    const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(60_000), redirect: 'error' });
     if (!res.ok) throw new Error(`storage answered ${res.status} to a listing`);
     const xml = await res.text();
     for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {

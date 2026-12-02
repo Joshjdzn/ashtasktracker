@@ -1,46 +1,110 @@
-// Slowing down guessing. Wrong passwords and wrong codes both count: 10 per
-// address and 10 per account in 15 minutes, 200 across everything (an
-// X-Forwarded-For address can be forged, so the global ceiling matters). A
-// success clears the count for its address and account. Counted from
-// login_attempts, so a restart doesn't reset anything.
+// Slowing down guessing, counted from login_attempts (so a restart resets
+// nothing). Every check of a password, a code (authenticator or recovery) or a
+// passkey goes through `guarded`:
+//
+//   1. under one lock, the limits are checked and the attempt is written down
+//      as a failure, so requests sent all at once are counted one by one;
+//   2. the secret is checked (outside the lock: scrypt is slow);
+//   3. only then is the attempt marked a success.
+//
+// Wrong passwords and wrong codes are counted apart, so a right password never
+// clears the count of wrong codes (someone who has your password can't keep
+// guessing codes by signing in again).
+//
+// A known device (one you've finished signing in on before, recognised by its
+// device cookie) has its own allowance, so a stranger's failures can't lock
+// you out of it. Everything else shares the stranger limits: per address, per
+// account and across all accounts (an address can be forged; the account and
+// global ceilings can't).
 
 import type { Db } from '../db/db';
 import { tooMany } from '../http';
 
-export const WINDOW_MIN = 15;
-export const PER_IP = 10;
-export const PER_ACCOUNT = 10;
-export const GLOBAL = 200;
+export type AttemptKind = 'password' | 'code' | 'passkey';
+export interface Attempt {
+  kind: AttemptKind;
+  ip: string;
+  /** the email (lower case); '' when not known yet (a passkey before it's checked) */
+  account: string;
+  /** a known device's hash (see knownDevice); null for a stranger */
+  device: string | null;
+}
 
-/** Throws 429 with a wait time if this address or account must wait. */
-export async function checkThrottle(db: Db, ip: string, account: string): Promise<void> {
-  const r = await db.one<{ ip_n: number; ip_first: string | null; acct_n: number; acct_first: string | null; all_n: number; all_first: string | null }>(
-    `WITH w AS (SELECT now() - make_interval(mins => $3) AS since),
-          ip_ok AS (SELECT coalesce(max(at), '-infinity') AS t FROM login_attempts WHERE ok AND ip = $1),
-          acct_ok AS (SELECT coalesce(max(at), '-infinity') AS t FROM login_attempts WHERE ok AND account = $2)
-     SELECT
-       (SELECT count(*) FROM login_attempts, w, ip_ok WHERE NOT ok AND ip = $1 AND at > w.since AND at > ip_ok.t) AS ip_n,
-       (SELECT min(at) FROM login_attempts, w, ip_ok WHERE NOT ok AND ip = $1 AND at > w.since AND at > ip_ok.t) AS ip_first,
-       (SELECT count(*) FROM login_attempts, w, acct_ok WHERE NOT ok AND account = $2 AND $2 <> '' AND at > w.since AND at > acct_ok.t) AS acct_n,
-       (SELECT min(at) FROM login_attempts, w, acct_ok WHERE NOT ok AND account = $2 AND $2 <> '' AND at > w.since AND at > acct_ok.t) AS acct_first,
-       (SELECT count(*) FROM login_attempts, w WHERE NOT ok AND at > w.since) AS all_n,
-       (SELECT min(at) FROM login_attempts, w WHERE NOT ok AND at > w.since) AS all_first`,
-    [ip, account, WINDOW_MIN],
-  );
-  if (!r) return;
-  const waitFrom = (first: string | null) => (first ? (Date.parse(first) + WINDOW_MIN * 60_000 - Date.now()) / 1000 : 0);
-  const waits = [
-    r.ip_n >= PER_IP ? waitFrom(r.ip_first) : 0,
-    r.acct_n >= PER_ACCOUNT ? waitFrom(r.acct_first) : 0,
-    r.all_n >= GLOBAL ? waitFrom(r.all_first) : 0,
-  ];
-  const wait = Math.max(...waits);
+export const WINDOW_MIN = 15;
+/** Failures allowed in the window, per bucket. */
+export const LIMITS = {
+  /** a known device, per kind */
+  device: 10,
+  /** strangers, per address (passwords and passkeys) */
+  ip: 10,
+  /** strangers, per account */
+  account: { password: 10, code: 5, passkey: 10 },
+  /** strangers' wrong codes per account in a day: an authenticator code can't be worked through */
+  codesPerDay: 20,
+  /** strangers, across every account */
+  global: { password: 200, code: 50, passkey: 200 },
+} as const;
+
+interface Bucket { where: string; params: unknown[]; limit: number; minutes: number }
+
+function buckets(a: Attempt): Bucket[] {
+  const kind = a.kind;
+  if (a.device) return [{ where: `kind = $K AND device = $1`, params: [a.device], limit: LIMITS.device, minutes: WINDOW_MIN }];
+  const out: Bucket[] = [];
+  const stranger = `kind = $K AND device IS NULL`;
+  if (kind !== 'code') out.push({ where: `${stranger} AND ip = $1`, params: [a.ip], limit: LIMITS.ip, minutes: WINDOW_MIN });
+  if (a.account) {
+    out.push({ where: `${stranger} AND account = $1`, params: [a.account], limit: LIMITS.account[kind], minutes: WINDOW_MIN });
+    if (kind === 'code') out.push({ where: `${stranger} AND account = $1`, params: [a.account], limit: LIMITS.codesPerDay, minutes: 24 * 60 });
+  }
+  out.push({ where: stranger, params: [], limit: LIMITS.global[kind], minutes: WINDOW_MIN });
+  return out;
+}
+
+/** Throws 429 with a wait time if this attempt must wait. Failures count since the last success in the same bucket. */
+async function check(db: Db, a: Attempt): Promise<void> {
+  let wait = 0;
+  for (const b of buckets(a)) {
+    const n = b.params.length;
+    const where = b.where.replace(/\$K/g, `$${n + 1}`);
+    const minutes = `$${n + 2}`;
+    const r = await db.one<{ n: number; first: string | null }>(
+      `WITH since AS (SELECT greatest(now() - make_interval(mins => ${minutes}),
+                                      coalesce((SELECT max(at) FROM login_attempts WHERE ok AND ${where}), '-infinity')) AS t)
+       SELECT count(*)::int AS n, min(at) AS first FROM login_attempts, since WHERE NOT ok AND ${where} AND at > since.t`,
+      [...b.params, a.kind, b.minutes]);
+    if (r && r.n >= b.limit && r.first) wait = Math.max(wait, (Date.parse(r.first) + b.minutes * 60_000 - Date.now()) / 1000);
+  }
   if (wait > 0) {
     const mins = Math.ceil(wait / 60);
-    throw tooMany(`Too many tries. Wait ${mins} minute${mins === 1 ? '' : 's'} and try again.`, wait);
+    const when = mins >= 120 ? `${Math.ceil(mins / 60)} hours` : `${mins} minute${mins === 1 ? '' : 's'}`;
+    throw tooMany(`Too many tries. Wait ${when} and try again.`, wait);
   }
 }
 
-export async function recordAttempt(db: Db, ip: string, account: string, ok: boolean): Promise<void> {
-  await db.query(`INSERT INTO login_attempts (ip, account, ok) VALUES ($1, $2, $3)`, [ip, account, ok]);
+/**
+ * Check a secret under the limits: `verify` returns something truthy for a success. Its result is returned
+ * (null for a failure); a 429 is thrown when this attempt must wait, before `verify` runs.
+ */
+export async function guarded<T>(db: Db, a: Attempt, verify: () => Promise<T | null | false | undefined>): Promise<T | null> {
+  const id = await db.tx(async (t) => {
+    // one at a time: the check and the record can't be split by a request arriving in between
+    await t.query(`SELECT pg_advisory_xact_lock(hashtext('ash-tasks:sign-in'))`);
+    await check(t, a);
+    const row = await t.one<{ id: number }>(
+      `INSERT INTO login_attempts (ip, account, ok, kind, device) VALUES ($1, $2, false, $3, $4) RETURNING id`, [a.ip, a.account, a.kind, a.device]);
+    return row!.id;
+  });
+  const result = await verify();
+  if (!result) return null;
+  await db.query(`UPDATE login_attempts SET ok = true WHERE id = $1`, [id]);
+  return result;
+}
+
+/** Wrong codes after a right password from devices you haven't used, in the last day (for Devices, and a notice). */
+export async function strangerCodeFailures(db: Db, account: string): Promise<{ n: number; last: string | null; ips: string[] }> {
+  const r = await db.one<{ n: number; last: string | null; ips: string[] | null }>(
+    `SELECT count(*)::int AS n, max(at) AS last, array_agg(DISTINCT ip) AS ips FROM login_attempts
+      WHERE NOT ok AND kind = 'code' AND device IS NULL AND account = $1 AND at > now() - interval '1 day'`, [account]);
+  return { n: r?.n ?? 0, last: r?.last ?? null, ips: (r?.ips ?? []).filter(Boolean).slice(0, 5) };
 }

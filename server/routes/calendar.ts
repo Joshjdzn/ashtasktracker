@@ -83,6 +83,9 @@ export function registerCalendar(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/calendar/subscriptions', async (req) => {
     const userId = requireUser(req).user.id;
     const b = parse(z.object({ name: z.string().trim().min(1, 'Give it a name.').max(200), url: z.string().trim().min(8, 'Paste the calendar’s address.').max(2000) }), req.body);
+    // the limit first, so nothing is fetched for a subscription that couldn't be kept
+    const count = await ctx.db.one<{ n: number }>(`SELECT count(*)::int AS n FROM calendars WHERE user_id = $1 AND source = 'ics' AND deleted_at IS NULL`, [userId]);
+    if (Number(count!.n) >= 20) throw badRequest('That’s 20 subscriptions already; remove one first.');
     let url: string;
     try {
       url = icsAddress(b.url).href;
@@ -91,8 +94,6 @@ export function registerCalendar(app: FastifyInstance, ctx: AppCtx) {
       if (err instanceof IcsError) throw badRequest(err.message, { url: err.message });
       throw err;
     }
-    const count = await ctx.db.one<{ n: number }>(`SELECT count(*)::int AS n FROM calendars WHERE user_id = $1 AND source = 'ics' AND deleted_at IS NULL`, [userId]);
-    if (Number(count!.n) >= 20) throw badRequest('That’s 20 subscriptions already; remove one first.');
     const row = await ctx.db.one<{ id: number; user_id: number; ics_url_sealed: string }>(
       `INSERT INTO calendars (user_id, source, name, ics_url_sealed, selected, shown, counts_as_busy, tz)
        VALUES ($1, 'ics', $2, $3, true, true, true, (SELECT current_tz FROM users WHERE id = $1)) RETURNING id, user_id, ics_url_sealed`, [userId, b.name, ctx.seal.seal(url)]);
@@ -103,6 +104,12 @@ export function registerCalendar(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/calendar/subscriptions/:id/refresh', async (req) => {
     const userId = requireUser(req).user.id;
     const cal = await ownSub(userId, (req.params as { id: string }).id);
+    // at most once a minute per subscription: the server fetches it for you, not for anyone pressing the button
+    const last = await ctx.db.one<{ synced_at: string | null; sync_error: string | null }>(`SELECT synced_at, sync_error FROM calendars WHERE id = $1`, [cal.id]);
+    if (last?.synced_at && ctx.now().getTime() - Date.parse(last.synced_at) < 60_000) {
+      // just refreshed: the answer from then
+      return { result: { changed: 0, error: last.sync_error }, calendars: await loadCalendars(ctx.db, userId, 'deleted_at IS NULL') };
+    }
     const r = await syncOneIcs(deps(), cal);
     return { result: r, calendars: await loadCalendars(ctx.db, userId, 'deleted_at IS NULL') };
   });

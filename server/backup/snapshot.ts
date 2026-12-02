@@ -89,8 +89,10 @@ export const BACKUP_TABLES: TableSpec[] = [
 // calendar_accounts hold sealed Google tokens (reconnecting finds the calendars again by email); oauth_states are
 // sign-ins in progress; event_series is how far each series has been fetched (fetched again after a restore)
 // ai_requests: a usage log of AI requests (counts and sizes only), which the limits are counted from
+// passkeys and webauthn_challenges: credentials, like sessions and tokens (a rollback can't bring back one you removed)
 export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups', 'notifications', 'deliveries', 'push_subscriptions', 'blobs',
-  'backup_ops', 'offsite_snapshots', 'offsite_files', 'offsite_cleanup_runs', 'calendar_accounts', 'oauth_states', 'event_series', 'calendar_feeds', 'ai_requests'];
+  'backup_ops', 'offsite_snapshots', 'offsite_files', 'offsite_cleanup_runs', 'calendar_accounts', 'oauth_states', 'event_series', 'calendar_feeds', 'ai_requests',
+  'passkeys', 'webauthn_challenges'];
 
 /** The attachment content (SHA-256) a snapshot's rows name. */
 export const blobRefsOf = (tables: Record<string, Row[]>): string[] =>

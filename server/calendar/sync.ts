@@ -65,7 +65,7 @@ function colsOf(g: GEvent, calTz: string | null): EventCols | null {
     start_at: allDay ? null : new Date(g.start!.dateTime!).toISOString(), end_at: allDay ? null : new Date(g.end!.dateTime!).toISOString(),
     start_date: allDay ? g.start!.date! : null, end_date: allDay ? (g.end!.date! > g.start!.date! ? g.end!.date! : addDay(g.start!.date!)) : null,
     tz: g.start?.timeZone ?? calTz, status: g.status ?? 'confirmed', transparency: g.transparency ?? 'opaque', ical_uid: g.iCalUID ?? null,
-    recurring_event_id: g.recurringEventId ?? null, original_start: g.originalStartTime?.dateTime ?? g.originalStartTime?.date ?? null, html_link: g.htmlLink ?? null,
+    recurring_event_id: g.recurringEventId ?? null, original_start: g.originalStartTime?.dateTime ?? g.originalStartTime?.date ?? null, html_link: g.htmlLink && /^https:\/\//.test(g.htmlLink) ? g.htmlLink.slice(0, 2000) : null,
     etag: g.etag ?? null, remote_updated_at: g.updated ?? null,
   };
 }

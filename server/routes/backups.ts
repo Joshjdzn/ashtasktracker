@@ -10,7 +10,7 @@ import type { AppCtx } from '../app';
 import { badRequest, notFound, parse } from '../http';
 import { requireRecentMfa, requireScope, requireUser } from '../auth/guard';
 import { createSnapshot } from '../backup/snapshot';
-import { restoreBackup } from '../backup/restore';
+import { readBackupFile, restoreBackup } from '../backup/restore';
 import { SAFETY_DAYS, cleanOffsite } from '../backup/offsite-cleanup';
 
 type BackupRow = { id: number; created_at: string; reason: string; size_bytes: number; pinned: boolean; key_id: string; offsite_at: string | null; offsite_error: string | null };
@@ -83,6 +83,16 @@ export function registerBackups(app: FastifyInstance, ctx: AppCtx) {
     const row = await ctx.db.one<{ data: Buffer }>(`SELECT data FROM backups WHERE id = $1`, [id]);
     if (!row) throw notFound('That backup');
     return restoreBackup(ctx.db, ctx.config, Buffer.from(row.data), user.id);
+  });
+
+  // what an uploaded file holds, before restoring it: when it was made, by which version, and how much is in it
+  // (so a file that isn't what you think, such as an older copy under a newer name, is caught before it replaces anything)
+  app.post('/api/backups/inspect-upload', { bodyLimit: 250 * 1024 * 1024 }, async (req) => {
+    requireRecentMfa(req);
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw badRequest('Choose a backup file (.atb) to restore.');
+    const data = readBackupFile(req.body, ctx.config);
+    const n = (t: string) => data.tables[t]?.length ?? 0;
+    return { createdAt: data.createdAt, schemaVersion: data.schemaVersion, counts: { tasks: n('tasks'), projects: n('projects'), people: n('people'), routines: n('routines'), notes: n('notes'), events: n('events') } };
   });
 
   app.post('/api/backups/restore-upload', { bodyLimit: 250 * 1024 * 1024 }, async (req) => {

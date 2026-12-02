@@ -13,6 +13,8 @@ import { HttpError } from '../http';
 import type { Actor } from '../activity/record';
 import type { OpCtx } from './handlers';
 import { HANDLERS } from './all';
+import { errorSummary } from '../log';
+import { uuidFrom } from '../ids';
 
 export async function runOps(db: Db, userId: number, raw: unknown[], o: { now: () => Date; actor?: Actor }): Promise<OpResult[]> {
   const results: OpResult[] = [];
@@ -26,28 +28,32 @@ export async function runOps(db: Db, userId: number, raw: unknown[], o: { now: (
       continue;
     }
     const op = parsed.data;
-    const stored = await db.one<{ response: OpResult }>(`SELECT response FROM request_keys WHERE key = $1 AND user_id = $2`, [op.id, userId]);
+    // a change's key is kept per account, so another account sending the same id can't collide with it
+    // (keys stored before this was so are still found by the id itself)
+    const key = uuidFrom(`op:${userId}:${op.id}`);
+    const stored = await db.one<{ response: OpResult }>(`SELECT response FROM request_keys WHERE user_id = $2 AND key IN ($1, $3)`, [key, userId, op.id]);
     if (stored) { results.push(stored.response); continue; }
     try {
       const result = await db.tx(async (t) => {
         const ctx: OpCtx = { db: t, userId, batchId: op.id, actor: o.actor ?? 'me', now: when(op.at, o.now()) };
         const handler = HANDLERS[op.type] as (c: OpCtx, op: Op) => Promise<Omit<OpResult, 'id' | 'ok'>>;
         const out: OpResult = { id: op.id, ok: true, batchId: op.id, ...(await handler(ctx, op)) };
-        await t.query(`INSERT INTO request_keys (key, user_id, route, status, response) VALUES ($1, $2, $3, 200, $4)`, [op.id, userId, `op:${op.type}`, JSON.stringify(out)]);
+        await t.query(`INSERT INTO request_keys (key, user_id, route, status, response) VALUES ($1, $2, $3, 200, $4)`, [key, userId, `op:${op.type}`, JSON.stringify(out)]);
         return out;
       });
       results.push(result);
     } catch (err) {
       const pg = err as { code?: string };
-      const permanent = (err instanceof HttpError && err.status < 500) || (typeof pg.code === 'string' && pg.code.startsWith('23'));
+      // refused by a rule (23: a constraint) or by the value itself (22: not a valid id, too long): trying again won't help
+      const permanent = (err instanceof HttpError && err.status < 500) || (typeof pg.code === 'string' && /^2[23]/.test(pg.code));
       if (permanent) {
         const message = err instanceof HttpError ? err.message : 'That change doesn’t fit with what’s saved.';
         const out: OpResult = { id: op.id, ok: false, error: { message, code: err instanceof HttpError ? err.code : 'refused', retry: false } };
         await db.query(`INSERT INTO request_keys (key, user_id, route, status, response) VALUES ($1, $2, $3, 400, $4) ON CONFLICT (key) DO NOTHING`,
-          [op.id, userId, `op:${op.type}`, JSON.stringify(out)]);
+          [key, userId, `op:${op.type}`, JSON.stringify(out)]);
         results.push(out);
       } else {
-        console.error(`[ops] ${op.type} failed:`, err);
+        console.error(`[ops] ${op.type} failed: ${errorSummary(err)}`);
         results.push({ id: op.id, ok: false, error: { message: 'The server couldn’t save this just now. It will try again.', code: 'server_error', retry: true } });
         stopped = true;
       }

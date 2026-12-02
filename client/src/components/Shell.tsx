@@ -31,7 +31,8 @@ import { SelectionProvider } from './Selection';
 import { TaskPanel } from './TaskDetail';
 import { OccurrenceProvider } from './Occurrences';
 import { TimerChip } from './Timer';
-import { useNotifications } from '../notify';
+import { disablePush, useNotifications } from '../notify';
+import { SIGNOUT_KEY } from '../session';
 import { Button, Dialog, useOnline } from './ui';
 
 const BootCtx = createContext<Bootstrap | null>(null);
@@ -70,7 +71,14 @@ const FOOT = [
 const COLLAPSE_KEY = 'at.rail';
 
 export async function signOut() {
-  await api('/api/auth/logout', { body: {} }).catch(() => undefined);
+  // push on this device stops (the server turns it off with the session too)
+  await disablePush().catch(() => undefined);
+  try {
+    await api('/api/auth/logout', { body: {} });
+  } catch {
+    // offline: the app won't open from this device's copy until the sign-out reaches the server (main.tsx)
+    try { localStorage.setItem(SIGNOUT_KEY, '1'); } catch { /* private mode */ }
+  }
   queryClient.clear();
   window.location.assign('/');
 }

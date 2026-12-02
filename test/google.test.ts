@@ -615,9 +615,10 @@ describe('another account', () => {
   it('their Google account, calendars and events never reach you; your sign-in to Google can’t be finished as them; their push can’t mark your calendar', async () => {
     samId = (await t.db.one<{ id: number }>(`INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id`, [SAM, await hashPassword('another long passphrase, for Sam')]))!.id;
     const login = await call(t.app, { url: '/api/auth/login', body: { email: SAM, password: 'another long passphrase, for Sam' } });
-    samCookie = login.cookie!;
-    const start = await call(t.app, { url: '/api/auth/enrol/start', body: {}, cookie: samCookie });
-    expect((await call(t.app, { url: '/api/auth/enrol/confirm', body: { code: codeAt(String(start.json.secret), clock.t) }, cookie: samCookie })).status).toBe(200);
+    const start = await call(t.app, { url: '/api/auth/enrol/start', body: {}, cookie: login.cookie });
+    const enrolled = await call(t.app, { url: '/api/auth/enrol/confirm', body: { code: codeAt(String(start.json.secret), clock.t) }, cookie: login.cookie });
+    expect(enrolled.status).toBe(200);
+    samCookie = enrolled.cookie!;
     fake.account(SAM);
     fake.add(SAM, { id: 'samprivate', summary: 'Sam’s private appointment', start: at('2027-03-09T15:00:00Z'), end: at('2027-03-09T16:00:00Z') });
 

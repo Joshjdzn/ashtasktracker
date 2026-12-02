@@ -2,7 +2,9 @@
 // (GET /api/sync), search, a task's history, the archive and trash, and
 // capture from outside (POST /api/capture: Shortcuts, Siri, scripts).
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { uuidFrom } from '../ids';
+import { refFrom } from '../tasks/load';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppCtx } from '../app';
@@ -30,11 +32,27 @@ const KEEP_REVIEW_DAYS = 35;
 const OVERLAP_SECONDS = 60;
 const ARCHIVE_PAGE = 60;
 
+/** The most individual changes one /api/ops request may make, counting every item inside proposals and bulk edits. */
+export const MAX_CHANGES_PER_REQUEST = 2000;
+/** How many changes an op makes (read from what was sent, before it's checked). */
+function weightOf(raw: unknown, depth = 0): number {
+  if (!raw || typeof raw !== 'object' || depth > 2) return 1;
+  const o = raw as Record<string, unknown>;
+  const len = (k: string) => (Array.isArray(o[k]) ? (o[k] as unknown[]).length : 0);
+  if (Array.isArray(o.ops)) return Math.max(1, (o.ops as unknown[]).reduce<number>((n, x) => n + weightOf(x, depth + 1), 0));
+  return Math.max(1, len('refs'), len('tasks'), len('items'));
+}
+
 export function registerData(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/ops', { bodyLimit: 4 * 1024 * 1024 }, async (req) => {
     const { userId } = requireScope(req, 'write');
     const { ops } = parse(z.object({ ops: z.array(z.unknown()).min(1).max(MAX_OPS_PER_REQUEST) }), req.body);
-    return { results: await runOps(ctx.db, userId, ops, { now: ctx.now, actor: req.auth?.kind === 'token' ? 'api' : 'me' }) };
+    // a few ops can each carry many changes (a proposal, a bulk edit): the whole request has a budget
+    if (ops.reduce<number>((n, o) => n + weightOf(o), 0) > MAX_CHANGES_PER_REQUEST) throw badRequest('That’s too many changes at once. Send them in smaller batches.');
+    const results = await runOps(ctx.db, userId, ops, { now: ctx.now, actor: req.auth?.kind === 'token' ? 'api' : 'me' });
+    // a token that may change things but not read them gets back only whether each change worked, not the records
+    const reads = req.auth?.kind !== 'token' || req.auth.scopes.includes('read');
+    return { results: reads ? results : results.map((r) => ({ id: r.id, ok: r.ok, ...(r.ok ? { batchId: r.batchId } : { error: r.error }) })) };
   });
 
   app.get('/api/sync', async (req) => {
@@ -107,7 +125,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const { userId } = requireScope(req, 'read');
     const { ref } = parse(z.object({ ref: z.string().max(40) }), req.params);
     const q = parse(z.object({ before: z.iso.datetime().optional() }), req.query);
-    const id = await resolveRef(ctx.db, userId, 'projects', /^\d+$/.test(ref) ? Number(ref) : (ref as `k:${string}`));
+    const id = await resolveRef(ctx.db, userId, 'projects', refFrom(ref));
     const rows = await ctx.db.query<{ at: string; actor: string; action: string; entity: string; entity_id: number; before: object | null; after: object | null; undone_at: string | null; batch_id: string; title: string | null }>(
       `SELECT a.at, a.actor, a.action, a.entity, a.entity_id, a.before, a.after, a.undone_at, a.batch_id, t.title
          FROM activity_log a LEFT JOIN tasks t ON a.entity = 'task' AND t.id = a.entity_id AND t.user_id = $1
@@ -124,7 +142,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
   app.get('/api/people/:ref/done', async (req) => {
     const { userId } = requireScope(req, 'read');
     const { ref } = parse(z.object({ ref: z.string().max(40) }), req.params);
-    const id = await resolveRef(ctx.db, userId, 'people', /^\d+$/.test(ref) ? Number(ref) : (ref as `k:${string}`));
+    const id = await resolveRef(ctx.db, userId, 'people', refFrom(ref));
     const ids = await ctx.db.query<{ id: number }>(
       `SELECT t.id FROM tasks t WHERE t.user_id = $1 AND t.deleted_at IS NULL AND t.completed_at IS NOT NULL
           AND EXISTS (SELECT 1 FROM task_people p WHERE p.task_id = t.id AND p.person_id = $2)
@@ -144,7 +162,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     }), req.query);
     const [beforeAt, beforeId] = q.before ? q.before.split('~') : [null, null];
     if (beforeAt && Number.isNaN(Date.parse(beforeAt))) throw badRequest('That page link is out of date.');
-    const personId = q.person ? await resolveRef(ctx.db, userId, 'people', /^\d+$/.test(q.person) ? Number(q.person) : (q.person as `k:${string}`)) : null;
+    const personId = q.person ? await resolveRef(ctx.db, userId, 'people', refFrom(q.person)) : null;
     const self = await ctx.db.one<{ id: number }>(`SELECT id FROM people WHERE user_id = $1 AND is_self`, [userId]);
     // which roles make a commitment, by side: what you owe (promised, asked of you) and what you're owed (handed off, owed to you)
     const roles = q.side === 'mine' ? ['promised_to', 'requester'] : q.side === 'theirs' ? ['responsible', 'waiting_on'] : ['promised_to', 'requester', 'responsible', 'waiting_on'];
@@ -170,7 +188,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
   app.get('/api/tasks/:ref/history', async (req) => {
     const { userId } = requireScope(req, 'read');
     const { ref } = parse(z.object({ ref: z.string().max(40) }), req.params);
-    const id = await resolveRef(ctx.db, userId, 'tasks', /^\d+$/.test(ref) ? Number(ref) : (ref as `k:${string}`));
+    const id = await resolveRef(ctx.db, userId, 'tasks', refFrom(ref));
     const rows = await ctx.db.query<{ at: string; actor: string; action: string; entity: string; before: object | null; after: object | null; undone_at: string | null; batch_id: string }>(
       `SELECT at, actor, action, entity, before, after, undone_at, batch_id FROM activity_log
         WHERE user_id = $1 AND ((entity = 'task' AND entity_id = $2) OR (entity = 'checklist_item' AND entity_id IN (SELECT id FROM checklist_items WHERE task_id = $2)))
@@ -183,7 +201,7 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const { userId } = requireScope(req, 'read');
     const { ref } = parse(z.object({ ref: z.string().max(40) }), req.params);
     const q = parse(z.object({ days: z.coerce.number().int().min(1).max(400).default(90) }), req.query);
-    const id = await resolveRoutineRef(ctx.db, userId, 'routines', /^\d+$/.test(ref) ? Number(ref) : (ref as `k:${string}`));
+    const id = await resolveRoutineRef(ctx.db, userId, 'routines', refFrom(ref));
     const occurrences = await loadTasks(ctx.db, userId,
       `routine_id = $2 AND deleted_at IS NULL AND window_start > $3::timestamptz - make_interval(days => $4) AND window_start <= $3::timestamptz + interval '1 day'`,
       [id, ctx.now().toISOString(), q.days]);
@@ -219,7 +237,8 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     // ids come from what each op is for, not its position: on a retry, a person
     // the first try created already exists, so fewer ops are sent, and the task's
     // op must still have the same id to be recognised as a replay
-    const idFor = (what: string) => uuidFrom(`${seed}:${what}`);
+    // (and from whose they are: another account sending the same key makes different ops)
+    const idFor = (what: string) => uuidFrom(`${userId}:${seed}:${what}`);
     const user = await ctx.db.one<{ tz: string; roll: string; week: number }>(`SELECT current_tz AS tz, to_char(day_rollover, 'HH24:MI') AS roll, week_start AS week FROM users WHERE id = $1`, [userId]);
     const [projects, areas, people] = await Promise.all([loadProjects(ctx.db, userId, 'deleted_at IS NULL'), loadAreas(ctx.db, userId, 'deleted_at IS NULL'), loadPeople(ctx.db, userId, 'deleted_at IS NULL')]);
     const now = ctx.now();
@@ -248,8 +267,4 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
   });
 }
 
-/** A stable uuid from a seed (so a retried capture makes the same ops). */
-function uuidFrom(seed: string): string {
-  const h = createHash('sha256').update(seed).digest('hex');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
-}
+

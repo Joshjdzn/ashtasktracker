@@ -54,7 +54,14 @@ export const cleanupJob: Job = {
     const runs = await db.query(`DELETE FROM job_runs WHERE started_at < now() - interval '90 days' OR (job IN ('routines', 'notify') AND started_at < now() - interval '2 days') RETURNING id`);
     // the notification history keeps 90 days
     await db.query(`DELETE FROM notifications WHERE fire_at < now() - interval '90 days'`);
-    return { status: 'ok', detail: { sessions: sessions.length, attempts: attempts.length, requestKeys: keys.length, jobRuns: runs.length } };
+    // passkey challenges are good for minutes; a day later they're only clutter
+    await db.query(`DELETE FROM webauthn_challenges WHERE expires_at < now() - interval '1 day'`);
+    // events a subscribed calendar dropped (kept as cancelled), after 30 days, unless a task is tied to them
+    const dropped = await db.query(
+      `DELETE FROM events e USING calendars c
+        WHERE c.id = e.calendar_id AND c.source = 'ics' AND e.status = 'cancelled' AND e.updated_at < now() - interval '30 days'
+          AND NOT EXISTS (SELECT 1 FROM task_event_links l WHERE l.event_id = e.id) RETURNING e.id`);
+    return { status: 'ok', detail: { sessions: sessions.length, attempts: attempts.length, requestKeys: keys.length, jobRuns: runs.length, droppedEvents: dropped.length } };
   },
 };
 

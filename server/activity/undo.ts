@@ -154,7 +154,7 @@ export async function undoBatch(db: Db, userId: number, batchId: string, actor: 
         const values = Object.fromEntries([...ok].map((f) => [f, row.before![f] ?? null]));
         if (Object.keys(values).length) {
           const w = await writeWithHistory(t, { userId, actor, batchId: undoBatchId, entity: row.entity, id: row.entity_id, action: 'updated', values });
-          await t.query(`UPDATE activity_log SET undo_of = $1 WHERE batch_id = $2`, [batchId, undoBatchId]);
+          await t.query(`UPDATE activity_log SET undo_of = $1 WHERE batch_id = $2 AND user_id = $3`, [batchId, undoBatchId, userId]);
           result.undone += Object.keys(w.after).length || Object.keys(values).length;
           touched.push({ entity: row.entity, id: row.entity_id });
         }

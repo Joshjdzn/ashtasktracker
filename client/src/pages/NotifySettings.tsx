@@ -11,6 +11,7 @@ import { api, ApiError } from '../api';
 import { disablePush, enablePush, pushHere, type NotifyState, type PushHere } from '../notify';
 import { Button, ErrorState, Field, FormError, Loading, Panel, useToast } from '../components/ui';
 import { ago, deviceName } from '../format';
+import { useReauth } from '../reauth';
 
 const LEADS = [null, 15, 30, 60, 120, 1440];
 
@@ -144,6 +145,7 @@ export function NotifySettingsPage() {
 
 function PushPanel({ state, onTest }: { state: NotifyState; onTest: () => void }) {
   const qc = useQueryClient();
+  const reauth = useReauth();
   const [here, setHere] = useState<{ state: PushHere; endpoint: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -159,7 +161,7 @@ function PushPanel({ state, onTest }: { state: NotifyState; onTest: () => void }
           <BellRing aria-hidden className="ic-sm" />
           <b>This device:</b>
           <span>{here === null ? 'checking…' : here.state === 'on' ? (mine?.disabledAt ? 'off (its subscription expired)' : 'on') : here.state === 'off' ? 'off' : here.state === 'denied' ? 'blocked in the browser’s settings' : here.state === 'ios-install' ? 'add Ash Tasks to your Home Screen first (Share → Add to Home Screen), then open it from there' : 'not supported in this browser'}</span>
-          {here && (here.state === 'off' || (here.state === 'on' && mine?.disabledAt)) && <Button variant="primary sm" busy={busy} onClick={() => void run(() => enablePush(state.push.publicKey))}>Turn on push here</Button>}
+          {here && (here.state === 'off' || (here.state === 'on' && mine?.disabledAt)) && <Button variant="primary sm" busy={busy} onClick={() => void run(() => reauth(() => enablePush(state.push.publicKey)))}>Turn on push here</Button>}
           {here?.state === 'on' && !mine?.disabledAt && <Button variant="sm ghost" busy={busy} onClick={() => void run(disablePush)}>Turn off here</Button>}
           {active.length > 0 && <Button variant="sm" icon={<Send aria-hidden />} onClick={onTest}>Send a test</Button>}
         </div>
@@ -170,7 +172,7 @@ function PushPanel({ state, onTest }: { state: NotifyState; onTest: () => void }
               <li key={x.id}>
                 <span className="row-flex"><Monitor aria-hidden className="ic-sm" /><b>{deviceName(x.userAgent)}</b>{x.endpoint === here?.endpoint && <span className="mchip plain">this device</span>}</span>
                 <span className="small muted">
-                  {x.disabledAt ? `Off: ${x.disabledReason === 'expired' ? 'its subscription expired (turn push on there again)' : 'removed'}` : x.lastSuccessAt ? `Last delivered ${ago(x.lastSuccessAt)}` : 'Nothing sent yet'}
+                  {x.disabledAt ? `Off: ${x.disabledReason === 'expired' ? 'its subscription expired (turn push on there again)' : x.disabledReason === 'removed' || !x.disabledReason ? 'removed' : x.disabledReason}` : x.lastSuccessAt ? `Last delivered ${ago(x.lastSuccessAt)}` : 'Nothing sent yet'}
                   {!x.disabledAt && x.lastError ? ` · last problem: ${x.lastError}` : ''}
                 </span>
                 {!x.disabledAt && <Button variant="sm ghost" icon={<Trash2 aria-hidden />} aria-label={`Stop push to ${deviceName(x.userAgent)}`} onClick={() => void api('/api/push/subscriptions/remove', { body: { id: x.id } }).then(() => qc.invalidateQueries({ queryKey: ['notify-settings'] }))}>Stop</Button>}
@@ -185,13 +187,15 @@ function PushPanel({ state, onTest }: { state: NotifyState; onTest: () => void }
 
 function DiscordPanel({ state, onTest }: { state: NotifyState; onTest: () => void }) {
   const qc = useQueryClient();
+  const reauth = useReauth();
   const [url, setUrl] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const d = state.discord;
   const save = async (value: string | null) => {
     setBusy(true); setError(null);
-    try { await api('/api/notify/discord', { method: 'PUT', body: { url: value } }); setUrl(''); await qc.invalidateQueries({ queryKey: ['notify-settings'] }); } catch (e) { setError(e); } finally { setBusy(false); }
+    // where reminders go is set with a recent code
+    try { await reauth(() => api('/api/notify/discord', { method: 'PUT', body: { url: value } })); setUrl(''); await qc.invalidateQueries({ queryKey: ['notify-settings'] }); } catch (e) { setError(e); } finally { setBusy(false); }
   };
   return (
     <Panel title="Discord" sub="Messages to a private channel in your own Discord server.">

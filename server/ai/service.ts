@@ -14,7 +14,7 @@ import type { AiCall, AiProvider, AiPurpose } from './provider';
 
 export interface AiDeps { db: Db; config: AiConfig | null; provider: AiProvider | null; now: () => Date }
 
-export type AiFailure = 'off' | 'not_enabled' | 'limit' | 'too_long' | 'timeout' | 'failed' | 'malformed' | 'declined';
+export type AiFailure = 'off' | 'not_enabled' | 'limit' | 'too_long' | 'timeout' | 'failed' | 'malformed' | 'declined' | 'budget';
 export type AiOutcome<T> = { ok: true; value: T } | { ok: false; reason: AiFailure; message: string };
 
 export const AI_MESSAGES: Record<AiFailure, string> = {
@@ -26,6 +26,7 @@ export const AI_MESSAGES: Record<AiFailure, string> = {
   failed: 'The AI couldn’t be reached just now, so the rules read it instead.',
   malformed: 'The AI’s answer didn’t come back in the expected shape, so the rules read it instead.',
   declined: 'The AI declined this one, so the rules read it instead.',
+  budget: 'That needed more reading than one AI request is allowed, so the rules answer it instead.',
 };
 
 /** What's sent, for whom, and why: shown before the first request, and in Settings → AI. */
@@ -89,6 +90,8 @@ export async function runAi<T, R>(deps: AiDeps, userId: number, purpose: AiPurpo
       new Promise<never>((_, reject) => deadline.addEventListener('abort', () => reject(new Error('timeout')), { once: true })),
     ]);
     if (answer.status === 'declined') { await finish('failed', answer); return fail('declined'); }
+    // over its token budget: it still counts against your limits (it used tokens)
+    if (answer.status === 'limited') { await finish('failed', answer); return fail('budget'); }
     const value = answer.output === null ? null : check(answer.output);
     if (value === null) { await finish('malformed', answer); return fail('malformed'); }
     await finish('ok', answer);

@@ -1,10 +1,11 @@
-// Passwords: scrypt (N=2^15, r=8, p=1) with a random salt, compared in constant
-// time. Stored as "scrypt$15$8$1$<salt>$<hash>" so parameters can be raised
-// later without breaking existing hashes.
+// Passwords: scrypt (N=2^15, r=8, p=3: one of OWASP's settings equivalent to
+// N=2^17, using 32 MiB of memory) with a random salt, compared in constant time.
+// Stored as "scrypt$15$8$3$<salt>$<hash>", so older hashes (p=1) still verify
+// and are upgraded at the next sign-in (needsRehash).
 
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 
-const LOG_N = 15, R = 8, P = 1, KEYLEN = 64;
+const LOG_N = 15, R = 8, P = 3, KEYLEN = 64;
 const MAXMEM = 128 * R * (1 << LOG_N) * 2;
 
 function scrypt(password: string, salt: Buffer, logN: number, r: number, p: number): Promise<Buffer> {
@@ -26,6 +27,15 @@ export async function verifyPassword(password: string, stored: string): Promise<
   const got = await scrypt(password, Buffer.from(salt, 'base64'), Number(n), Number(r), Number(p));
   return got.length === expected.length && timingSafeEqual(got, expected);
 }
+
+/** A hash made with weaker settings than today's: hash the password again once it's been checked. */
+export function needsRehash(stored: string): boolean {
+  const [kind, n, r, p] = stored.split('$');
+  return kind !== 'scrypt' || Number(n) < LOG_N || Number(r) < R || Number(p) < P;
+}
+
+/** The same work as checking a real password, for an email that has none (so timing doesn't tell). */
+export const DUMMY_HASH = ['scrypt', LOG_N, R, P, 'AAAAAAAAAAAAAAAAAAAAAA==', 'AAAA'].join('$');
 
 /** Why a new password isn't acceptable, or null when it is. */
 export function passwordProblem(password: string): string | null {

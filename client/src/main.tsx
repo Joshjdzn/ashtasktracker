@@ -14,6 +14,7 @@ import { forgetCopy, sealRetained, waitingByAccount } from './store/store';
 import { AppShell } from './components/Shell';
 import { Button, Empty, ErrorState, Loading, ToastProvider } from './components/ui';
 import { ReauthProvider } from './reauth';
+import { MAX_OFFLINE_DAYS, clearSignOutPending, markVerified, offlineTooLong, signOutPending } from './session';
 import { SignIn } from './pages/SignIn';
 import { TodayPage } from './pages/Today';
 import { InboxPage } from './pages/Inbox';
@@ -71,10 +72,22 @@ function Gate() {
   const boot = useQuery({ queryKey: ['bootstrap'], queryFn: () => api<Bootstrap>('/api/bootstrap'), enabled: signedIn, refetchInterval: 60_000 });
 
   useEffect(() => { if (boot.data) keepBoot(boot.data); }, [boot.data]);
+  // a sign-out made offline is finished as soon as the server can be reached (src/session.ts)
+  const [pendingOut, setPendingOut] = useState(signOutPending);
+  useEffect(() => {
+    if (!pendingOut) return;
+    const finish = () => void api('/api/auth/logout', { body: {} }).then(() => { clearSignOutPending(); setPendingOut(false); void status.refetch(); }, () => undefined);
+    finish();
+    window.addEventListener('online', finish);
+    return () => window.removeEventListener('online', finish);
+  }, [pendingOut, status]);
+  useEffect(() => { if (signedIn && !pendingOut) markVerified(); }, [signedIn, pendingOut, status.dataUpdatedAt]);
+  // offline for too long since the server last said you're signed in: the copy goes, as when signed out
+  const [stale] = useState(() => !!cachedBoot() && offlineTooLong());
   // Signed out by the server (the session expired or was revoked): this
   // device's copy of the account's tasks goes. Unsaved changes stay, to be sent
   // when you sign back in, and the sign-in screen says how many.
-  const signedOut = !!status.data && !signedIn;
+  const signedOut = pendingOut || (stale && !signedIn) || (!!status.data && !signedIn);
   const [waiting, setWaiting] = useState(0);
   useEffect(() => {
     if (!signedOut) return;
@@ -96,8 +109,21 @@ function Gate() {
   }, [status]);
 
   const offlineNow = (e: unknown) => e instanceof ApiError && (e.code === 'offline' || e.status >= 502);
-  // Signed out (the server said so): sign in, and forget this device's profile.
+  // Signed out (the server said so, or you did): sign in, and forget this device's profile.
   if (status.data && !signedIn) return <SignIn status={status.data} waiting={waiting} onDone={() => void status.refetch()} />;
+  if (pendingOut || (stale && !signedIn)) {
+    return (
+      <div className="login"><div className="login-card">
+        <div className="wordmark">ash<span>/tasks</span></div>
+        <Empty icon={<CloudOff aria-hidden />} title={pendingOut ? 'Signing out' : 'Connect to open Ash Tasks'}
+          action={<Button variant="primary" onClick={() => void status.refetch()}>Try again</Button>}>
+          {pendingOut
+            ? 'You signed out while offline. Ash Tasks finishes signing out when this device is back online, and stays closed until then.'
+            : `This device hasn’t been online for over ${MAX_OFFLINE_DAYS} days, so its copy of your tasks was cleared. Connect to the internet and sign in to carry on.`}
+        </Empty>
+      </div></div>
+    );
+  }
   // Once the app is open it stays open while the connection comes and goes (or
   // a check is still running): it opens with this device's copy and catches up.
   // Unmounting it would drop the changes it's in the middle of sending.

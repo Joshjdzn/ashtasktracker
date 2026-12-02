@@ -14,11 +14,11 @@ import { badRequest, HttpError, notFound, parse } from '../http';
 import { requireScope } from '../auth/guard';
 import { MAX_FILE_BYTES, QUOTA_BYTES, cleanFilename, cleanMime, isInline, sizeText } from '../../shared/attachments';
 import { recordCreated } from '../activity/undo';
-import { loadProjects, loadTasks, resolveRef } from '../tasks/load';
+import { loadProjects, loadTasks, refFrom, resolveRef } from '../tasks/load';
 import { bytesUsed, readBlob, sha256hex, storeBlob } from '../backup/blobs';
 import '../tasks/specs';
 
-const refParam = (s: string) => (/^\d+$/.test(s) ? Number(s) : (s as `k:${string}`));
+const refParam = refFrom;
 
 export function registerAttachments(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/attachments', { bodyLimit: MAX_FILE_BYTES + 1024 }, async (req) => {
@@ -41,19 +41,22 @@ export function registerAttachments(app: FastifyInstance, ctx: AppCtx) {
         ? await db.one(`SELECT 1 FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [taskId, userId])
         : await db.one(`SELECT 1 FROM projects WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [projectId, userId]);
       if (!live) throw notFound(taskId ? 'That task' : 'That project');
-      const existing = await db.one<{ id: number }>(`SELECT id FROM attachments WHERE user_id = $1 AND client_key = $2`, [userId, q.key]);
-      if (!existing) {
+      // one upload at a time per account, so uploads sent all at once can't each pass the space check
+      await db.tx(async (t) => {
+        await t.query(`SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1::text))`, [userId]);
+        const existing = await t.one<{ id: number }>(`SELECT id FROM attachments WHERE user_id = $1 AND client_key = $2`, [userId, q.key]);
+        if (existing) return;
         const sha = sha256hex(bytes);
-        const have = await db.one(`SELECT 1 FROM blobs WHERE user_id = $1 AND sha256 = $2`, [userId, sha]);
-        if (!have && (await bytesUsed(db, userId)) + bytes.length > QUOTA_BYTES) {
+        const have = await t.one(`SELECT 1 FROM blobs WHERE user_id = $1 AND sha256 = $2`, [userId, sha]);
+        if (!have && (await bytesUsed(t, userId)) + bytes.length > QUOTA_BYTES) {
           throw new HttpError(413, `That would take your attachments past ${sizeText(QUOTA_BYTES)}. Remove some you no longer need (they leave for good after 30 days in the trash).`);
         }
-        await storeBlob(db, userId, bytes);
-        const row = await db.one<{ id: number }>(
+        await storeBlob(t, userId, bytes);
+        const row = await t.one<{ id: number }>(
           `INSERT INTO attachments (user_id, client_key, task_id, project_id, filename, mime, size_bytes, sha256) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
           [userId, q.key, taskId, projectId, filename, mime, bytes.length, sha]);
-        await recordCreated(db, { userId, actor: req.auth?.kind === 'token' ? 'api' : 'me', batchId, entity: 'attachment', id: row!.id });
-      }
+        await recordCreated(t, { userId, actor: req.auth?.kind === 'token' ? 'api' : 'me', batchId, entity: 'attachment', id: row!.id });
+      });
       return {
         batchId,
         tasks: taskId ? await loadTasks(db, userId, 'id = $2', [taskId]) : [],

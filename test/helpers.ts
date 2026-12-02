@@ -93,8 +93,9 @@ export async function signInFully(t: Awaited<ReturnType<typeof testApp>>) {
   const start = await call(t.app, { url: '/api/auth/enrol/start', body: {}, cookie });
   const secret = String(start.json.secret);
   const confirm = await call(t.app, { url: '/api/auth/enrol/confirm', body: { code: codeAt(secret, t.clock.t) }, cookie });
-  if (confirm.status !== 200) throw new Error(`enrolment failed: ${JSON.stringify(confirm.json)}`);
-  return { cookie, secret, recoveryCodes: confirm.json.recoveryCodes as string[] };
+  if (confirm.status !== 200 || !confirm.cookie) throw new Error(`enrolment failed: ${JSON.stringify(confirm.json)}`);
+  // finishing sign-in replaces the password-only session with a new one
+  return { cookie: confirm.cookie, secret, recoveryCodes: confirm.json.recoveryCodes as string[] };
 }
 
 /** A later TOTP code (codes can't be reused, so move the clock to the next step). */

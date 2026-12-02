@@ -8,15 +8,17 @@
 // reminders after downtime, a broken Discord webhook, escalation, snooze, done
 // from a notification, and the job run twice in one minute.
 
-import { createECDH, createPublicKey, hkdfSync, createDecipheriv, verify } from 'node:crypto';
+import { createECDH, createPublicKey, hkdfSync, createDecipheriv, randomBytes, verify } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { importJWK, jwtVerify } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import type { OpSchema } from '../shared/ops';
 import { DEFAULT_NOTIFY, inQuietHours, type NotifySettings } from '../shared/notify';
 import { spec } from '../shared/recurrence/rule';
 import { runOps } from '../server/ops/run';
-import { encryptPayload, generateVapidKeys, vapidHeader, vapidKeysMatch, type FetchFn } from '../server/notify/webpush';
+import { MAX_PLAINTEXT, encryptPayload, fitMessage, generateVapidKeys, pushEndpointAllowed, sendPush, subscriptionKeys, topicFor, vapidHeader, vapidKeysMatch, type FetchFn } from '../server/notify/webpush';
 import { isDiscordWebhook } from '../server/notify/discord';
 import { dispatchUser, notifyUser, planUser } from '../server/notify/engine';
 import { discordSealer, saveDiscord, saveNotifySettings } from '../server/notify/settings';
@@ -75,6 +77,112 @@ describe('Web Push crypto', () => {
     const pub = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') }, format: 'jwk' });
     expect(verify('sha256', Buffer.from(`${m[1]}.${m[2]}`), { key: pub, dsaEncoding: 'ieee-p1363' }, Buffer.from(m[3]!, 'base64url'))).toBe(true);
   });
+});
+
+// R22: the same messages and tokens, checked by implementations that aren't ours
+describe('Web Push against independent implementations (R22)', () => {
+  // http_ece (web-push-libs) decrypts aes128gcm the way a browser does; jose verifies JWTs
+  const ece = createRequire(import.meta.url)('http_ece') as { decrypt(buf: Buffer, params: { version: string; privateKey: ReturnType<typeof createECDH>; authSecret: Buffer }): Buffer };
+  const device = () => {
+    const ua = createECDH('prime256v1');
+    ua.generateKeys();
+    return { ua, sub: { p256dh: ua.getPublicKey().toString('base64url'), auth: randomBytes(16).toString('base64url') } };
+  };
+
+  it('http_ece decrypts every message, at every size up to RFC 8291’s limit; anything longer is refused', () => {
+    const { ua, sub } = device();
+    for (const n of [0, 1, 15, 16, 17, 100, 1000, MAX_PLAINTEXT]) {
+      const msg = randomBytes(n);
+      const out = encryptPayload(msg, sub);
+      expect(out.length).toBeLessThanOrEqual(4096);
+      expect(ece.decrypt(out, { version: 'aes128gcm', privateKey: ua, authSecret: Buffer.from(sub.auth, 'base64url') }).equals(msg)).toBe(true);
+    }
+    expect(() => encryptPayload(Buffer.alloc(MAX_PLAINTEXT + 1), sub)).toThrow(/too long/);
+  });
+
+  it('a reminder too long for one push is shortened to fit, and still decrypts', () => {
+    const { ua, sub } = device();
+    const json = fitMessage({ title: 'Pay the plumber', body: 'é水'.repeat(3000), tag: 'task:1', url: '/tasks?task=1', id: 1, actions: true });
+    expect(json.length).toBeLessThanOrEqual(MAX_PLAINTEXT);
+    const back = JSON.parse(ece.decrypt(encryptPayload(json, sub), { version: 'aes128gcm', privateKey: ua, authSecret: Buffer.from(sub.auth, 'base64url') }).toString()) as { title: string; body: string };
+    expect(back.title).toBe('Pay the plumber');
+    expect(back.body.endsWith('…')).toBe(true);
+  });
+
+  it('jose verifies the VAPID token for the push service’s origin, signed ES256, good for at most a day', async () => {
+    const keys = generateVapidKeys();
+    const now = new Date();
+    const h = vapidHeader('https://fcm.googleapis.com/fcm/send/abc?x=1', keys, 'https://tasks.example.com', now);
+    const [, jwt, k] = /^vapid t=([^,]+), k=(.+)$/.exec(h)!;
+    const raw = Buffer.from(k!, 'base64url');
+    const key = await importJWK({ kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') }, 'ES256');
+    const { payload, protectedHeader } = await jwtVerify(jwt!, key, { audience: 'https://fcm.googleapis.com', algorithms: ['ES256'] });
+    expect(protectedHeader).toEqual({ typ: 'JWT', alg: 'ES256' });
+    expect(payload.sub).toBe('https://tasks.example.com');
+    expect(payload.exp! - now.getTime() / 1000).toBeLessThanOrEqual(24 * 3600);
+  });
+
+  it('keeps a private key’s leading zeros (always 32 bytes), so stricter libraries accept it', () => {
+    let short = 0;
+    for (let i = 0; i < 1500; i++) {
+      const ecdh = createECDH('prime256v1');
+      ecdh.generateKeys();
+      if (ecdh.getPrivateKey().length < 32) short++;
+      expect(Buffer.from(generateVapidKeys().privateKey, 'base64url').length).toBe(32);
+    }
+    expect(short).toBeGreaterThan(0); // Node itself drops them about 1 time in 256
+  });
+
+  it('checks a browser’s keys when push is turned on: off the curve, the wrong length or a short secret are refused', () => {
+    const { sub } = device();
+    expect(subscriptionKeys(sub.p256dh, sub.auth)).toEqual(sub);
+    // padded and standard base64 come back canonical
+    expect(subscriptionKeys(Buffer.from(sub.p256dh, 'base64url').toString('base64'), `${sub.auth}==`)).toEqual(sub);
+    const off = Buffer.from(sub.p256dh, 'base64url');
+    off[64] = off[64]! ^ 1; // no longer on the curve
+    expect(subscriptionKeys(off.toString('base64url'), sub.auth)).toBeNull();
+    expect(subscriptionKeys(sub.p256dh, randomBytes(12).toString('base64url'))).toBeNull();
+    expect(subscriptionKeys(Buffer.from(sub.p256dh, 'base64url').subarray(0, 33).toString('base64url'), sub.auth)).toBeNull();
+  });
+
+  it('sends only to the push services, over https on the standard port, with no user info', () => {
+    expect(pushEndpointAllowed('https://fcm.googleapis.com/fcm/send/abc')).toBe(true);
+    expect(pushEndpointAllowed('https://web.push.apple.com/QG5')).toBe(true);
+    for (const bad of ['http://fcm.googleapis.com/x', 'https://evilfcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.com/x', 'https://fcm.googleapis.com:8443/x',
+      'https://user:pw@fcm.googleapis.com/x', 'https://127.0.0.1/x', 'not a url']) expect(pushEndpointAllowed(bad), bad).toBe(false);
+  });
+
+  it('never throws: keys that can’t be used turn the subscription off; Retry-After is kept within an hour; no redirects are followed', async () => {
+    const keys = generateVapidKeys();
+    const { sub } = device();
+    const msg = { title: 't', body: 'b', tag: 'x', url: '/', id: 1, actions: false };
+    const opts = { now: new Date('2026-12-02T12:00:00Z'), urgency: 'normal' as const, ttlSec: 600, topic: 'x' };
+    const seen: string[] = [];
+    const answer = (status: number, retryAfter: string | null): FetchFn => async (_url, init) => {
+      seen.push(String(init.redirect));
+      return { status, headers: { get: (n: string) => (n.toLowerCase() === 'retry-after' ? retryAfter : null) }, text: async () => '' };
+    };
+    const bad = await sendPush(answer(201, null), { endpoint: 'https://fcm.googleapis.com/x', p256dh: sub.p256dh, auth: 'c2hvcnQ' }, msg, keys, 'https://t.example', opts);
+    expect(bad).toMatchObject({ ok: false, gone: true, retry: false });
+    const huge = await sendPush(answer(429, '10000000000000'), { endpoint: 'https://fcm.googleapis.com/x', ...sub }, msg, keys, 'https://t.example', opts);
+    expect(huge).toMatchObject({ retry: true, retryAfterMs: 3_600_000 });
+    const dated = await sendPush(answer(503, 'Wed, 02 Dec 2026 12:02:00 GMT'), { endpoint: 'https://fcm.googleapis.com/x', ...sub }, msg, keys, 'https://t.example', opts);
+    expect(dated.retryAfterMs).toBe(120_000);
+    const refused = await sendPush(answer(403, null), { endpoint: 'https://fcm.googleapis.com/x', ...sub }, msg, keys, 'https://t.example', opts);
+    expect(refused).toMatchObject({ gone: true });
+    expect(seen.every((r) => r === 'manual')).toBe(true);
+  });
+
+  it('keys the Topic with the server’s key: the same notification always gets the same one, and it can’t be guessed without the key', () => {
+    const a = generateVapidKeys(), b = generateVapidKeys();
+    const t1 = topicFor('agenda:2026-12-02', a);
+    expect(t1).toBe(topicFor('agenda:2026-12-02', a));
+    expect(t1).not.toBe(topicFor('agenda:2026-12-02', b));
+    expect(t1).toMatch(/^[A-Za-z0-9_-]{1,32}$/);
+  });
+});
+
+describe('notification basics', () => {
   it('quiet hours across midnight, and only real Discord webhooks', () => {
     const q = { on: true, start: '22:30', end: '07:00' };
     expect([inQuietHours('23:00', q), inQuietHours('06:59', q), inQuietHours('07:00', q), inQuietHours('12:00', q)]).toEqual([true, true, false, false]);

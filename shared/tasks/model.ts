@@ -353,7 +353,14 @@ export interface WorkingSet {
 
 const date = z.string().refine(isRealDate, 'Use a real date.').nullable();
 const time = z.string().refine(isWallTime, 'Use a time like 14:30.').nullable();
-const ref = z.union([z.number().int().positive(), z.string().regex(/^k:[0-9a-f-]{36}$/) as unknown as z.ZodType<`k:${string}`>]);
+/** A record's id, or `k:` and the key its device made it with (a uuid). */
+const KEY_REF = /^k:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ref = z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.string().regex(KEY_REF) as unknown as z.ZodType<`k:${string}`>]);
+/** A reference from an address (`/api/tasks/12/history`, `?task=k:…`): an id or a key, or null when it's neither. */
+export function parseRef(s: string): number | `k:${string}` | null {
+  if (/^\d{1,15}$/.test(s)) return Number(s) || null;
+  return KEY_REF.test(s) ? (s as `k:${string}`) : null;
+}
 
 export const TaskFields = z.object({
   title: z.string().trim().min(1, 'A task needs a title.').max(500),

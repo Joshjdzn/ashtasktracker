@@ -16,6 +16,10 @@ export const TRUSTED_DAYS_DEFAULT = 90;
 export const TRUSTED_DAY_CHOICES = [90, 365] as const;
 export const UNTRUSTED_HOURS = 12;
 export const REAUTH_MINUTES = 10;
+/** A password-only (partial) session has this long to finish signing in. */
+export const PARTIAL_MINUTES = 10;
+/** However often it's used, a session ends this long after it began: then the password and a code again. */
+export const MAX_SESSION_DAYS = 400;
 export const sessionMaxAgeSeconds = (trusted: boolean, trustedDays: number) => (trusted ? trustedDays * 86_400 : UNTRUSTED_HOURS * 3_600);
 
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest();
@@ -51,17 +55,39 @@ export interface SessionRow {
   expires_at: string;
   mfa_at: string | null;
   trusted: boolean;
+  /** this browser's device cookie, hashed (server/auth/device.ts) */
+  device_hash: string | null;
 }
 
-export async function createSession(db: Db, userId: number, meta: { ip: string; userAgent: string; trusted: boolean }): Promise<string> {
+export interface SessionMeta { ip: string; userAgent: string; trusted: boolean; deviceHash: string | null }
+
+/**
+ * A new session. `complete` (both factors done, or a passkey): it lasts as long as a trusted or untrusted session;
+ * otherwise it's partial, and has PARTIAL_MINUTES to finish signing in.
+ */
+export async function createSession(db: Db, userId: number, meta: SessionMeta, complete = false): Promise<string> {
   const token = randomBytes(32).toString('base64url');
   await db.query(
-    `INSERT INTO sessions (user_id, token_hash, trusted, expires_at, ip, user_agent)
-     VALUES ($1, $2, $3, now() + CASE WHEN $3 THEN make_interval(days => (SELECT trusted_days FROM users WHERE id = $1))
-                                      ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END, $4, $5)`,
-    [userId, tokenHash(token), meta.trusted, meta.ip, meta.userAgent],
+    `INSERT INTO sessions (user_id, token_hash, trusted, expires_at, ip, user_agent, device_hash, mfa_at)
+     VALUES ($1, $2, $3, now() + CASE WHEN NOT $7 THEN make_interval(mins => ${PARTIAL_MINUTES})
+                                      WHEN $3 THEN make_interval(days => (SELECT trusted_days FROM users WHERE id = $1))
+                                      ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END, $4, $5, $6, CASE WHEN $7 THEN now() END)`,
+    [userId, tokenHash(token), meta.trusted, meta.ip, meta.userAgent, meta.deviceHash, complete],
   );
   return token;
+}
+
+/**
+ * The second factor passed on a partial session: a new session (and token) takes its place, so a token someone
+ * else planted before you signed in is never the one that's signed in. Returns the new token.
+ */
+export async function completeSignIn(db: Db, partial: SessionRow, userId: number): Promise<string> {
+  return db.tx(async (t) => {
+    const p = await t.one<{ trusted: boolean; ip: string; user_agent: string; device_hash: string | null }>(
+      `UPDATE sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING trusted, ip, user_agent, device_hash`, [partial.id, userId]);
+    if (!p) throw new Error('that sign-in has already finished');
+    return createSession(t, userId, { trusted: p.trusted, ip: p.ip, userAgent: p.user_agent, deviceHash: p.device_hash }, true);
+  });
 }
 
 /**
@@ -72,19 +98,21 @@ export async function createSession(db: Db, userId: number, meta: { ip: string; 
 export async function lookupSession(db: Db, token: string | undefined): Promise<{ session: SessionRow; user: UserRow; slid: boolean } | null> {
   if (!token || token.length > 100) return null;
   const row = await db.one<SessionRow & { u: UserRow }>(
-    `SELECT s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at, s.mfa_at, s.trusted, row_to_json(x) AS u
+    `SELECT s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at, s.mfa_at, s.trusted, s.device_hash, row_to_json(x) AS u
        FROM sessions s
        JOIN LATERAL (SELECT ${USER_COLUMNS} FROM users u WHERE u.id = s.user_id) x ON true
-      WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
+      WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+        AND s.created_at > now() - make_interval(days => ${MAX_SESSION_DAYS})`,
     [tokenHash(token)],
   );
   if (!row || row.u.disabled_at) return null;
   // Slide the expiry at most once a minute, so every request doesn't write.
   let slid = false;
-  if (Date.now() - Date.parse(row.last_seen_at) > 60_000) {
+  if (row.mfa_at && Date.now() - Date.parse(row.last_seen_at) > 60_000) {
     await db.query(
       `UPDATE sessions SET last_seen_at = now(),
-              expires_at = now() + CASE WHEN trusted THEN make_interval(days => $2) ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END
+              expires_at = least(created_at + make_interval(days => ${MAX_SESSION_DAYS}),
+                                 now() + CASE WHEN trusted THEN make_interval(days => $2) ELSE make_interval(hours => ${UNTRUSTED_HOURS}) END)
         WHERE id = $1`, [row.id, row.u.trusted_days]);
     slid = true;
   }
@@ -104,28 +132,43 @@ export async function markMfa(db: Db, sessionId: string): Promise<void> {
   await db.query(`UPDATE sessions SET mfa_at = now() WHERE id = $1`, [sessionId]);
 }
 
+/** Push on the devices of these sessions stops too: a signed-out phone shows nothing more on its lock screen. */
+async function stopPush(db: Db, userId: number, sessionIds: string[]): Promise<void> {
+  if (!sessionIds.length) return;
+  await db.query(
+    `UPDATE push_subscriptions SET disabled_at = now(), disabled_reason = 'signed out'
+      WHERE user_id = $1 AND session_id = ANY($2::uuid[]) AND disabled_at IS NULL`, [userId, sessionIds]);
+}
+
 export async function revokeSession(db: Db, userId: number, sessionId: string): Promise<boolean> {
-  const rows = await db.query(
+  const rows = await db.query<{ id: string }>(
     `UPDATE sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id`,
     [sessionId, userId],
   );
+  await stopPush(db, userId, rows.map((r) => r.id));
   return rows.length > 0;
 }
 
 export async function revokeOtherSessions(db: Db, userId: number, keepId: string | null): Promise<number> {
-  const rows = await db.query(
+  const rows = await db.query<{ id: string }>(
     `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL AND ($2::uuid IS NULL OR id <> $2::uuid) RETURNING id`,
     [userId, keepId],
   );
+  await stopPush(db, userId, rows.map((r) => r.id));
+  // push from sessions that ended on their own (expired) stops along with the rest
+  await db.query(
+    `UPDATE push_subscriptions p SET disabled_at = now(), disabled_reason = 'signed out'
+      WHERE p.user_id = $1 AND p.disabled_at IS NULL AND ($2::uuid IS NULL OR p.session_id IS DISTINCT FROM $2::uuid)`, [userId, keepId]);
   return rows.length;
 }
 
 export async function listSessions(db: Db, userId: number, currentId: string): Promise<SessionInfo[]> {
-  const rows = await db.query<{ id: string; created_at: string; last_seen_at: string; user_agent: string; ip: string; trusted: boolean }>(
-    `SELECT id, created_at, last_seen_at, user_agent, ip, trusted FROM sessions
-      WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() AND mfa_at IS NOT NULL
+  // sign-ins still waiting for a code are listed too (someone with your password shows up here)
+  const rows = await db.query<{ id: string; created_at: string; last_seen_at: string; user_agent: string; ip: string; trusted: boolean; partial: boolean }>(
+    `SELECT id, created_at, last_seen_at, user_agent, ip, trusted, mfa_at IS NULL AS partial FROM sessions
+      WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
       ORDER BY last_seen_at DESC`,
     [userId],
   );
-  return rows.map((r) => ({ id: r.id, current: r.id === currentId, createdAt: r.created_at, lastSeenAt: r.last_seen_at, userAgent: r.user_agent, ip: r.ip, trusted: r.trusted }));
+  return rows.map((r) => ({ id: r.id, current: r.id === currentId, createdAt: r.created_at, lastSeenAt: r.last_seen_at, userAgent: r.user_agent, ip: r.ip, trusted: r.trusted, partial: r.partial }));
 }

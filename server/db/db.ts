@@ -29,7 +29,7 @@ const OID = { int8: 20, numeric: 1700, date: 1082, timestamptz: 1184, timestamp:
 const iso = (v: string) => new Date(v).toISOString();
 const bytes = (v: string) => Buffer.from(v.startsWith('\\x') ? v.slice(2) : v, 'hex');
 
-export async function openPostgres(url: string, opts: { ssl?: boolean; searchPath?: string; max?: number } = {}): Promise<Db> {
+export async function openPostgres(url: string, opts: { ssl?: 'off' | 'encrypt' | 'verify'; searchPath?: string; max?: number } = {}): Promise<Db> {
   const types = {
     getTypeParser(oid: number, format?: string) {
       if (oid === OID.int8 || oid === OID.numeric) return (v: string) => Number(v);
@@ -41,7 +41,8 @@ export async function openPostgres(url: string, opts: { ssl?: boolean; searchPat
   if (opts.searchPath && !/^[a-z_][a-z0-9_]*(,[a-z_][a-z0-9_]*)*$/.test(opts.searchPath)) throw new Error('bad schema name');
   const pool = new pg.Pool({
     connectionString: url, types: types as pg.CustomTypesConfig,
-    ssl: opts.ssl ? { rejectUnauthorized: false } : undefined,
+    // 'verify' checks the certificate against the system's CAs (add yours with NODE_EXTRA_CA_CERTS); 'encrypt' only encrypts
+    ssl: opts.ssl === 'verify' ? { rejectUnauthorized: true } : opts.ssl === 'encrypt' ? { rejectUnauthorized: false } : undefined,
     max: opts.max ?? 6, idleTimeoutMillis: 30_000,
     ...(opts.searchPath ? { options: `-c search_path=${opts.searchPath}` } : {}),
   });
@@ -141,6 +142,6 @@ export async function openPglite(dataDir?: string): Promise<Db> {
   return make(lite as unknown as Runner, false);
 }
 
-export async function openDb(opts: { databaseUrl: string | null; dataDir?: string; ssl?: boolean }): Promise<Db> {
+export async function openDb(opts: { databaseUrl: string | null; dataDir?: string; ssl?: 'off' | 'encrypt' | 'verify' }): Promise<Db> {
   return opts.databaseUrl ? openPostgres(opts.databaseUrl, { ssl: opts.ssl }) : openPglite(opts.dataDir);
 }

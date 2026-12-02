@@ -1,13 +1,20 @@
 // The one account. Created on first start from OWNER_EMAIL and OWNER_PASSWORD
 // (locally, with nothing set: owner@example.com / change-me-locally). Sign-up
-// doesn't exist. OWNER_PASSWORD_RESET=1 sets the password back to
-// OWNER_PASSWORD and clears two-step verification, for when you're locked out;
-// remove it afterwards.
+// doesn't exist.
+//
+// OWNER_PASSWORD_RESET=1 is account recovery, for when you're locked out: it
+// sets the password to OWNER_PASSWORD, clears two-step verification and
+// recovery codes, and turns off every other way in (sessions, API tokens,
+// passkeys, the calendar feed, Discord). It happens once for each
+// OWNER_PASSWORD: a restart with the same settings doesn't do it again (a
+// keyed hash of the password it used is kept). Remove it afterwards.
 
 import type { Config } from './config';
 import { ConfigError } from './config';
 import type { Db } from './db/db';
+import { createHmac } from 'node:crypto';
 import { hashPassword } from './auth/password';
+import { lockDown } from './auth/lockdown';
 import { newBatch, record } from './activity/record';
 
 export async function ensureOwner(db: Db, config: Config): Promise<{ created: boolean; reset: boolean }> {
@@ -35,7 +42,12 @@ export async function ensureOwner(db: Db, config: Config): Promise<{ created: bo
       `SELECT id FROM users WHERE ($1::text IS NOT NULL AND lower(email) = lower($1)) OR (SELECT count(*) FROM users) = 1 ORDER BY id LIMIT 1`,
       [config.ownerEmail],
     );
-    if (target) {
+    // once for each password: the marker is a hash keyed with SESSION_SECRET (it says nothing about the password)
+    const marker = createHmac('sha256', config.sessionSecret).update(`owner-reset:${target?.id ?? 0}:${config.ownerPassword}`).digest('hex');
+    const done = await db.one(`SELECT 1 FROM app_settings WHERE key = 'owner_reset' AND value->>'marker' = $1`, [marker]);
+    if (target && done) {
+      console.warn('[auth] OWNER_PASSWORD_RESET is still set, but this reset was already done; nothing changed. Remove OWNER_PASSWORD_RESET.');
+    } else if (target) {
       const hash = await hashPassword(config.ownerPassword);
       await db.tx(async (t) => {
         await t.query(
@@ -43,11 +55,13 @@ export async function ensureOwner(db: Db, config: Config): Promise<{ created: bo
                             totp_enabled_at = NULL, totp_last_step = NULL, recovery_codes = '[]' WHERE id = $1`,
           [target.id, hash],
         );
-        await t.query(`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [target.id]);
+        await lockDown(t, target.id, null, { passkeys: true, actor: 'system' });
+        await t.query(`INSERT INTO app_settings (key, value, secret) VALUES ('owner_reset', $1, true) ON CONFLICT (key) DO UPDATE SET value = $1`,
+          [JSON.stringify({ marker, at: new Date().toISOString() })]);
         await record(t, { userId: target.id, actor: 'system', batchId: newBatch(), entity: 'account', entityId: target.id, action: 'password_reset_by_env' });
       });
       reset = true;
-      console.warn('[auth] OWNER_PASSWORD_RESET is set: the password was reset to OWNER_PASSWORD and two-step verification was cleared. Remove OWNER_PASSWORD_RESET now.');
+      console.warn('[auth] OWNER_PASSWORD_RESET is set: the password was reset to OWNER_PASSWORD, two-step verification was cleared, and every other way in was turned off. Remove OWNER_PASSWORD_RESET now.');
     }
   }
   return { created, reset };

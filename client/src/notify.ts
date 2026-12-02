@@ -43,12 +43,23 @@ function keyBytes(b64url: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
+  if (!a) return true; // a browser that doesn't say: keep it
+  const x = new Uint8Array(a);
+  return x.length === b.length && x.every((v, i) => v === b[i]);
+}
+
 /** Ask for permission, subscribe, and tell the server. Throws with a plain message if it can't. */
 export async function enablePush(publicKey: string): Promise<void> {
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') throw new Error(permission === 'denied' ? 'Notifications are blocked for this site. Allow them in your browser’s settings, then try again.' : 'Notifications weren’t allowed.');
   const reg = await navigator.serviceWorker.ready;
-  const existing = await reg.pushManager.getSubscription();
+  let existing = await reg.pushManager.getSubscription();
+  // made with the server's earlier key (after a restore or a key change): push services would refuse it, so start again
+  if (existing && !sameKey(existing.options.applicationServerKey, keyBytes(publicKey))) {
+    await existing.unsubscribe().catch(() => false);
+    existing = null;
+  }
   const sub = existing ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
   const j = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
   await api('/api/push/subscriptions', { body: { endpoint: j.endpoint, keys: j.keys } });

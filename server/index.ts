@@ -9,8 +9,9 @@ import { ensureOwner } from './owner';
 import { createSnapshot } from './backup/snapshot';
 import { startJobs } from './jobs/runner';
 import { JOBS } from './jobs/index';
+import { errorSummary } from './log';
 
-process.on('unhandledRejection', (err) => console.error('[process] unhandled rejection:', err));
+process.on('unhandledRejection', (err) => console.error(`[process] unhandled rejection: ${errorSummary(err)}`));
 
 async function main() {
   const config = loadConfig();
@@ -24,7 +25,7 @@ async function main() {
     const snap = await createSnapshot(db, config, 'startup');
     console.log(snap.skipped ? '[backup] nothing changed since the last snapshot' : `[backup] startup snapshot ${snap.id}`);
   } catch (err) {
-    console.error('[backup] the startup snapshot failed:', err);
+    console.error(`[backup] the startup snapshot failed: ${errorSummary(err)}`);
   }
 
   const app = await buildApp({ db, config });

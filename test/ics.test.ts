@@ -146,12 +146,16 @@ describe('subscriptions and your feed, through the API', () => {
   it('a feed that stops answering is noted on the calendar and tried again in an hour; you can refresh it yourself', async () => {
     const saved = school;
     school = 'not a calendar';
+    clock.advance(61_000);
     const cal = (await t.db.one<{ id: number }>(`SELECT id FROM calendars WHERE name = 'School'`))!.id;
     const r = await call(t.app, { url: `/api/calendar/subscriptions/${cal}/refresh`, body: {}, cookie });
     expect(r.json.result).toMatchObject({ changed: 0, error: 'That address didn’t send a calendar (an ICS file).' });
     expect((r.json.calendars as { name: string; syncError: string }[]).find((c) => c.name === 'School')!.syncError).toMatch(/didn’t send a calendar/);
     expect((await loadEvents(t.db, userId, 'title = $2', ['School play']))[0]!.status).toBe('confirmed'); // nothing lost meanwhile
     school = saved;
+    // refreshing again at once gives the answer from a moment ago (at most once a minute: the server fetches for you, not on every press)
+    expect((await call(t.app, { url: `/api/calendar/subscriptions/${cal}/refresh`, body: {}, cookie })).json.result).toMatchObject({ changed: 0, error: 'That address didn’t send a calendar (an ICS file).' });
+    clock.advance(61_000);
     expect((await call(t.app, { url: `/api/calendar/subscriptions/${cal}/refresh`, body: {}, cookie })).json.result).toMatchObject({ error: null });
   });
 
@@ -187,10 +191,10 @@ describe('subscriptions and your feed, through the API', () => {
     const other = (await t.db.one<{ id: number }>(`INSERT INTO users (email, password_hash) VALUES ('sam@example.com', $1) RETURNING id`, [await hashPassword('another long passphrase, for Sam')]))!.id;
     const login = await call(t.app, { url: '/api/auth/login', body: { email: 'sam@example.com', password: 'another long passphrase, for Sam' } });
     const start = await call(t.app, { url: '/api/auth/enrol/start', body: {}, cookie: login.cookie });
-    await call(t.app, { url: '/api/auth/enrol/confirm', body: { code: codeAt(String(start.json.secret), clock.t) }, cookie: login.cookie });
+    const sam = (await call(t.app, { url: '/api/auth/enrol/confirm', body: { code: codeAt(String(start.json.secret), clock.t) }, cookie: login.cookie })).cookie;
     const cal = (await t.db.one<{ id: number }>(`SELECT id FROM calendars WHERE name = 'School'`))!.id;
-    expect((await call(t.app, { url: `/api/calendar/subscriptions/${cal}/refresh`, body: {}, cookie: login.cookie })).status).toBe(404);
-    expect((await call(t.app, { method: 'DELETE', url: `/api/calendar/subscriptions/${cal}`, cookie: login.cookie })).status).toBe(404);
+    expect((await call(t.app, { url: `/api/calendar/subscriptions/${cal}/refresh`, body: {}, cookie: sam })).status).toBe(404);
+    expect((await call(t.app, { method: 'DELETE', url: `/api/calendar/subscriptions/${cal}`, cookie: sam })).status).toBe(404);
     expect((await loadEvents(t.db, other)).length).toBe(0);
     // and you can: unsubscribing hides it (an event your task is tied to is kept for it)
     const gone = await call(t.app, { method: 'DELETE', url: `/api/calendar/subscriptions/${cal}`, cookie });

@@ -6,7 +6,7 @@ import type { Db } from '../db/db';
 import type { Area, Attachment, ChecklistItem, Contact, NavPrefs, Note, Person, Project, Ref, Review, Role, SavedView, SyncedSettings, Task, TaskPerson } from '../../shared/tasks/model';
 import type { CustomField, FieldValue } from '../../shared/fields';
 import type { Template } from '../../shared/templates/model';
-import { DEFAULT_NAV, NO_SETTINGS } from '../../shared/tasks/model';
+import { DEFAULT_NAV, NO_SETTINGS, parseRef } from '../../shared/tasks/model';
 import { notFound } from '../http';
 
 type Row = Record<string, unknown>;
@@ -204,6 +204,13 @@ const WHAT: Record<RefTable, string> = {
   tasks: 'That task', projects: 'That project', areas: 'That area', people: 'That person', saved_views: 'That view', notes: 'That note',
   custom_fields: 'That field', templates: 'That template', attachments: 'That attachment', calendars: 'That calendar', events: 'That appointment', time_blocks: 'That time block',
 };
+
+/** A reference from an address, or 404 when it can't be one (never a malformed value sent on to the database). */
+export function refFrom(s: string): Ref {
+  const r = parseRef(s);
+  if (r === null) throw notFound('That');
+  return r;
+}
 
 /** The id a reference points to, checked to belong to this user. Deleted rows still resolve (so they can be restored). */
 export async function resolveRef(db: Db, userId: number, table: RefTable, ref: Ref): Promise<number> {

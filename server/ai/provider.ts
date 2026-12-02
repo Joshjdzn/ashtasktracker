@@ -34,12 +34,20 @@ export interface AiCall<T> {
   lookups?: AiLookup[];
   /** at most this many rounds of lookups */
   maxRounds?: number;
+  /** at most this many input tokens across every round (MAX_INPUT_TOKENS unless given) */
+  maxInputTokens?: number;
 }
 
+/** A request's input across all its rounds: past it, it stops (a request is never allowed to run up costs unbounded). */
+export const MAX_INPUT_TOKENS = 60_000;
+/** Lookups answered per round, and the most characters of each answer. */
+export const LOOKUPS_PER_ROUND = 3;
+export const LOOKUP_CHARS = 12_000;
+
 export interface AiAnswer<T> {
-  /** null: no answer in the shape (malformed, cut off, or declined) */
+  /** null: no answer in the shape (malformed, cut off, declined, or over its token budget) */
   output: T | null;
-  status: 'ok' | 'malformed' | 'declined';
+  status: 'ok' | 'malformed' | 'declined' | 'limited';
   inputTokens: number;
   outputTokens: number;
   /** bytes of everything sent (the request bodies' content), for the usage ledger */
@@ -85,14 +93,19 @@ export function anthropicProvider(cfg: AiConfig, opts: { fetch?: typeof fetch; b
         outputTokens += res.usage.output_tokens;
         if (res.stop_reason === 'refusal') return { output: null, status: 'declined', inputTokens, outputTokens, bytesSent, rounds };
         const uses = res.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
+        // a request has a budget of input tokens across all its rounds: past it, it stops (counted as limited)
+        if (inputTokens > (call.maxInputTokens ?? MAX_INPUT_TOKENS)) return { output: null, status: 'limited', inputTokens, outputTokens, bytesSent, rounds };
         if (res.stop_reason === 'tool_use' && uses.length && rounds < (call.maxRounds ?? 4)) {
           messages.push({ role: 'assistant', content: res.content });
           const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
-          for (const u of uses) {
+          for (const [n, u] of uses.entries()) {
             const lookup = call.lookups?.find((l) => l.name === u.name);
             const input = lookup?.input.safeParse(u.input);
+            if (n >= LOOKUPS_PER_ROUND) { results.push({ type: 'tool_result', tool_use_id: u.id, content: `At most ${LOOKUPS_PER_ROUND} lookups at a time.`, is_error: true }); continue; }
             if (!lookup || !input?.success) { results.push({ type: 'tool_result', tool_use_id: u.id, content: 'That lookup or its input isn’t available.', is_error: true }); continue; }
-            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(await lookup.run(input.data)) });
+            // each answer is capped, whatever the records hold
+            const out = JSON.stringify(await lookup.run(input.data));
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: out.length > LOOKUP_CHARS ? `${out.slice(0, LOOKUP_CHARS)}… (cut short)` : out });
           }
           messages.push({ role: 'user', content: results });
           continue;

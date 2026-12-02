@@ -31,7 +31,7 @@ export function lookups(w: World, states: Map<string, SuggestionState>): { list:
     seen.tasks.add(id(t.id));
     const d = w.derived(t);
     return {
-      id: id(t.id), title: t.title, status: t.status, due: t.deadlineDate, dueTime: t.deadlineTime, planned: t.scheduledDate, plannedTime: t.scheduledTime,
+      id: id(t.id), title: t.title.slice(0, 200), status: t.status, due: t.deadlineDate, dueTime: t.deadlineTime, planned: t.scheduledDate, plannedTime: t.scheduledTime,
       overdue: d.overdue, priority: t.priority, must: d.necessity === 'must', project: w.project(t.projectId)?.name ?? null, area: w.area(t.areaId)?.name ?? null,
       people: t.people.filter((p) => w.day.selfId == null || w.key(p.personId) !== w.key(w.day.selfId)).map((p) => ({ name: w.person(p.personId)?.name ?? 'someone', role: p.role })),
       expected: t.expectedBy, followUp: t.followUpDate, estimateMin: t.estimateMin, leftMin: remainingMin(w, t), completed: t.completedAt ? civilOf(new Date(t.completedAt), w.day.tz).date : null,
@@ -71,7 +71,9 @@ export function lookups(w: World, states: Map<string, SuggestionState>): { list:
         const to = daysBetween(from, i.to) > 14 ? addDays(from, 14) : i.to;
         const appointments = w.events.filter((e) => !e.deletedAt && e.status !== 'cancelled' && !e.blockKey && (e.isAppointment || w.busyEvents.includes(e)))
           .map((e) => ({ e, at: eventStart(e, w.day.tz) })).filter((x) => x.at && civilOf(x.at, w.day.tz).date >= from && civilOf(x.at, w.day.tz).date <= to)
-          .map(({ e, at }) => { seen.events.add(id(e.id)); return { id: id(e.id), title: e.title, start: e.allDay ? e.startDate : civilOf(at!, w.day.tz), allDay: e.allDay }; });
+          // at most 60, titles shortened: a subscribed calendar full of events can't blow up what's sent (or what it costs)
+          .slice(0, 60)
+          .map(({ e, at }) => { seen.events.add(id(e.id)); return { id: id(e.id), title: e.title.slice(0, 120), start: e.allDay ? e.startDate : civilOf(at!, w.day.tz), allDay: e.allDay }; });
         const days = [];
         for (let d = from; d <= to; d = addDays(d, 1)) { const c = w.capacity(d); days.push({ date: d, openMin: c.availableMin, plannedMin: c.blockedMin + c.estimatedMin, freeMin: c.freeMin }); }
         return { appointments, days };

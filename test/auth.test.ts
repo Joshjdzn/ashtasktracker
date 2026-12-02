@@ -57,7 +57,11 @@ describe('signing in', () => {
     const ok = await call(t.app, { url: '/api/auth/enrol/confirm', body: { code: codeAt(secret, t.clock.t) }, cookie });
     expect(ok.status).toBe(200);
     expect(ok.json.recoveryCodes).toHaveLength(10);
-    expect((await call(t.app, { url: '/api/bootstrap', cookie })).status).toBe(200);
+    // finishing sign-in issues a new session: the password-only token is finished (a planted token never gets signed in)
+    expect(ok.cookie).toBeTruthy();
+    expect(ok.cookie).not.toBe(cookie);
+    expect((await call(t.app, { url: '/api/bootstrap', cookie: ok.cookie })).status).toBe(200);
+    expect((await call(t.app, { url: '/api/bootstrap', cookie })).status).toBe(401);
   });
 
   it('asks for a code on the next sign-in, refuses a replayed code, and accepts each recovery code once', async () => {
@@ -78,7 +82,7 @@ describe('signing in', () => {
     expect(first.json.usedRecoveryCode).toBe(true);
     const third = (await call(t2.app, { url: '/api/auth/login', body: OWNER })).cookie!;
     expect((await call(t2.app, { url: '/api/auth/verify', body: { code: rc }, cookie: third })).status).toBe(400);
-    const boot = await call(t2.app, { url: '/api/bootstrap', cookie: again });
+    const boot = await call(t2.app, { url: '/api/bootstrap', cookie: first.cookie });
     expect(boot.json.me).toMatchObject({ recoveryCodesLeft: 9, totpEnabled: true });
     await t2.app.close(); await t2.db.close();
   });
@@ -122,10 +126,10 @@ describe('devices', () => {
   it('lists sessions, revokes one (that browser is signed out), and signs out everywhere else', async () => {
     const t = await testApp();
     const a = await signInFully(t);
-    const b = (await call(t.app, { url: '/api/auth/login', body: OWNER, headers: { 'user-agent': 'Phone Safari' } })).cookie!;
-    await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, a.secret) }, cookie: b });
-    const c = (await call(t.app, { url: '/api/auth/login', body: OWNER, headers: { 'user-agent': 'Laptop Firefox' } })).cookie!;
-    await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, a.secret) }, cookie: c });
+    const bLogin = (await call(t.app, { url: '/api/auth/login', body: OWNER, headers: { 'user-agent': 'Phone Safari' } })).cookie!;
+    const b = (await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, a.secret) }, cookie: bLogin, headers: { 'user-agent': 'Phone Safari' } })).cookie!;
+    const cLogin = (await call(t.app, { url: '/api/auth/login', body: OWNER, headers: { 'user-agent': 'Laptop Firefox' } })).cookie!;
+    const c = (await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, a.secret) }, cookie: cLogin })).cookie!;
 
     const list = await call(t.app, { url: '/api/sessions', cookie: a.cookie });
     const sessions = list.json.sessions as { id: string; current: boolean; userAgent: string }[];
@@ -182,8 +186,10 @@ describe('trusted devices', () => {
     expect(trusted!.days).toBeLessThanOrEqual(90);
 
     const login = await call(t.app, { url: '/api/auth/login', body: { ...OWNER, remember: false } });
-    expect(String(login.headers['set-cookie'])).toMatch(/Max-Age=43200/);
-    await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, secret) }, cookie: login.cookie });
+    // the password alone: ten minutes to enter the code
+    expect(String(login.headers['set-cookie'])).toMatch(/ash_tasks_session=[^;]+;[^,]*Max-Age=600/);
+    const verified = await call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, secret) }, cookie: login.cookie });
+    expect(String(verified.headers['set-cookie'])).toMatch(/Max-Age=43200/);
     const brief = await t.db.one<{ hours: number; trusted: boolean }>(`SELECT trusted, extract(epoch FROM expires_at - now()) / 3600 AS hours FROM sessions ORDER BY created_at DESC LIMIT 1`);
     expect(brief?.trusted).toBe(false);
     expect(brief!.hours).toBeLessThanOrEqual(12);
@@ -198,7 +204,7 @@ describe('trusted devices', () => {
     const res = await call(t.app, { url: '/api/bootstrap', cookie });
     expect(res.status).toBe(200);
     expect(String(res.headers['set-cookie'])).toMatch(/Max-Age=7776000/); // 90 days
-    const row = await t.db.one<{ days: number }>(`SELECT extract(epoch FROM expires_at - now()) / 86400 AS days FROM sessions`);
+    const row = await t.db.one<{ days: number }>(`SELECT extract(epoch FROM expires_at - now()) / 86400 AS days FROM sessions WHERE revoked_at IS NULL`);
     expect(row!.days).toBeGreaterThan(89);
     await t.app.close(); await t.db.close();
   });

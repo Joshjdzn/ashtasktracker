@@ -74,7 +74,7 @@ export function EventSheet({ eventRef, onClose }: { eventRef: Ref; onClose: () =
           <div className="cal-actions">
             {mine && !cancelled && <Button variant="sm" onClick={() => setEditing(true)}>Edit</Button>}
             {mine && <Button variant="sm ghost danger" icon={<Trash2 aria-hidden />} onClick={() => { act.cal.removeAppointment(e); onClose(); }}>Delete</Button>}
-            {!mine && e.htmlLink && <a className="btn sm ghost" href={e.htmlLink} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open in Google Calendar</a>}
+            {!mine && e.htmlLink?.startsWith('https://') && <a className="btn sm ghost" href={e.htmlLink} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open in Google Calendar</a>}
             {!mine && !links.length && (
               <label className="check"><input type="checkbox" checked={e.isAppointment} onChange={(x) => act.cal.markAppointment(e, x.target.checked)} />One of your appointments (reminders, and it stands out)</label>
             )}

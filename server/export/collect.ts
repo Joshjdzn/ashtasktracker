@@ -33,6 +33,8 @@ export const NOT_EXPORTED: Record<string, string> = {
   event_series: 'how far Google’s repeating events have been read',
   calendar_feeds: 'your private calendar feed’s secret address',
   ai_requests: 'a count of AI requests for your limits (no text is kept)',
+  passkeys: 'passkeys are credentials',
+  webauthn_challenges: 'passkey sign-ins in progress',
 };
 
 /** Columns that hold credentials or internal bookkeeping, in any table: never exported. */

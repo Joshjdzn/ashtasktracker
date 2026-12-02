@@ -1,5 +1,11 @@
-// Signing in: password → (enrol or enter) a code from an authenticator app.
-// The password alone gives a partial session that can reach only these routes.
+// Signing in: password → (enrol or enter) a code from an authenticator app, or
+// a passkey on its own (server/routes/passkeys.ts). The password alone gives a
+// partial session that can reach only these routes and ends after ten minutes;
+// when the code passes, a new session takes its place (a new token).
+//
+// Every password and code is checked through the throttle's `guarded`
+// (server/auth/throttle.ts): counted before it's checked, wrong codes apart
+// from wrong passwords, a known device in its own allowance.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -8,9 +14,10 @@ import type { AuthStatus } from '../../shared/api';
 import { SESSION_COOKIE } from '../../shared/api';
 import type { AppCtx } from '../app';
 import { badRequest, clientIp, parse, unauthorized, userAgent } from '../http';
-import { verifyPassword } from '../auth/password';
-import { createSession, markMfa, sessionMaxAgeSeconds, type UserRow } from '../auth/sessions';
-import { checkThrottle, recordAttempt } from '../auth/throttle';
+import { DUMMY_HASH, hashPassword, needsRehash, verifyPassword } from '../auth/password';
+import { PARTIAL_MINUTES, completeSignIn, createSession, markMfa, sessionMaxAgeSeconds, type SessionRow, type UserRow } from '../auth/sessions';
+import { guarded, strangerCodeFailures } from '../auth/throttle';
+import { deviceOf, knownDevice } from '../auth/device';
 import {
   base32Encode, hashRecoveryCode, looksLikeRecoveryCode, matchTotp, newRecoveryCodes, newTotpSecret, otpauthUri,
 } from '../auth/totp';
@@ -32,8 +39,13 @@ export function stageOf(req: FastifyRequest): AuthStatus {
   return { stage: a.user.totp_enabled_at ? 'needs_code' : 'needs_enrolment', email: a.user.email };
 }
 
-export function setSessionCookie(reply: FastifyReply, token: string, secure: boolean, trusted: boolean, trustedDays: number) {
-  void reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: sessionMaxAgeSeconds(trusted, trustedDays) });
+/** The session cookie's name: on HTTPS, __Host- keeps any other site or subdomain from setting it. */
+export const sessionCookieName = (secure: boolean) => (secure ? `__Host-${SESSION_COOKIE}` : SESSION_COOKIE);
+
+/** `trusted` null: a partial session's cookie, which lasts as long as the partial session. */
+export function setSessionCookie(reply: FastifyReply, token: string, secure: boolean, trusted: boolean | null, trustedDays: number) {
+  const maxAge = trusted === null ? PARTIAL_MINUTES * 60 : sessionMaxAgeSeconds(trusted, trustedDays);
+  void reply.setCookie(sessionCookieName(secure), token, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge });
 }
 
 /** Check a TOTP code (or a recovery code) for a user, consuming it. */
@@ -58,40 +70,64 @@ export async function checkSecondFactor(ctx: AppCtx, user: UserRow, code: string
   return null;
 }
 
+/** A second factor (code or passkey), checked under the limits for this request's device. */
+export async function guardedCode<T>(ctx: AppCtx, req: FastifyRequest, user: UserRow, session: SessionRow, check: () => Promise<T | null>): Promise<T | null> {
+  const device = session.device_hash ? await knownDevice(ctx.db, user.id, session.device_hash) : null;
+  const result = await guarded(ctx.db, { kind: 'code', ip: clientIp(req), account: user.email.toLowerCase(), device }, check);
+  if (!result && !device) await warnAboutCodes(ctx, user);
+  return result;
+}
+
+/**
+ * Wrong codes after a right password, from a device you haven't used: someone may have your password.
+ * From the third in a day, one notice (in the app and by push) says so and what to do.
+ */
+async function warnAboutCodes(ctx: AppCtx, user: UserRow): Promise<void> {
+  const f = await strangerCodeFailures(ctx.db, user.email.toLowerCase());
+  if (f.n < 3) return;
+  const now = ctx.now().toISOString();
+  await ctx.db.query(
+    `INSERT INTO notifications (user_id, dedupe_key, category, planned, priority, title, body, link, channels, fire_at)
+     VALUES ($1, $2, 'system', false, 'high', 'Someone entered your password but not your code', $3, '/settings/devices', ARRAY['bell','push'], $4)
+     ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
+    [user.id, `system:wrong-codes:${now.slice(0, 10)}`,
+      `${f.n} wrong codes after your password was entered correctly, from a device you haven’t signed in on${f.ips.length ? ` (${f.ips.join(', ')})` : ''}. If it wasn’t you, change your password in Settings → Security.`, now]);
+}
+
+/** The second factor passed: a fresh session replaces the partial one, with this browser's cookie. */
+export async function finishSignIn(ctx: AppCtx, req: FastifyRequest, reply: FastifyReply, user: UserRow, session: SessionRow): Promise<void> {
+  const token = await completeSignIn(ctx.db, session, user.id);
+  setSessionCookie(reply, token, ctx.secureCookies(req), session.trusted, user.trusted_days);
+}
+
 export function registerAuth(app: FastifyInstance, ctx: AppCtx) {
   app.get('/api/auth/status', async (req) => stageOf(req));
 
   app.post('/api/auth/login', async (req, reply) => {
     const body = parse(Login, req.body);
     const ip = clientIp(req), account = body.email.toLowerCase();
-    await checkThrottle(ctx.db, ip, account);
+    const secure = ctx.secureCookies(req);
+    const dev = deviceOf(req, reply, secure);
     const user = await ctx.db.one<{ id: number; password_hash: string; totp_enabled_at: string | null; disabled_at: string | null; trusted_days: number }>(
       `SELECT id, password_hash, totp_enabled_at, disabled_at, trusted_days FROM users WHERE lower(email) = $1`, [account]);
+    const device = await knownDevice(ctx.db, user?.id, dev.hash);
     // always spend the same work, so timing doesn't reveal whether the email exists
-    const ok = await verifyPassword(body.password, user?.password_hash ?? 'scrypt$15$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAA');
-    if (!user || !ok || user.disabled_at) {
-      await recordAttempt(ctx.db, ip, account, false);
-      throw unauthorized('That email and password don’t match.', 'bad_credentials');
-    }
-    await recordAttempt(ctx.db, ip, account, true);
-    const token = await createSession(ctx.db, user.id, { ip, userAgent: userAgent(req), trusted: body.remember });
-    setSessionCookie(reply, token, ctx.secureCookies(req), body.remember, user.trusted_days);
+    const ok = await guarded(ctx.db, { kind: 'password', ip, account, device }, async () =>
+      (await verifyPassword(body.password, user?.password_hash ?? DUMMY_HASH)) && !!user && !user.disabled_at);
+    if (!ok || !user) throw unauthorized('That email and password don’t match.', 'bad_credentials');
+    if (needsRehash(user.password_hash)) await ctx.db.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [user.id, await hashPassword(body.password)]);
+    const token = await createSession(ctx.db, user.id, { ip, userAgent: userAgent(req), trusted: body.remember, deviceHash: dev.hash });
+    setSessionCookie(reply, token, secure, null, user.trusted_days);
     return { stage: user.totp_enabled_at ? 'needs_code' : 'needs_enrolment' } satisfies AuthStatus;
   });
 
-  app.post('/api/auth/verify', async (req) => {
+  app.post('/api/auth/verify', async (req, reply) => {
     const { user, session } = requirePartial(req);
     if (!user.totp_enabled_at) throw badRequest('Set up two-step verification first.');
     const { code } = parse(Code, req.body);
-    const ip = clientIp(req), account = user.email.toLowerCase();
-    await checkThrottle(ctx.db, ip, account);
-    const kind = await checkSecondFactor(ctx, user, code);
-    if (!kind) {
-      await recordAttempt(ctx.db, ip, account, false);
-      throw badRequest('That code didn’t work. Use the newest code from your app, or a recovery code.', { code: 'That code didn’t work.' });
-    }
-    await recordAttempt(ctx.db, ip, account, true);
-    await markMfa(ctx.db, session.id);
+    const kind = await guardedCode(ctx, req, user, session, () => checkSecondFactor(ctx, user, code));
+    if (!kind) throw badRequest('That code didn’t work. Use the newest code from your app, or a recovery code.', { code: 'That code didn’t work.' });
+    await finishSignIn(ctx, req, reply, user, session);
     if (kind === 'recovery') {
       await record(ctx.db, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'account', entityId: user.id, action: 'recovery_code_used' });
     }
@@ -107,17 +143,14 @@ export function registerAuth(app: FastifyInstance, ctx: AppCtx) {
     return { secret: base32Encode(secret).replace(/(.{4})/g, '$1 ').trim(), uri, qrSvg: renderSVG(uri, { border: 2 }) };
   });
 
-  app.post('/api/auth/enrol/confirm', async (req) => {
+  app.post('/api/auth/enrol/confirm', async (req, reply) => {
     const { user, session } = requirePartial(req);
     if (user.totp_enabled_at) throw badRequest('Two-step verification is already set up.');
     if (!user.totp_pending_sealed) throw badRequest('Start setting up two-step verification first.');
     const { code } = parse(Code, req.body);
-    const ip = clientIp(req), account = user.email.toLowerCase();
-    await checkThrottle(ctx.db, ip, account);
     const secret = Buffer.from(ctx.seal.unseal(user.totp_pending_sealed), 'base64');
-    const step = matchTotp(secret, code, ctx.now().getTime(), null);
+    const step = await guardedCode(ctx, req, user, session, async () => matchTotp(secret, code, ctx.now().getTime(), null));
     if (step === null) {
-      await recordAttempt(ctx.db, ip, account, false);
       throw badRequest('That code didn’t match. Check your phone’s clock is set automatically, and enter the newest code.', { code: 'That code didn’t match.' });
     }
     const codes = newRecoveryCodes();
@@ -127,10 +160,9 @@ export function registerAuth(app: FastifyInstance, ctx: AppCtx) {
                           totp_last_step = $2, recovery_codes = $3 WHERE id = $1`,
         [user.id, step, JSON.stringify(codes.map(hashRecoveryCode))],
       );
-      await markMfa(t, session.id);
       await record(t, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'account', entityId: user.id, action: 'two_step_enabled' });
     });
-    await recordAttempt(ctx.db, ip, account, true);
+    await finishSignIn(ctx, req, reply, user, session);
     return { stage: 'signed_in', recoveryCodes: codes };
   });
 
@@ -138,21 +170,21 @@ export function registerAuth(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/auth/reauth', async (req) => {
     const { user, session } = requireUser(req);
     const { code } = parse(Code, req.body);
-    const ip = clientIp(req), account = user.email.toLowerCase();
-    await checkThrottle(ctx.db, ip, account);
-    if (!(await checkSecondFactor(ctx, user, code))) {
-      await recordAttempt(ctx.db, ip, account, false);
+    if (!(await guardedCode(ctx, req, user, session, () => checkSecondFactor(ctx, user, code)))) {
       throw badRequest('That code didn’t work.', { code: 'That code didn’t work.' });
     }
-    await recordAttempt(ctx.db, ip, account, true);
     await markMfa(ctx.db, session.id);
     return { ok: true };
   });
 
   app.post('/api/auth/logout', async (req, reply) => {
     const a = req.auth;
-    if (a?.kind === 'session') await ctx.db.query(`UPDATE sessions SET revoked_at = now() WHERE id = $1`, [a.session.id]);
-    void reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    if (a?.kind === 'session') {
+      await ctx.db.query(`UPDATE sessions SET revoked_at = now() WHERE id = $1`, [a.session.id]);
+      // this device's push stops with it
+      await ctx.db.query(`UPDATE push_subscriptions SET disabled_at = now(), disabled_reason = 'signed out' WHERE session_id = $1 AND disabled_at IS NULL`, [a.session.id]);
+    }
+    void reply.clearCookie(sessionCookieName(ctx.secureCookies(req)), { path: '/' });
     return { stage: 'signed_out' } satisfies AuthStatus;
   });
 }

@@ -295,18 +295,56 @@ function DeviceSettings() {
   if (q.error) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
   const list = q.data.sessions;
   return (
-    <Panel title="Signed in" tools={list.length > 1 ? <Button variant="sm danger" icon={<LogOut aria-hidden />} busy={others.isPending} onClick={() => others.mutate(undefined)}>Sign out everywhere else</Button> : undefined}>
-      <ul className="rows">
-        {list.map((s) => (
-          <li key={s.id} className={`item ${s.current ? 'edge-mint' : ''}`}>
-            <div className="stack s2">
-              <span className="title">{deviceName(s.userAgent)}{s.current && <span className="chip mint" style={{ marginLeft: 8 }}>This device</span>}</span>
-              <span className="meta"><span>Active {ago(s.lastSeenAt)}</span><span>{s.trusted ? 'Kept signed in' : 'Signs out after 12 hours idle'}</span><span>Signed in {stamp(s.createdAt, me.currentTz)}</span>{s.ip && <span>{s.ip}</span>}</span>
-            </div>
-            <div className="side">{!s.current && <Button variant="sm" busy={revoke.isPending && revoke.variables === s.id} onClick={() => revoke.mutate(s.id)}>Sign out</Button>}</div>
-          </li>
-        ))}
-      </ul>
+    <>
+      <Panel title="Signed in" tools={list.length > 1 ? <Button variant="sm danger" icon={<LogOut aria-hidden />} busy={others.isPending} onClick={() => others.mutate(undefined)}>Sign out everywhere else</Button> : undefined}>
+        <ul className="rows">
+          {list.map((s) => (
+            <li key={s.id} className={`item ${s.current ? 'edge-mint' : s.partial ? 'edge-red' : ''}`}>
+              <div className="stack s2">
+                <span className="title">{deviceName(s.userAgent)}{s.current && <span className="chip mint" style={{ marginLeft: 8 }}>This device</span>}
+                  {s.partial && <span className="chip red" style={{ marginLeft: 8 }}>Password entered, no code yet</span>}</span>
+                <span className="meta">
+                  <span>Active {ago(s.lastSeenAt)}</span>
+                  <span>{s.partial ? 'Ends by itself in 10 minutes' : s.trusted ? 'Kept signed in' : 'Signs out after 12 hours idle'}</span>
+                  <span>Signed in {stamp(s.createdAt, me.currentTz)}</span>{s.ip && <span>{s.ip}</span>}
+                </span>
+                {s.partial && !s.current && <span className="small">If this wasn’t you, someone has your password: change it in Security.</span>}
+              </div>
+              <div className="side">{!s.current && <Button variant="sm" busy={revoke.isPending && revoke.variables === s.id} onClick={() => revoke.mutate(s.id)}>Sign out</Button>}</div>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+      <Lockdown />
+    </>
+  );
+}
+
+/** A lost device, or someone may have your password: every other way in, turned off at once. */
+function Lockdown() {
+  const toast = useToast();
+  const reauth = useReauth();
+  const [open, setOpen] = useState(false);
+  const run = useSave(() => reauth(() => api<{ sessions: number; tokens: number; feed: boolean; discord: boolean }>('/api/me/lockdown', { body: {} })), {
+    onSuccess: (r) => {
+      setOpen(false);
+      toast({ kind: 'ok', message: `Done: ${r.sessions} other device${r.sessions === 1 ? '' : 's'} signed out, ${r.tokens} token${r.tokens === 1 ? '' : 's'} revoked${r.feed ? ', the calendar feed off' : ''}${r.discord ? ', Discord removed' : ''}.` });
+    },
+  });
+  return (
+    <Panel title="Lost a device?" sub="Turn off every other way into your account at once. This device stays signed in.">
+      <div><Button variant="danger" icon={<ShieldCheck aria-hidden />} onClick={() => setOpen(true)}>Sign out everywhere and turn off access</Button></div>
+      <Dialog open={open} title="Turn off every other way in?" onClose={() => setOpen(false)}
+        footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button variant="danger" busy={run.isPending} onClick={() => run.mutate(undefined)}>Turn it all off</Button></>}>
+        <ul className="plain-list small">
+          <li>Every other device is signed out, and push stops on them.</li>
+          <li>Every API token stops working (your iPhone Shortcut needs a new one).</li>
+          <li>The private calendar address stops working.</li>
+          <li>The Discord webhook is removed (add it again if it’s yours).</li>
+        </ul>
+        <p className="small muted">If someone may know your password, change it next, in Security.</p>
+        <FormError error={run.error} />
+      </Dialog>
     </Panel>
   );
 }
@@ -410,9 +448,11 @@ function TokenSettings() {
   const q = useQuery({ queryKey: ['tokens'], queryFn: () => api<{ tokens: ApiTokenInfo[] }>('/api/tokens') });
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<TokenScope[]>(['capture']);
+  const [expires, setExpires] = useState<number | null>(null);
   const [made, setMade] = useState<string | null>(null);
   const nameId = useFieldId('tname');
-  const create = useSave((b: { name: string; scopes: TokenScope[] }) => reauth(() => api<{ token: string }>('/api/tokens', { body: b })), {
+  const expId = useFieldId('texp');
+  const create = useSave((b: { name: string; scopes: TokenScope[]; expiresInDays: number | null }) => reauth(() => api<{ token: string }>('/api/tokens', { body: b })), {
     onSuccess: (r) => { setMade(r.token); setName(''); },
   });
   const revoke = useSave((id: number) => api(`/api/tokens/${id}`, { method: 'DELETE' }), { onSuccess: () => toast({ kind: 'ok', message: 'Token revoked. Anything using it stops working now.' }) });
@@ -421,7 +461,7 @@ function TokenSettings() {
   return (
     <>
       <Panel title="New token" sub="For an iPhone Shortcut or another tool that can’t sign in. It’s shown once; keep it like a password.">
-        <form className="stack s4" onSubmit={(e) => { e.preventDefault(); create.mutate({ name, scopes }); }}>
+        <form className="stack s4" onSubmit={(e) => { e.preventDefault(); create.mutate({ name, scopes, expiresInDays: expires }); }}>
           <Field label="Name" htmlFor={nameId} error={err.name} help="Where it’s used, like “iPhone Shortcut”.">
             <input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} {...fieldProps(nameId, err.name)} />
           </Field>
@@ -432,6 +472,13 @@ function TokenSettings() {
             ))}
             {err.scopes && <span className="err">{err.scopes}</span>}
           </fieldset>
+          <Field label="Works for" htmlFor={expId} help="After that it stops by itself. You can revoke it any time.">
+            <select className="select" id={expId} value={expires ?? ''} onChange={(e) => setExpires(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">Until you revoke it</option>
+              <option value="90">90 days</option>
+              <option value="365">A year</option>
+            </select>
+          </Field>
           {create.error && create.error.code !== 'cancelled' && !Object.keys(err).length && <FormError error={create.error} />}
           <div className="form-actions"><Button type="submit" variant="primary" busy={create.isPending}>Create token</Button></div>
         </form>
@@ -443,7 +490,8 @@ function TokenSettings() {
               <li key={t.id} className="item">
                 <div className="stack s2">
                   <span className="title">{t.name}</span>
-                  <span className="meta"><code>{t.prefix}…</code><span>{t.scopes.map((s) => SCOPE_TEXT[s]).join(' · ')}</span><span>{t.lastUsedAt ? `Used ${ago(t.lastUsedAt)}` : 'Never used'}</span><span>Made {stamp(t.createdAt, me.currentTz)}</span></span>
+                  <span className="meta"><code>{t.prefix}…</code><span>{t.scopes.map((s) => SCOPE_TEXT[s]).join(' · ')}</span><span>{t.lastUsedAt ? `Used ${ago(t.lastUsedAt)}` : 'Never used'}</span><span>Made {stamp(t.createdAt, me.currentTz)}</span>
+                    {t.expiresAt && <span>{Date.parse(t.expiresAt) < Date.now() ? 'Expired' : 'Stops'} {stamp(t.expiresAt, me.currentTz)}</span>}</span>
                 </div>
                 <div className="side"><Button variant="sm danger" icon={<Trash2 aria-hidden />} onClick={() => revoke.mutate(t.id)}>Revoke</Button></div>
               </li>
@@ -514,6 +562,8 @@ function BackupSettings() {
   const reauth = useReauth();
   const q = useQuery({ queryKey: ['backups'], queryFn: () => api<BackupStatus>('/api/backups') });
   const [restoring, setRestoring] = useState<{ id?: number; file?: File } | null>(null);
+  // an uploaded file is read first: what it is and when it was made, before anything is replaced
+  const inspect = useSave((f: File) => reauth(() => api<{ createdAt: string; schemaVersion: string; counts: Record<string, number> }>('/api/backups/inspect-upload', { raw: f })));
   const now = useSave(() => api('/api/backups', { body: {} }), { onSuccess: () => toast({ kind: 'ok', message: 'Backed up.' }) });
   const pin = useSave((b: { id: number; pinned: boolean }) => api(`/api/backups/${b.id}`, { method: 'PATCH', body: { pinned: b.pinned } }));
   const restore = useSave((r: { id?: number; file?: File }) => reauth(() => (r.file
@@ -558,7 +608,7 @@ function BackupSettings() {
       <Panel title="Backups" sub="Every 3 hours when something changed, and at every start. Kept: the last 2 days, one a day for a month, one a week for 6 months, and any you pin."
         tools={<>
           <label className="btn sm" style={{ cursor: 'pointer' }}><Upload aria-hidden />Restore from a file
-            <input type="file" accept=".atb,application/octet-stream" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) setRestoring({ file: f }); e.target.value = ''; }} />
+            <input type="file" accept=".atb,application/octet-stream" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setRestoring({ file: f }); inspect.mutate(f); } e.target.value = ''; }} />
           </label>
           <Button variant="sm primary" icon={<DatabaseBackup aria-hidden />} busy={now.isPending} onClick={() => now.mutate(undefined)}>Back up now</Button>
         </>}>
@@ -586,7 +636,15 @@ function BackupSettings() {
       </Panel>
       <Dialog open={!!restoring} onClose={() => setRestoring(null)} title="Restore this backup?"
         sub={restoring?.file ? `From ${restoring.file.name}. ` + 'Everything is put back as it was then.' : 'Everything is put back as it was then.'}
-        footer={<><Button variant="ghost" onClick={() => setRestoring(null)}>Cancel</Button><Button variant="danger" busy={restore.isPending} onClick={() => restoring && restore.mutate(restoring)}>Restore</Button></>}>
+        footer={<><Button variant="ghost" onClick={() => setRestoring(null)}>Cancel</Button>
+          <Button variant="danger" busy={restore.isPending} disabled={!!restoring?.file && !inspect.data} onClick={() => restoring && restore.mutate(restoring)}>Restore</Button></>}>
+        {restoring?.file && (inspect.isPending ? <p className="small muted">Reading the file…</p>
+          : inspect.data ? (
+            <div className="note">
+              <b>Made {stamp(inspect.data.createdAt, me.currentTz)}</b> ({ago(inspect.data.createdAt)}): {inspect.data.counts.tasks} tasks, {inspect.data.counts.projects} projects,
+              {' '}{inspect.data.counts.people} people, {inspect.data.counts.routines} routines, {inspect.data.counts.notes} notes. Check that’s the one you mean.
+            </div>
+          ) : inspect.error && inspect.error.code !== 'cancelled' ? <FormError error={inspect.error} /> : null)}
         <div className="note">A backup of how things are right now is taken first, so you can go back. Your password, two-step sign-in, devices and API tokens are not affected.</div>
         {restore.error && restore.error.code !== 'cancelled' && <FormError error={restore.error} />}
       </Dialog>

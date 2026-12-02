@@ -13,6 +13,8 @@ import { newBatch, record } from '../activity/record';
 const NewToken = z.object({
   name: z.string().trim().min(1, 'Name it after where it’s used, like “iPhone Shortcut”.').max(80),
   scopes: z.array(z.enum(TOKEN_SCOPES)).min(1, 'Choose at least one permission.').max(4),
+  /** how long it works (null: until you revoke it) */
+  expiresInDays: z.number().int().min(1).max(3650).nullable().default(null),
 });
 
 export function registerTokens(app: FastifyInstance, ctx: AppCtx) {
@@ -24,8 +26,8 @@ export function registerTokens(app: FastifyInstance, ctx: AppCtx) {
   app.post('/api/tokens', async (req) => {
     const { user } = requireRecentMfa(req);
     const body = parse(NewToken, req.body);
-    const out = await createToken(ctx.db, user.id, body.name, [...new Set(body.scopes)]);
-    await record(ctx.db, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'api_token', entityId: out.info.id, action: 'created', after: { name: body.name, scopes: body.scopes } });
+    const out = await createToken(ctx.db, user.id, body.name, [...new Set(body.scopes)], body.expiresInDays);
+    await record(ctx.db, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'api_token', entityId: out.info.id, action: 'created', after: { name: body.name, scopes: body.scopes, expiresAt: out.info.expiresAt } });
     return out;
   });
 

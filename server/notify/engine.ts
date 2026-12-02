@@ -343,18 +343,21 @@ export async function dispatchUser(deps: NotifyDeps, userId: number, s: NotifySe
   // quiet hours over: held deliveries go now
   await db.query(`UPDATE deliveries d SET state = 'pending' FROM notifications n WHERE n.id = d.notification_id AND n.user_id = $1 AND d.state = 'held' AND d.next_attempt_at <= $2`, [userId, now.toISOString()]);
   // a send interrupted by a crash or restart is tried again (the same Topic and tag keep it from showing twice on a device)
-  await db.query(`UPDATE deliveries d SET state = 'pending', last_error = 'Interrupted; trying again.' FROM notifications n
-                   WHERE n.id = d.notification_id AND n.user_id = $1 AND d.state = 'sending' AND d.claimed_at < $2`, [userId, new Date(now.getTime() - STUCK_MS).toISOString()]);
+  // (up to MAX_ATTEMPTS, like any other retry: a send that keeps being interrupted stops)
+  await db.query(`UPDATE deliveries d SET state = CASE WHEN d.attempts >= $3 THEN 'failed' ELSE 'pending' END,
+                          last_error = CASE WHEN d.attempts >= $3 THEN 'Interrupted too many times.' ELSE 'Interrupted; trying again.' END
+                    FROM notifications n
+                   WHERE n.id = d.notification_id AND n.user_id = $1 AND d.state = 'sending' AND d.claimed_at < $2`, [userId, new Date(now.getTime() - STUCK_MS).toISOString(), MAX_ATTEMPTS]);
   return sendDue(deps, userId, s, discord);
 }
 
-type DueRow = { id: number; channel: NotifyChannel; target: string; attempts: number; held: boolean; nid: number; key: string; title: string; body: string; link: string; priority: string; category: string; subject_ids: number[]; stale_after: string | null };
+type DueRow = { id: number; channel: NotifyChannel; target: string; attempts: number; held: boolean; bundled_into: number | null; nid: number; key: string; title: string; body: string; link: string; priority: string; category: string; subject_ids: number[]; stale_after: string | null };
 
 async function sendDue(deps: NotifyDeps, userId: number, s: NotifySettings, discord: Awaited<ReturnType<typeof loadDiscord>>): Promise<{ sent: number; failed: number }> {
   const { db, config } = deps;
   const now = deps.now();
   const rows = await db.query<DueRow>(
-    `SELECT d.id, d.channel, d.target, d.attempts, d.held, n.id AS nid, n.dedupe_key AS key, n.title, n.body, n.link, n.priority, n.category, n.subject_ids, n.stale_after
+    `SELECT d.id, d.channel, d.target, d.attempts, d.held, d.bundled_into, n.id AS nid, n.dedupe_key AS key, n.title, n.body, n.link, n.priority, n.category, n.subject_ids, n.stale_after
        FROM deliveries d JOIN notifications n ON n.id = d.notification_id
       WHERE n.user_id = $1 AND d.state = 'pending' AND d.next_attempt_at <= $2 AND d.channel <> 'bell' ORDER BY n.fire_at, d.id`, [userId, now.toISOString()]);
   if (!rows.length) return { sent: 0, failed: 0 };
@@ -366,15 +369,24 @@ async function sendDue(deps: NotifyDeps, userId: number, s: NotifySettings, disc
   }
   const groups = new Map<string, DueRow[]>();
   for (const r of fresh) { const k = `${r.channel}:${r.target}`; groups.set(k, [...(groups.get(k) ?? []), r]); }
-  const keys = groups.size && [...groups.keys()].some((k) => k.startsWith('push:')) ? await vapidKeys(db, config) : null;
-  const subject = config.publicUrl ?? 'https://localhost';
+  // the push key only when something goes by push (so a problem with it never holds up Discord)
+  let keys: Awaited<ReturnType<typeof vapidKeys>> | null = null;
+  let keysError: string | null = null;
+  if ([...groups.keys()].some((k) => k.startsWith('push:'))) {
+    try { keys = await vapidKeys(db, config); } catch (err) { keysError = `The server’s push key couldn’t be loaded (${(err as Error).name}).`; }
+  }
+  // VAPID's contact: your https address (RFC 8292 §2.1); in production, push waits until PUBLIC_URL is one
+  const subject = config.publicUrl?.startsWith('https://') ? config.publicUrl : config.production ? null : 'https://localhost';
   const origin = config.publicUrl ? config.publicUrl.replace(/\/$/, '') : null;
   let sent = 0, failed = 0;
   for (const list of groups.values()) {
     // several at once on one channel: one message (bundling), unless switched off. A retry always goes
     // on its own, with its first tag and Topic, so if the first try did arrive it's replaced, not repeated.
     const firsts = list.filter((r) => r.attempts === 0), retries = list.filter((r) => r.attempts > 0);
-    const batches = [...(s.bundleMin > 0 && firsts.length > 1 ? [firsts] : firsts.map((r) => [r])), ...retries.map((r) => [r])];
+    // a retried bundle goes again as the same bundle (same tag and Topic), never as separate messages
+    const retryGroups = new Map<number, DueRow[]>();
+    for (const r of retries) { const k = Number(r.bundled_into ?? r.id); retryGroups.set(k, [...(retryGroups.get(k) ?? []), r]); }
+    const batches = [...(s.bundleMin > 0 && firsts.length > 1 ? [firsts] : firsts.map((r) => [r])), ...[...retryGroups.entries()].map(([lead, rs]) => rs.sort((a, b) => (Number(a.id) === lead ? -1 : Number(b.id) === lead ? 1 : 0)))];
     for (const batch of batches) {
       const claimed = await db.query<{ id: number }>(`UPDATE deliveries SET state = 'sending', claimed_at = $2, attempts = attempts + 1 WHERE id = ANY($1::bigint[]) AND state = 'pending' RETURNING id`,
         [batch.map((b) => b.id), now.toISOString()]);
@@ -387,17 +399,22 @@ async function sendDue(deps: NotifyDeps, userId: number, s: NotifySettings, disc
       // held for quiet hours: it arrives later than it says, so it says so ("Now (11 PM)" at 7 AM would mislead)
       const body = single ? (lead.held ? `${lead.body.replace(/^Now \((.+)\)$/, 'Due at $1')} · held for quiet hours` : lead.body) : mine.map((m) => m.title).join(' · ');
       const link = single ? lead.link : '/notifications';
-      let result: { ok: boolean; gone: boolean; retry: boolean; retryAfterMs: number | null; error: string | null; broken?: boolean };
+      let result: { ok: boolean; status?: number; gone: boolean; retry: boolean; retryAfterMs: number | null; error: string | null; broken?: boolean };
       if (lead.channel === 'push') {
         const sub = await db.one<{ endpoint: string; p256dh: string; auth: string; disabled_at: string | null }>(`SELECT endpoint, p256dh, auth, disabled_at FROM push_subscriptions WHERE id = $1 AND user_id = $2`, [Number(lead.target), userId]);
         if (!sub || sub.disabled_at) result = { ok: false, gone: true, retry: false, retryAfterMs: null, error: 'This device isn’t subscribed any more.' };
+        else if (!keys) result = { ok: false, gone: false, retry: true, retryAfterMs: null, error: keysError ?? 'The server’s push key isn’t ready.' };
+        else if (!subject) result = { ok: false, gone: false, retry: false, retryAfterMs: null, error: 'Push needs PUBLIC_URL set to your https address.' };
         else {
           const tag = single ? lead.key : `bundle:${mine.map((m) => m.nid).join('-')}`;
           const actionable = single && lead.subject_ids.length === 1 && lead.category !== 'agenda' && lead.category !== 'review';
-          result = await sendPush(deps.fetch, sub, { title, body, tag, url: link, id: lead.nid, actions: actionable }, keys!, subject,
-            { now, urgency: mine.some((m) => m.priority === 'high') ? 'high' : 'normal', ttlSec: s.staleMin * 60, topic: topicFor(tag) });
+          result = await sendPush(deps.fetch, sub, { title, body, tag, url: link, id: lead.nid, actions: actionable }, keys, subject,
+            { now, urgency: mine.some((m) => m.priority === 'high') ? 'high' : 'normal', ttlSec: s.staleMin * 60, topic: topicFor(tag, keys) });
           if (result.ok) await db.query(`UPDATE push_subscriptions SET last_success_at = $2, last_error = NULL WHERE id = $1`, [Number(lead.target), now.toISOString()]);
-          else if (result.gone) await db.query(`UPDATE push_subscriptions SET disabled_at = $2, disabled_reason = 'expired', last_failure_at = $2, last_error = $3 WHERE id = $1`, [Number(lead.target), now.toISOString(), result.error]);
+          else if (result.gone) {
+            await db.query(`UPDATE push_subscriptions SET disabled_at = $2, disabled_reason = $3, last_failure_at = $2, last_error = $4 WHERE id = $1`,
+              [Number(lead.target), now.toISOString(), result.status === 404 || result.status === 410 ? 'expired' : result.error, result.error]);
+          }
           else await db.query(`UPDATE push_subscriptions SET last_failure_at = $2, last_error = $3 WHERE id = $1`, [Number(lead.target), now.toISOString(), result.error]);
         }
       } else {
@@ -430,7 +447,9 @@ async function sendDue(deps: NotifyDeps, userId: number, s: NotifySettings, disc
         failed += mine.length;
       } else if (result.retry && lead.attempts + 1 < MAX_ATTEMPTS) {
         const wait = result.retryAfterMs ?? Math.min(60, 2 ** lead.attempts) * 60_000;
-        await db.query(`UPDATE deliveries SET state = 'pending', next_attempt_at = $2, last_error = $3 WHERE id = ANY($1::bigint[])`, [idsArr, new Date(now.getTime() + wait).toISOString(), result.error]);
+        // a bundle stays together for its retry (bundled_into names its lead)
+        await db.query(`UPDATE deliveries SET state = 'pending', next_attempt_at = $2, last_error = $3, bundled_into = CASE WHEN id = $4 OR NOT $5 THEN NULL ELSE $4::bigint END
+                         WHERE id = ANY($1::bigint[])`, [idsArr, new Date(now.getTime() + wait).toISOString(), result.error, lead.id, mine.length > 1]);
       } else {
         await db.query(`UPDATE deliveries SET state = 'failed', last_error = $2 WHERE id = ANY($1::bigint[])`, [idsArr, result.error]);
         failed += mine.length;
