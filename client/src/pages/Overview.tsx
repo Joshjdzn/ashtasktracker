@@ -28,7 +28,7 @@ import { CaptureBox, type CaptureScope } from '../components/QuickAdd';
 import { Rows } from '../components/Lists';
 import { OccRow, progressText } from '../components/Occurrences';
 import { Button, PageHead } from '../components/ui';
-import { dayInline, dayLabel, minutesLabel, whenLabel } from '../format';
+import { dayInline, dayLabel, dayOfInstant, minutesLabel, whenLabel } from '../format';
 import { focusPath } from './Focus';
 import { useSuggestions, useWorld } from '../intel/use';
 import { recommend } from '../../../shared/intel/focus';
@@ -317,7 +317,7 @@ function ProjectsWidget() {
   const byProject = tasksByProject(data);
   const all = useMemo(() => [...byProject.values()].flat(), [byProject]);
   const list = activeProjects(data).filter((p) => p.status === 'active').slice(0, 6);
-  const reviews = areaList(data).filter((a) => areaReviewDue(a, day.today, day.tz).due);
+  const reviews = areaList(data).filter((a) => areaReviewDue(a, day.today, day.tz, day.rollover).due);
   return (
     <>
       <Head icon={<Target />} title={TITLES.projects} count={list.length} to="/projects" link="Projects" />
@@ -325,7 +325,7 @@ function ProjectsWidget() {
         <ul className="proj-list">
           {list.map((p) => {
             const pr = progressOf(byProject.get(String(canon(data, p.id))) ?? []);
-            const flags = projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId, health: data.settings.projectHealth });
+            const flags = projectFlags(p, all, { today: day.today, zone: day.tz, rollover: day.rollover, selfId: day.selfId, health: data.settings.projectHealth });
             return (
               <li key={String(p.id)}>
                 <Link to={`/projects/${String(p.id)}`} className="proj-line">
@@ -387,7 +387,7 @@ function WinsWidget() {
         <div><b className="tnum">{routinesDone}</b><span>routines</span></div>
         {minutes > 0 && <div><b className="tnum">{minutesLabel(minutes)}</b><span>recorded</span></div>}
       </div>
-      {done.length > 0 ? <ul className="mini-list">{done.slice(0, 5).map((t) => <li key={String(t.id)}><span><Check aria-hidden className="ic-sm ok" />{t.title}</span><span className="dim">{dayLabel(new Date(t.completedAt!).toLocaleDateString('en-CA', { timeZone: day.tz }), day.today)}</span></li>)}</ul>
+      {done.length > 0 ? <ul className="mini-list">{done.slice(0, 5).map((t) => <li key={String(t.id)}><span><Check aria-hidden className="ic-sm ok" />{t.title}</span><span className="dim">{dayLabel(dayOfInstant(t.completedAt!, day), day.today)}</span></li>)}</ul>
         : <Quiet>What you finish shows up here.</Quiet>}
     </>
   );

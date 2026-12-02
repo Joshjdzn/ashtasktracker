@@ -18,8 +18,8 @@
 // switch a rule off (a slow-burn project that's never "stalled").
 
 import { addDays, daysBetween } from '../time/civil';
-import { civilOf } from '../time/zone';
 import { type Area, type AttentionRuleName, type Project, type ProjectHealth, type Ref, type Task, TERMINAL } from './model';
+import { logicalDate } from '../time/logicalday';
 
 /** The defaults: stalled after 14 quiet days; at risk a week before the deadline with more than half open. */
 export const DEFAULT_HEALTH: ProjectHealth = { stallDays: 14, riskDays: 7, riskShare: 0.5 };
@@ -119,7 +119,7 @@ export function lastActivity(p: Project, tasks: Task[]): string {
 }
 
 /** What needs your attention on a project, with why. Only active and planned projects are checked. `health`: your thresholds (Settings). */
-export function projectFlags(p: Project, tasks: Task[], ctx: { today: string; zone: string; selfId: Ref | null; health?: ProjectHealth | null }): ProjectFlag[] {
+export function projectFlags(p: Project, tasks: Task[], ctx: { today: string; zone: string; rollover: string; selfId: Ref | null; health?: ProjectHealth | null }): ProjectFlag[] {
   if (p.deletedAt || p.archivedAt || p.status === 'done' || p.status === 'on_hold' || p.status === 'archived') return [];
   const h = healthOf(p, ctx.health);
   const on = (r: AttentionRule) => !h.off.includes(r);
@@ -134,17 +134,18 @@ export function projectFlags(p: Project, tasks: Task[], ctx: { today: string; zo
   if (on('at_risk') && p.deadlineDate && p.deadlineDate >= ctx.today && daysBetween(ctx.today, p.deadlineDate) <= h.riskDays && prog.total > 0 && (prog.total - prog.done) / prog.total > h.riskShare) {
     flags.push({ rule: 'at_risk', date: p.deadlineDate, days: daysBetween(ctx.today, p.deadlineDate), open: prog.total - prog.done, total: prog.total });
   }
-  const idle = daysBetween(civilOf(new Date(lastActivity(p, tasks)), ctx.zone).date, ctx.today);
+  // days since anything happened, counted by your day (something at 1 AM belongs to the day you were finishing)
+  const idle = daysBetween(logicalDate(new Date(lastActivity(p, tasks)), ctx.zone, ctx.rollover), ctx.today);
   if (on('stalled') && idle >= h.stallDays) flags.push({ rule: 'stalled', days: idle });
   if (on('no_next') && !nextActions(p, tasks, ctx.today, ctx.selfId, 1).length) flags.push({ rule: 'no_next', open: open.filter((t) => t.kind !== 'milestone').length });
   return flags;
 }
 
 /** An area's review: due when its cadence has passed since the last one (at once if it's never been reviewed). */
-export function areaReviewDue(a: Area, today: string, zone: string): { due: boolean; nextOn: string | null } {
+export function areaReviewDue(a: Area, today: string, zone: string, rollover: string): { due: boolean; nextOn: string | null } {
   if (!a.reviewEveryDays || a.deletedAt || a.archivedAt) return { due: false, nextOn: null };
   if (!a.lastReviewedAt) return { due: true, nextOn: today };
-  const last = civilOf(new Date(a.lastReviewedAt), zone).date;
+  const last = logicalDate(new Date(a.lastReviewedAt), zone, rollover);
   const nextOn = addDays(last, a.reviewEveryDays);
   return { due: nextOn <= today, nextOn };
 }

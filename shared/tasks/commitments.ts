@@ -13,7 +13,8 @@
 
 import type { Ref, Role, Task } from './model';
 import { TERMINAL } from './model';
-import { civilOf } from '../time/zone';
+import { daysBetween } from '../time/civil';
+import { logicalDate } from '../time/logicalday';
 
 export const BUCKETS = ['promised', 'requested', 'for', 'delegated', 'owed', 'followup', 'together'] as const;
 export type Bucket = (typeof BUCKETS)[number];
@@ -157,9 +158,10 @@ export interface WaitSignals {
   days: number;
 }
 
-export function waitSignals(t: Task, today: string, zone: string): WaitSignals {
-  const sinceDay = civilOf(new Date(t.waitingSince ?? t.createdAt), zone).date;
-  const days = Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${sinceDay}T00:00:00Z`)) / 86_400_000));
+export function waitSignals(t: Task, today: string, zone: string, rollover: string): WaitSignals {
+  // the day it started waiting, by your day (handed off at 1 AM: the day you were finishing)
+  const sinceDay = logicalDate(new Date(t.waitingSince ?? t.createdAt), zone, rollover);
+  const days = Math.max(0, daysBetween(sinceDay, today));
   const due = dueOf(t);
   return { overdue: !!due && due < today, followUp: !!t.followUpDate && t.followUpDate <= today, long: days >= LONG_WAIT_DAYS, days };
 }

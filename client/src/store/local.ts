@@ -31,6 +31,7 @@ import type { CalEvent, Calendar, TaskLink, TimeBlock } from '../../../shared/ca
 import { decide, eventTimes, linkDates } from '../../../shared/calendar/links';
 import { LOCAL_CALENDAR_KEY } from '../../../shared/calendar/keys';
 import { addDays } from '../../../shared/time/civil';
+import { logicalDate } from '../../../shared/time/logicalday';
 
 export interface Data {
   tasks: Map<string, Task>;
@@ -1081,7 +1082,7 @@ function applyRoutineOp(d: Data, op: Op, at: string, ctx?: WindowCtx): boolean {
           if (ch.title) next.title = ch.title;
           if (ch.description !== undefined) next.description = ch.description;
           if ((ch.scheduledDate || ch.scheduledTime) && ctx) {
-            const date = ch.scheduledDate ?? t.scheduledDate ?? at.slice(0, 10);
+            const date = ch.scheduledDate ?? t.scheduledDate ?? logicalDate(new Date(at), ctx.zone, ctx.rollover);
             const time = ch.scheduledTime ?? t.scheduledTime;
             const was = t.scheduledDate ? resolve(t.scheduledDate, t.scheduledTime ?? ctx.rollover, ctx.zone).getTime() : Date.parse(t.windowStart ?? at);
             const delta = resolve(date, time ?? ctx.rollover, ctx.zone).getTime() - was;

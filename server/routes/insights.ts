@@ -38,7 +38,7 @@ export function registerInsights(app: FastifyInstance, ctx: AppCtx) {
     return {
       from, to: today, weeks: q.weeks,
       sections: insights({
-        today, zone: u.zone, weekStart: u.weekStart, weeks: q.weeks, selfId: people[0]?.id ?? null, tasks, projects, areas, routines, health: settings.projectHealth ?? null,
+        today, zone: u.zone, rollover: u.rollover, weekStart: u.weekStart, weeks: q.weeks, selfId: people[0]?.id ?? null, tasks, projects, areas, routines, health: settings.projectHealth ?? null,
         timeEntries: entries.map((e) => ({ taskId: Number(e.task_id), startedAt: String(e.started_at), endedAt: String(e.ended_at) })),
       }),
     };

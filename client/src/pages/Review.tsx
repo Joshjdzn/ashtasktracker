@@ -23,7 +23,7 @@ import { Picker } from '../components/Picker';
 import { Popover, usePopover } from '../components/Popover';
 import { Rows } from '../components/Lists';
 import { Button, Dialog, Field, PageHead, Panel } from '../components/ui';
-import { dayInline, dayLabel, longDate } from '../format';
+import { dayInline, dayLabel, dayOfInstant, longDate } from '../format';
 
 const isOpen = (t: Task) => !TERMINAL.has(t.status) && t.status !== 'someday';
 
@@ -57,7 +57,7 @@ export function ReviewPage() {
   const clearPick = () => setPicked(new Set());
 
   const doneToday = useMemo(() => liveTasks(data).filter((t) => t.status === 'done' && t.completedAt
-    && new Date(t.completedAt).toLocaleDateString('en-CA', { timeZone: day.tz }) >= day.today && Date.parse(t.completedAt) <= day.now.getTime())
+    && dayOfInstant(t.completedAt, day) >= day.today && Date.parse(t.completedAt) <= day.now.getTime())
     .sort((a, b) => b.completedAt!.localeCompare(a.completedAt!)), [data, day]);
   const routines = useAgenda(day.today, day.today, { owed: true });
   const routinesDone = routines.filter((o) => ['done', 'late'].includes(occState(o.task, day.now)));

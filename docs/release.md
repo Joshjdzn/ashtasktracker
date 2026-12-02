@@ -153,10 +153,6 @@ the real service yet**, because each needs your accounts or devices.
   held-out batch). Everything it proposes goes through the review screen, so a
   miss means adding it yourself, never a wrong change. Your own samples (R41)
   are how this improves.
-- **R44:** something done between midnight and 4 AM can be counted a day late
-  in a few places (a project's quiet days, an area's last review, Waiting On's
-  day count, Insights' per-day figures). Never wrong by more than a day, and
-  never a wrong action.
 - **Big jobs need memory.** At ten years, an export peaks at about 730 MB and a
   restore at about 1 GB ([performance.md](performance.md)); give the Railway
   service room for that as the years add up. At one year it's a fraction of it.
@@ -172,12 +168,11 @@ the real service yet**, because each needs your accounts or devices.
 
 Kept apart from the blockers, in the order they're likely to matter:
 
-1. Finish R44: pass the day's rollover to the remaining day counts.
-2. Improve capture rules from your own samples, then a fresh held-out batch.
-3. Tune suggestion thresholds from the feedback you give (R42).
-4. A screen-reader pass, and fixes from it.
-5. A daily notification cap with a digest (R16), if volume ever becomes noise.
-6. Google write access (R36) stays out of scope unless you decide otherwise.
+1. Improve capture rules from your own samples, then a fresh held-out batch.
+2. Tune suggestion thresholds from the feedback you give (R42).
+3. A screen-reader pass, and fixes from it.
+4. A daily notification cap with a digest (R16), if volume ever becomes noise.
+5. Google write access (R36) stays out of scope unless you decide otherwise.
 
 ## Deploying, backing up and recovering
 
@@ -195,5 +190,5 @@ Kept apart from the blockers, in the order they're likely to matter:
 
 Everything moved, refined or left open across the phases is in
 [plan.md](plan.md) §4. Open now: R1, R15, R17, R18, R29, R34, R38, R40 (all
-need your accounts or devices), R41 (stays open for real use), R44. Decided
+need your accounts or devices), R41 (stays open for real use). R44 was fixed after this report (12/2). Decided
 not now: R16, R36, R39, R42.

@@ -12,7 +12,7 @@ import { api } from '../api';
 import { useDay } from '../store/react';
 import { useNotifications } from '../notify';
 import { Button, Empty, ErrorState, Loading, PageHead, Panel, useToast } from '../components/ui';
-import { dayLabel } from '../format';
+import { dayLabel, dayOfInstant } from '../format';
 
 const STATE: Record<DeliveryView['state'], string> = {
   pending: 'waiting to send', sending: 'sending', sent: 'delivered to the service', failed: 'failed', gone: 'not sent (device unsubscribed)', held: 'held for quiet hours', skipped: 'not sent (too late)',
@@ -40,7 +40,8 @@ export function NotificationsPage() {
   const { notifications, upcoming, failing } = q.data;
   const when = (iso: string) => {
     const d = new Date(iso);
-    const date = d.toLocaleDateString('en-CA', { timeZone: day.tz });
+    // by your day, like notes: something sent at 12:30 AM is "Today 12:30 AM" until the rollover, not "Tomorrow"
+    const date = dayOfInstant(d, day);
     return `${dayLabel(date, day.today)} ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: day.tz })}`;
   };
   return (

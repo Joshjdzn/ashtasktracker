@@ -93,7 +93,7 @@ export function ProjectsPage() {
   const archived = projects.filter((p) => p.archivedAt || p.status === 'archived').length;
   const allTasks = useMemo(() => [...byProject.values()].flat(), [byProject]);
   const health = data.settings.projectHealth;
-  const flags = useMemo(() => new Map(live.map((p) => [String(p.id), projectFlags(p, allTasks, { today: day.today, zone: day.tz, selfId: day.selfId, health })])), [live, allTasks, day, health]);
+  const flags = useMemo(() => new Map(live.map((p) => [String(p.id), projectFlags(p, allTasks, { today: day.today, zone: day.tz, rollover: day.rollover, selfId: day.selfId, health })])), [live, allTasks, day, health]);
   const attention = live.filter((p) => flags.get(String(p.id))!.length);
   const groups = [
     ...areas.map((a) => ({ key: String(a.id), name: a.name, color: a.color, list: live.filter((p) => p.areaId != null && sameRef(data, p.areaId, a.id)) })),
@@ -272,7 +272,7 @@ export function ProjectPage() {
   const notes = useMemo(() => (p ? noteList(data).filter((n) => n.projectId != null && sameRef(data, n.projectId, p.id)) : []), [p, data]);
   if (!p || p.deletedAt) return <Empty icon={<Folder aria-hidden />} title="That project isn’t here" action={<Link className="btn" to="/projects">All projects</Link>}>It may have been deleted.</Empty>;
   const area = p.areaId != null ? find(data, data.areas, p.areaId) : undefined;
-  const flags = projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId, health: data.settings.projectHealth });
+  const flags = projectFlags(p, all, { today: day.today, zone: day.tz, rollover: day.rollover, selfId: day.selfId, health: data.settings.projectHealth });
   const next = nextActions(p, all, day.today, day.selfId);
   const loose = (bySection.get('') ?? []);
   const archived = !!p.archivedAt;

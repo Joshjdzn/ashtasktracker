@@ -18,7 +18,7 @@ import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
 import { areaList, fieldList, peopleList, templateList } from '../store/select';
 import { uuid } from '../store/store';
-import { dayInline, minutesLabel } from '../format';
+import { dayInline, dayOfInstant, minutesLabel } from '../format';
 import { Button, Empty, Field, PageHead } from '../components/ui';
 
 const toRef = (s: string): Ref => (/^\d+$/.test(s) ? Number(s) : (s as Ref));
@@ -54,7 +54,7 @@ export function TemplatesPage() {
                 <b>{t.name}</b>
                 <span className="muted small">{plural(t.payload.items.length, 'step')}{t.payload.sections.length ? ` in ${plural(t.payload.sections.length, 'section')}` : ''}{t.payload.deadline ? `, deadline ${describeRel(t.payload.deadline)}` : ''}</span>
                 {t.description && <span className="small">{t.description}</span>}
-                <span className="dim small">{t.lastUsedAt ? `Last used ${dayInline(t.lastUsedAt.slice(0, 10), day.today)}` : 'Not used yet'} · version {t.version}</span>
+                <span className="dim small">{t.lastUsedAt ? `Last used ${dayInline(dayOfInstant(t.lastUsedAt, day), day.today)}` : 'Not used yet'} · version {t.version}</span>
               </Link>
               <div className="tc-tools">
                 <Link className="btn sm primary" to={`/templates/${String(t.id)}/use`}>Make a project</Link>

@@ -27,8 +27,8 @@ export function WaitingPage() {
   const m = useMemo(() => waitingModel(liveTasks(data), day.selfId, day.today), [data, day.selfId, day.today]);
   const total = m.due.length + m.delegated.length + m.owed.length + m.followup.length + m.things.length;
   const all = [...m.due, ...m.delegated, ...m.owed, ...m.followup, ...m.things];
-  const late = all.filter((t) => waitSignals(t, day.today, day.tz).overdue).length;
-  const long = all.filter((t) => { const s = waitSignals(t, day.today, day.tz); return s.long && !s.overdue; }).length;
+  const late = all.filter((t) => waitSignals(t, day.today, day.tz, day.rollover).overdue).length;
+  const long = all.filter((t) => { const s = waitSignals(t, day.today, day.tz, day.rollover); return s.long && !s.overdue; }).length;
   return (
     <>
       <PageHead title="Waiting On" sub="What others have to do or give back, and conversations to come back to." />
@@ -65,7 +65,7 @@ function WaitingRow({ t }: { t: Task }) {
   const others = t.people.filter((p) => !sameRef(data, p.personId, day.selfId));
   const who = others.map((p) => find(data, data.people, p.personId)).filter((p) => !!p);
   const bucket = bucketOf(t, null, day.selfId);
-  const sig = waitSignals(t, day.today, day.tz);
+  const sig = waitSignals(t, day.today, day.tz, day.rollover);
   const days = sig.days;
   const due = sig.followUp;
   return (

@@ -8,11 +8,11 @@
 
 import { csvCell } from '../csv';
 import { addDays, daysBetween, weekStartOf } from '../time/civil';
-import { civilOf } from '../time/zone';
 import type { Area, Project, Routine, Task } from '../tasks/model';
 import { TERMINAL } from '../tasks/model';
 import { projectFlags } from '../tasks/projects';
 import type { ProjectHealth, Ref } from '../tasks/model';
+import { logicalDate } from '../time/logicalday';
 
 export interface TimeEntry { taskId: Ref; startedAt: string; endedAt: string }
 
@@ -20,6 +20,8 @@ export interface InsightsInput {
   /** the weeks covered: from the start of the week `weeks` back to today */
   today: string;
   zone: string;
+  /** your day's rollover: what you did before it counts toward the day before */
+  rollover: string;
   weekStart: number;
   weeks: number;
   selfId: Ref | null;
@@ -46,7 +48,7 @@ export function insights(x: InsightsInput): Section[] {
   const day = (iso: string | null) => {
     if (!iso) return null;
     let d = days.get(iso);
-    if (d === undefined) { d = civilOf(new Date(iso), x.zone).date; days.set(iso, d); }
+    if (d === undefined) { d = logicalDate(new Date(iso), x.zone, x.rollover); days.set(iso, d); }
     return d;
   };
   const first = addDays(weekStartOf(x.today, x.weekStart), -7 * (x.weeks - 1));
@@ -199,7 +201,7 @@ export function insights(x: InsightsInput): Section[] {
   // 9. projects finished and stalled
   {
     const finished = x.projects.filter((p) => !p.deletedAt && p.completedAt && weekOf(day(p.completedAt)));
-    const stalled = x.projects.flatMap((p) => { const f = projectFlags(p, x.tasks, { today: x.today, zone: x.zone, selfId: x.selfId, health: x.health }).find((q) => q.rule === 'stalled'); return f ? [{ p, days: f.days ?? 0 }] : []; });
+    const stalled = x.projects.flatMap((p) => { const f = projectFlags(p, x.tasks, { today: x.today, zone: x.zone, rollover: x.rollover, selfId: x.selfId, health: x.health }).find((q) => q.rule === 'stalled'); return f ? [{ p, days: f.days ?? 0 }] : []; });
     const rows = [...finished.map((p) => [p.name, 'Finished', day(p.completedAt)!]), ...stalled.map(({ p, days }) => [p.name, 'Stalled', `quiet ${days} days`])];
     sections.push({ id: 'projects', title: 'Projects',
       how: 'Projects finished in these weeks, and active ones that have gone quiet (nothing done or changed for longer than your stall setting in Settings → Projects).',

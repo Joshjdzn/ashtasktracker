@@ -16,7 +16,7 @@ import { childCounts, taskById } from '../store/select';
 import { type CustomField, formatValue } from '../../../shared/fields';
 import { valueOf } from '../../../shared/tasks/filter';
 import { useData } from '../store/react';
-import { dayInline, dayLabel, minutesLabel, timeLabel, whenInline, whenLabel } from '../format';
+import { dayInline, dayLabel, dayOfInstant, minutesLabel, timeLabel, whenInline, whenLabel } from '../format';
 import { quickDates } from './DatePanel';
 import { Menu, Popover, usePopover } from './Popover';
 import { useSelection, visibleRows } from './Selection';
@@ -154,7 +154,9 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
     if (task.followUpDate) chips.push(<span key="fu" className={`mchip ${task.followUpDate <= day.today ? 'salmon' : 'cyan'}`}><CalendarClock aria-hidden />Follow up {dayInline(task.followUpDate, day.today)}</span>);
     if (task.expectedBy) chips.push(<span key="ex" className={`mchip ${task.expectedBy < day.today ? 'red' : ''}`}><Hourglass aria-hidden />Expected {dayInline(task.expectedBy, day.today)}</span>);
   } else if (task.completedAt && task.status === 'done') {
-    chips.push(<span key="dn" className="mchip mint"><Check aria-hidden />Done {dayInline(task.completedAt.slice(0, 10) <= day.today ? task.completedAt.slice(0, 10) : day.today, day.today)}</span>);
+    // the day you did it, by your day (not the UTC date of the instant)
+    const doneOn = dayOfInstant(task.completedAt, day);
+    chips.push(<span key="dn" className="mchip mint"><Check aria-hidden />Done {dayInline(doneOn <= day.today ? doneOn : day.today, day.today)}</span>);
   } else if (task.status === 'canceled') chips.push(<span key="cn" className="mchip"><Ban aria-hidden />Canceled</span>);
   if (!opts.hideProject && project) chips.push(<span key="pj" className="mchip plain"><Folder aria-hidden />{project.name}{section ? ` › ${section.name}` : ''}</span>);
   else if (!opts.hideProject && area) chips.push(<span key="ar" className="mchip plain"><i className="dot" style={{ background: area.color }} aria-hidden />{area.name}</span>);

@@ -66,13 +66,13 @@ export function weeklyReview(d: { tasks: Task[]; projects: Project[]; areas: Are
 
   const projects: ProjectWeek[] = d.projects
     .filter((p) => !p.deletedAt && !p.archivedAt && (p.status === 'active' || p.status === 'planning'))
-    .map((p) => ({ project: p, progress: progressOf(tasksOf(p, tasks)), flags: projectFlags(p, tasks, { today: c.today, zone: c.zone, selfId: c.selfId, health: c.health }), next: nextActions(p, tasks, c.today, c.selfId, 2) }))
+    .map((p) => ({ project: p, progress: progressOf(tasksOf(p, tasks)), flags: projectFlags(p, tasks, { today: c.today, zone: c.zone, rollover: c.rollover, selfId: c.selfId, health: c.health }), next: nextActions(p, tasks, c.today, c.selfId, 2) }))
     .sort((a, b) => b.flags.length - a.flags.length);
 
   const waitingDue: Task[] = [], long: Task[] = [], late: Task[] = [];
   const wm = waitingModel(tasks, c.selfId, c.today);
   for (const t of [...wm.due, ...wm.delegated, ...wm.owed, ...wm.followup, ...wm.things]) {
-    const w = waitSignals(t, c.today, c.zone);
+    const w = waitSignals(t, c.today, c.zone, c.rollover);
     if (w.followUp) waitingDue.push(t);
     else if (w.overdue) late.push(t);
     else if (w.long) long.push(t);
@@ -98,7 +98,7 @@ export function weeklyReview(d: { tasks: Task[]; projects: Project[]; areas: Are
     });
   }
 
-  const areas = d.areas.filter((a) => areaReviewDue(a, c.today, c.zone).due);
+  const areas = d.areas.filter((a) => areaReviewDue(a, c.today, c.zone, c.rollover).due);
   return {
     period: weekStart, from, next, done, finishedProjects, inbox: tasks.filter((t) => live(t) && t.status === 'inbox'), overdue, carried, deadlines, projects,
     waiting: { due: waitingDue, long, late }, promises, routines, areas,

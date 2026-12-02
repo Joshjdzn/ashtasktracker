@@ -32,7 +32,7 @@ const W2 = mkTask({ title: 'Deposit back', status: 'waiting', people: [{ personI
 const Qt = mkTask({ title: 'Choose fabric', projectId: Q.id, createdAt: '2026-10-01T12:00:00Z', updatedAt: '2026-10-01T12:00:00Z' });
 
 const sections = insights({
-  today: '2026-12-02', zone: NY, weekStart: 1, weeks: 2, selfId: me.id, health: null,
+  today: '2026-12-02', zone: NY, rollover: '04:00', weekStart: 1, weeks: 2, selfId: me.id, health: null,
   tasks: [A, B, C, D, E, F, G, H, W1, W2, Qt, occ('2026-11-24', 'done'), occ('2026-11-25', 'done', true), occ('2026-11-26', 'missed'), occ('2026-11-27', 'skipped')],
   timeEntries: [{ taskId: A.id, startedAt: '2026-11-24T15:00:00Z', endedAt: '2026-11-24T16:30:00Z' }, { taskId: B.id, startedAt: '2026-11-30T15:00:00Z', endedAt: '2026-11-30T15:30:00Z' }],
   projects: [P, Q], areas: [home], routines: [R],

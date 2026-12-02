@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 19,
+    date: '2026-12-02',
+    title: 'Late nights count toward the day you were finishing, everywhere',
+    body:
+      'Your day runs from its rollover (4 AM unless you changed it) to the next, and now everything that looks back at what you did agrees with Today: something finished, handed off, reviewed or touched after midnight belongs to the day you were finishing. That covers how long a project has been quiet, when an area’s next review is due, how long you’ve been waiting on someone, Insights’ weeks, the weekly summary, the “Done” date on a task, a template’s last use, Recently done, and the times in your notifications (a 12:30 AM one says Today, not Tomorrow). Appointments, routine windows and the dates you set keep their calendar dates.',
+  },
+  {
     id: 18,
     date: '2026-12-02',
     title: 'Easier to tap, and to use with a screen reader',

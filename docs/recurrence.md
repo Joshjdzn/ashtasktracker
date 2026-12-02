@@ -196,6 +196,13 @@ window runs to 04:00, so ticking *Evening messages* at 00:30 is on time. **End
 of day** (product.md §12) can turn the day over early, with Undo. Deadlines
 stay calendar times (23:59:59 local): "by Friday" means Friday.
 
+Anything **recorded** and then compared with today is dated the same way
+(R44): when something was finished, handed off, reviewed or last touched, and
+when a notification was sent. So a project's quiet days, an area's next
+review, *Waiting N days*, Insights' weeks and the weekly summary all agree
+with Today. What's **on the calendar** keeps its calendar date: appointments,
+routine windows, scheduled and due dates (ARCHITECTURE D95).
+
 ## 9. Measures and goals
 
 **Measured occurrences** (any mode). `progress_amount` is the sum of

@@ -11,7 +11,6 @@ import { TERMINAL, type Area, type Project, type Ref, type Task } from '../../..
 import { areaReviewDue, projectFlags } from '../../../shared/tasks/projects';
 import { bucketOf } from '../../../shared/tasks/commitments';
 import { addDays } from '../../../shared/time/civil';
-import { civilOf } from '../../../shared/time/zone';
 import { useActions } from '../store/actions';
 import { canon, find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
@@ -73,8 +72,8 @@ export function AreasPage() {
         <div className="project-grid">
           {areas.filter((a) => !a.archivedAt).map((a) => {
             const c = areaContents(data, a);
-            const review = areaReviewDue(a, day.today, day.tz);
-            const flagged = c.projects.filter((p) => projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId, health: data.settings.projectHealth }).length).length;
+            const review = areaReviewDue(a, day.today, day.tz, day.rollover);
+            const flagged = c.projects.filter((p) => projectFlags(p, all, { today: day.today, zone: day.tz, rollover: day.rollover, selfId: day.selfId, health: data.settings.projectHealth }).length).length;
             return (
               <Link key={String(a.id)} to={`/areas/${String(a.id)}`} className="project-card">
                 <div className="pc-top"><i className="dot lg" style={{ background: a.color }} aria-hidden /><b>{a.name}</b>{review.due && <span className="mchip yellow"><CalendarCheck aria-hidden />Review due</span>}</div>
@@ -108,8 +107,8 @@ export function AreaPage() {
   const routines = routineList(data).filter((r) => r.areaId != null && sameRef(data, r.areaId, a.id) && r.status === 'active');
   const since = addDays(day.today, -14);
   const done = tasks.filter((t) => t.status === 'done' && t.completedAt && dayOfInstant(t.completedAt, day) >= since).sort((x, y) => y.completedAt!.localeCompare(x.completedAt!));
-  const flags = new Map(projects.map((p) => [String(p.id), projectFlags(p, all, { today: day.today, zone: day.tz, selfId: day.selfId, health: data.settings.projectHealth })]));
-  const review = areaReviewDue(a, day.today, day.tz);
+  const flags = new Map(projects.map((p) => [String(p.id), projectFlags(p, all, { today: day.today, zone: day.tz, rollover: day.rollover, selfId: day.selfId, health: data.settings.projectHealth })]));
+  const review = areaReviewDue(a, day.today, day.tz, day.rollover);
   return (
     <>
       <PageHead crumbs={<Link to="/areas">Areas</Link>} title={<span className="row-flex"><i className="dot lg" style={{ background: a.color }} aria-hidden /><NameEdit value={a.name} onSave={(name) => act.area.update(a, { name })} label="Area name" /></span>}
@@ -159,7 +158,7 @@ function AreaReview({ a, due, nextOn, projects, flags, open, waiting }: {
   const day = useDay();
   const look = projects.filter((p) => flags.get(String(p.id))!.length);
   const overdue = open.filter((t) => t.deadlineDate && t.deadlineDate < day.today);
-  const untouched = open.filter((t) => !t.scheduledDate && !t.deadlineDate && civilOf(new Date(t.updatedAt), day.tz).date <= addDays(day.today, -UNTOUCHED_DAYS));
+  const untouched = open.filter((t) => !t.scheduledDate && !t.deadlineDate && dayOfInstant(t.updatedAt, day) <= addDays(day.today, -UNTOUCHED_DAYS));
   return (
     <section className={`panel ${due ? 'review-due' : ''}`} aria-label="Review">
       <div className="group-head"><CalendarCheck aria-hidden /><h2>{due ? 'Time for a review' : 'Review'}</h2>

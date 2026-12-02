@@ -110,7 +110,7 @@ export function answer(w: World, question: string, states: Map<string, Suggestio
       const items: AnswerItem[] = [];
       const risks = projectRisks(w);
       for (const p of w.projects) {
-        const flags = projectFlags(p, w.tasks, { today, zone: w.day.tz, selfId: w.day.selfId, health: w.health }).filter((f) => f.rule !== 'no_next');
+        const flags = projectFlags(p, w.tasks, { today, zone: w.day.tz, rollover: w.day.rollover, selfId: w.day.selfId, health: w.health }).filter((f) => f.rule !== 'no_next');
         const risk = risks.find((r) => w.key(r.project.id) === w.key(p.id));
         if (!flags.length && !risk) continue;
         const why = [...flags.map((f) => f.rule === 'overdue' ? `past its deadline (${dayWord(f.date!, today)})` : f.rule === 'milestone' ? `milestone ${quoted(f.title ?? '', 30)} is late`

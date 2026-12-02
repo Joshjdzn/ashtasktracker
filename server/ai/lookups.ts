@@ -16,6 +16,7 @@ import { projectFlags } from '../../shared/tasks/projects';
 import { eventStart } from '../../shared/intel/focus';
 import { addDays, daysBetween, isRealDate } from '../../shared/time/civil';
 import { civilOf } from '../../shared/time/zone';
+import { logicalDate } from '../../shared/time/logicalday';
 import { remainingMin } from '../../shared/intel/world';
 import type { AiLookup } from './provider';
 
@@ -34,7 +35,7 @@ export function lookups(w: World, states: Map<string, SuggestionState>): { list:
       id: id(t.id), title: t.title.slice(0, 200), status: t.status, due: t.deadlineDate, dueTime: t.deadlineTime, planned: t.scheduledDate, plannedTime: t.scheduledTime,
       overdue: d.overdue, priority: t.priority, must: d.necessity === 'must', project: w.project(t.projectId)?.name ?? null, area: w.area(t.areaId)?.name ?? null,
       people: t.people.filter((p) => w.day.selfId == null || w.key(p.personId) !== w.key(w.day.selfId)).map((p) => ({ name: w.person(p.personId)?.name ?? 'someone', role: p.role })),
-      expected: t.expectedBy, followUp: t.followUpDate, estimateMin: t.estimateMin, leftMin: remainingMin(w, t), completed: t.completedAt ? civilOf(new Date(t.completedAt), w.day.tz).date : null,
+      expected: t.expectedBy, followUp: t.followUpDate, estimateMin: t.estimateMin, leftMin: remainingMin(w, t), completed: t.completedAt ? logicalDate(new Date(t.completedAt), w.day.tz, w.day.rollover) : null,
     };
   };
   const list: AiLookup[] = [
@@ -88,7 +89,7 @@ export function lookups(w: World, states: Map<string, SuggestionState>): { list:
         seen.projects.add(id(p.id));
         const mine = w.tasks.filter((t) => t.projectId != null && w.key(t.projectId) === w.key(p.id) && !t.deletedAt);
         return { id: id(p.id), name: p.name, status: p.status, deadline: p.deadlineDate, open: mine.filter((t) => !t.completedAt).length, done: mine.filter((t) => t.status === 'done').length,
-          needs: projectFlags(p, w.tasks, { today: w.day.today, zone: w.day.tz, selfId: w.day.selfId, health: w.health }).map((f) => f.rule) };
+          needs: projectFlags(p, w.tasks, { today: w.day.today, zone: w.day.tz, rollover: w.day.rollover, selfId: w.day.selfId, health: w.health }).map((f) => f.rule) };
       }),
     },
     {

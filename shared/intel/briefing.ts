@@ -17,6 +17,7 @@ import type { SuggestionState } from './kinds';
 import { deadlineRisks, projectRisks, type CapacityRisk, type ProjectRisk } from './schedule';
 import { clockWord, dayWord, mins, plural, quoted } from './words';
 import type { World } from './world';
+import { logicalDate } from '../time/logicalday';
 
 export const BRIEF_MAX = 3;
 
@@ -103,7 +104,7 @@ export interface WeeklySummary {
 /** The week behind and the week ahead, from your own records. */
 export function weeklySummary(w: World, states: Map<string, SuggestionState>): WeeklySummary {
   const today = w.day.today, from = addDays(today, -7), to = addDays(today, 7);
-  const inWeek = (iso: string | null) => !!iso && civilOf(new Date(iso), w.day.tz).date >= from && civilOf(new Date(iso), w.day.tz).date <= today;
+  const inWeek = (iso: string | null) => { if (!iso) return false; const d = logicalDate(new Date(iso), w.day.tz, w.day.rollover); return d >= from && d <= today; };
   const done = w.tasks.filter((t) => t.kind !== 'occurrence' && t.status === 'done' && inWeek(t.completedAt));
   const kept = done.filter((t) => w.derived(t).commitment || t.people.some((p) => p.role === 'promised_to' || p.role === 'requester')).length;
   const occ = w.tasks.filter((t) => t.kind === 'occurrence' && t.scheduledDate && t.scheduledDate >= from && t.scheduledDate < today);
@@ -112,7 +113,7 @@ export function weeklySummary(w: World, states: Map<string, SuggestionState>): W
   const dueNext = w.open.filter((t) => t.deadlineDate && t.deadlineDate >= today && t.deadlineDate <= to).sort((a, b) => a.deadlineDate!.localeCompare(b.deadlineDate!));
   const projects: WeeklySummary['projects'] = [];
   for (const p of w.projects) {
-    const f = projectFlags(p, w.tasks, { today, zone: w.day.tz, selfId: w.day.selfId, health: w.health })[0];
+    const f = projectFlags(p, w.tasks, { today, zone: w.day.tz, rollover: w.day.rollover, selfId: w.day.selfId, health: w.health })[0];
     if (!f) continue;
     const why = f.rule === 'overdue' ? `past its deadline (${dayWord(f.date!, today)})` : f.rule === 'milestone' ? `milestone ${quoted(f.title ?? '', 32)} is late`
       : f.rule === 'at_risk' ? `${f.open} of ${f.total} tasks open, due ${dayWord(f.date!, today)}` : f.rule === 'stalled' ? `quiet for ${plural(f.days ?? 0, 'day')}` : 'no next step';

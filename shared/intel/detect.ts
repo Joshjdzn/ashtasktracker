@@ -96,7 +96,7 @@ export function detect(w: World): Suggestion[] {
     }
     // waiting on someone
     if (d.waiting || d.delegated) {
-      const s = waitSignals(t, today, w.day.tz);
+      const s = waitSignals(t, today, w.day.tz, w.day.rollover);
       const who = personFor(w, t, ['waiting_on', 'responsible']);
       const since = logicalDate(new Date(t.waitingSince ?? t.createdAt), w.day.tz, w.day.rollover);
       if (!t.followUpDate && (s.overdue || s.long)) {
@@ -126,7 +126,7 @@ export function detect(w: World): Suggestion[] {
 
   // ── projects ──
   for (const p of w.projects) {
-    const flags = projectFlags(p, w.tasks, { today, zone: w.day.tz, selfId: w.day.selfId, health: w.health });
+    const flags = projectFlags(p, w.tasks, { today, zone: w.day.tz, rollover: w.day.rollover, selfId: w.day.selfId, health: w.health });
     const stalled = flags.find((f) => f.rule === 'stalled');
     if (stalled) {
       const last = logicalDate(new Date(lastActivity(p, w.tasks)), w.day.tz, w.day.rollover);
@@ -225,7 +225,7 @@ export function detect(w: World): Suggestion[] {
     if (!open.length) continue;
     const done = w.tasks.filter((t) => t.status === 'done' && t.completedAt && inArea(t) && logicalDate(new Date(t.completedAt), w.day.tz, w.day.rollover) >= addDays(today, -14));
     const oldest = open.map((t) => logicalDate(new Date(t.createdAt), w.day.tz, w.day.rollover)).sort()[0]!;
-    const review = areaReviewDue(a, today, w.day.tz);
+    const review = areaReviewDue(a, today, w.day.tz, w.day.rollover);
     if (done.length || daysBetween(oldest, today) < 14) continue;
     const late = open.filter((t) => w.derived(t).overdue || w.derived(t).carriedOver);
     add({

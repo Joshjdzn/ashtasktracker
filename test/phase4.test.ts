@@ -164,7 +164,7 @@ describe('the commitments ledger', () => {
     await run({ type: 'task.update', ref: photos.id, changes: { deadlineDate: '2026-12-05' }, base: {} });
     expect(ledger(await loadTasks(t.db, userId, 'deleted_at IS NULL'), self, '2026-12-01', mom.id).mine[0]!.state).toBe('outstanding');
     // something owed and overdue, waiting long, a follow-up due: each is pointed out
-    const sig = waitSignals({ ...(await fresh(slides.id)), expectedBy: '2026-11-20', followUpDate: '2026-12-01', waitingSince: '2026-11-10T15:00:00Z' }, '2026-12-01', 'America/New_York');
+    const sig = waitSignals({ ...(await fresh(slides.id)), expectedBy: '2026-11-20', followUpDate: '2026-12-01', waitingSince: '2026-11-10T15:00:00Z' }, '2026-12-01', 'America/New_York', '04:00');
     expect(sig).toEqual({ overdue: true, followUp: true, long: true, days: 21 });
     expect(report.firstDueDate).toBe('2026-11-28');
   });
@@ -256,7 +256,7 @@ const mk = (p: Partial<Task> & { title: string }): Task => ({
   ...NOT_AN_OCCURRENCE, kind: 'task', ...p,
 });
 const proj = (p: Partial<Project> = {}): Project => ({ id: 1, key: null, name: 'Move into the apartment', areaId: null, status: 'active', outcome: '', startDate: null, deadlineDate: null, rank: 'm', sections: [], completedAt: null, archivedAt: null, health: null, fieldIds: [], templateId: null, templateVersion: null, attachments: [], deletedAt: null, updatedAt: '2026-11-28T12:00:00Z', ...p });
-const ctx = { today: '2026-12-01', zone: 'America/New_York', selfId: 100 };
+const ctx = { today: '2026-12-01', zone: 'America/New_York', rollover: '04:00', selfId: 100 };
 
 describe('projects', () => {
   it('progress is counts and milestones; effort only when estimates cover the work', () => {
@@ -329,11 +329,11 @@ describe('areas', () => {
     const [made] = await run({ type: 'area.create', key: randomUUID(), fields: { name: 'Home', reviewEveryDays: 30, standard: 'Clean, repaired, bills paid.' } });
     const a = made!.areas![0]!;
     expect(a).toMatchObject({ reviewEveryDays: 30, standard: 'Clean, repaired, bills paid.', lastReviewedAt: null });
-    expect(areaReviewDue(a, '2026-12-01', 'America/New_York')).toEqual({ due: true, nextOn: '2026-12-01' });
+    expect(areaReviewDue(a, '2026-12-01', 'America/New_York', '04:00')).toEqual({ due: true, nextOn: '2026-12-01' });
     const [rev] = await run({ type: 'area.reviewed', ref: a.id });
     const reviewed: Area = rev!.areas![0]!;
-    expect(areaReviewDue(reviewed, '2026-12-01', 'America/New_York')).toEqual({ due: false, nextOn: '2026-12-31' });
-    expect(areaReviewDue(reviewed, '2026-12-31', 'America/New_York').due).toBe(true);
+    expect(areaReviewDue(reviewed, '2026-12-01', 'America/New_York', '04:00')).toEqual({ due: false, nextOn: '2026-12-31' });
+    expect(areaReviewDue(reviewed, '2026-12-31', 'America/New_York', '04:00').due).toBe(true);
     await undo(rev!);
     expect((await t.db.one<{ at: string | null }>(`SELECT last_reviewed_at AS at FROM areas WHERE id = $1`, [a.id]))!.at).toBeNull();
   });

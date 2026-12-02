@@ -734,7 +734,7 @@ describe('contact details, thresholds and board views', () => {
 
   it('health: your thresholds, a project’s own, and a rule switched off (pure)', () => {
     const quiet = mk({ title: 'Sand the floor', updatedAt: '2026-11-20T12:00:00Z', createdAt: '2026-11-20T12:00:00Z' });
-    const c = { today: '2026-12-01', zone: 'America/New_York', selfId: 100 };
+    const c = { today: '2026-12-01', zone: 'America/New_York', rollover: '04:00', selfId: 100 };
     const p0 = proj({ updatedAt: '2026-11-20T12:00:00Z' });
     expect(healthOf(p0, null)).toEqual({ ...DEFAULT_HEALTH, off: [] });
     expect(projectFlags(p0, [quiet], c).map((f) => f.rule)).toEqual([]); // 11 quiet days: fine at 14

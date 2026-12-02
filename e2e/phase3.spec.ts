@@ -155,10 +155,12 @@ test('notifications: the bell, the history with each channel’s outcome, settin
   await page.goto('/notifications');
   await expect(page.getByRole('region', { name: 'Sent' }).getByText('A test from Ash Tasks').first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Sent' })).toContainText('Discord:');
-  // the bell shows unread ones until you've looked
+  // the bell shows unread ones until you've looked (leave the history first: while it's open it marks new ones read)
+  await page.goto('/');
+  await expect(page.locator('main h1').first()).toBeVisible();
   const r = await page.request.post('/api/notify/test', { data: { channel: 'bell' }, headers: { 'x-ash-tasks': '1' } });
   expect(r.ok()).toBe(true);
-  await page.goto('/');
+  await page.reload();
   await expect(page.locator('.sidebar').getByRole('link', { name: /Notifications \(\d+ unread/ })).toBeVisible();
   await page.locator('.sidebar').getByRole('link', { name: /Notifications/ }).click();
   await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
