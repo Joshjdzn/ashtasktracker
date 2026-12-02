@@ -36,6 +36,7 @@ import { registerNotify } from './routes/notify';
 import { registerAi } from './routes/ai';
 import { registerInsights } from './routes/insights';
 import { registerExport } from './routes/export';
+import { registerPasskeys } from './routes/passkeys';
 import { anthropicProvider, type AiProvider } from './ai/provider';
 
 export interface AppCtx {
@@ -59,6 +60,8 @@ export const PUBLIC_ROUTES: Record<string, string> = {
   'GET /api/auth/status': 'the sign-in page asks which step to show',
   'POST /api/auth/login': 'signing in',
   'POST /api/auth/logout': 'signing out works even with an expired session',
+  'POST /api/auth/passkey/options': 'starting to sign in with a passkey (to confirm it’s you, it needs your session: server/routes/passkeys.ts); each challenge is stored, single-use and expires in minutes, and how many anyone can ask for is limited',
+  'POST /api/auth/passkey': 'signing in with a passkey: only a valid signature from a passkey you added, over a challenge this server issued, signs in (throttled like a password)',
   'GET /ics/:file': 'your private calendar feed, for other calendar apps; it answers only to the secret in its address (only its hash is kept), and shows nothing without it',
   'POST /hooks/google/calendar': 'Google pushes "a calendar changed" here; each push is checked against its channel’s secret token (server/calendar/sync.ts onPush), and only marks that calendar for the next sync',
 };
@@ -181,6 +184,7 @@ export async function buildApp(opts: { db: Db; config: Config; now?: () => Date;
   registerAi(app, ctx);
   registerInsights(app, ctx);
   registerExport(app, ctx);
+  registerPasskeys(app, ctx);
   registerNotify(app, ctx);
 
   // the built client (production); in development Vite serves it and proxies /api here

@@ -1,11 +1,14 @@
-// Sensitive actions (downloading or restoring a backup, creating an API token,
-// new recovery codes) need a code from the last ten minutes. withReauth runs an
-// action; if the server answers "reauth", it asks for a code, confirms it, and
-// runs the action again.
+// Sensitive actions (downloading or restoring a backup, exporting, creating an
+// API token, new recovery codes, passkeys, where reminders go) need a code from
+// the last ten minutes, or a passkey. withReauth runs an action; if the server
+// answers "reauth", it asks for a code or a passkey, confirms it, and runs the
+// action again.
 
 import { createContext, useCallback, useContext, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError } from './api';
+import { FingerprintPattern as Fingerprint } from 'lucide-react';
 import { Button, Dialog, Field, fieldProps, FormError, useFieldId } from './components/ui';
+import { confirmWithPasskey, passkeysHere } from './passkeys';
 
 type Run = <T>(action: () => Promise<T>) => Promise<T>;
 const Ctx = createContext<Run>((a) => a());
@@ -49,6 +52,19 @@ export function ReauthProvider({ children }: { children: ReactNode }) {
       setBusy(false);
     }
   };
+  const withPasskey = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await confirmWithPasskey();
+      setOpen(false);
+      pending.current?.resolve();
+    } catch (err) {
+      setError(err as ApiError);
+    } finally {
+      setBusy(false);
+    }
+  };
   const cancel = () => {
     setOpen(false);
     pending.current?.reject(new ApiError(403, 'Cancelled.', {}, 'cancelled'));
@@ -57,13 +73,14 @@ export function ReauthProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={run}>
       {children}
-      <Dialog open={open} onClose={cancel} title="Confirm it’s you" sub="Enter the code from your authenticator app (or a recovery code) to continue.">
+      <Dialog open={open} onClose={cancel} title="Confirm it’s you" sub="Enter the code from your authenticator app (or a recovery code), or use a passkey, to continue.">
         <form onSubmit={(e) => void submit(e)} className="stack s4">
           <Field label="Code" htmlFor={id} error={error?.fields.code}>
             <input className="input code" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={20} value={code}
               onChange={(e) => setCode(e.target.value)} {...fieldProps(id, error?.fields.code)} />
           </Field>
           {error && !error.fields.code && <FormError error={error} />}
+          {passkeysHere() && <Button type="button" variant="block" icon={<Fingerprint aria-hidden />} disabled={busy} onClick={() => void withPasskey()}>Use a passkey instead</Button>}
           <div className="dialog-foot">
             <Button variant="ghost" onClick={cancel}>Cancel</Button>
             <Button type="submit" variant="primary" busy={busy} disabled={!code}>Confirm</Button>

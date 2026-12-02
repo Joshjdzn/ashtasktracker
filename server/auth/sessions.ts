@@ -41,11 +41,14 @@ export interface UserRow {
   day_rollover: string; // 'HH:MM'
   trusted_days: number;
   disabled_at: string | null;
+  /** how many passkeys the account has */
+  passkeys: number;
 }
 
 export const USER_COLUMNS = `u.id, u.email, u.display_name, u.role, u.password_hash, u.totp_secret_sealed, u.totp_pending_sealed,
   u.totp_enabled_at, u.totp_last_step, u.recovery_codes, u.home_tz, u.current_tz, u.week_start,
-  to_char(u.day_rollover, 'HH24:MI') AS day_rollover, u.trusted_days, u.disabled_at`;
+  to_char(u.day_rollover, 'HH24:MI') AS day_rollover, u.trusted_days, u.disabled_at,
+  (SELECT count(*)::int FROM passkeys p WHERE p.user_id = u.id) AS passkeys`;
 
 export interface SessionRow {
   id: string;

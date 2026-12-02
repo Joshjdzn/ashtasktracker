@@ -788,6 +788,16 @@ free-form questions), exactly what's sent for each and to whom, and asks you to
 agree before turning it on; it shows your requests today and this month
 against the limits. Without a provider, it says so: everything else works.
 
+**Settings → Security and Devices (Phase 8).** Passkeys: add one on each
+device (named, with when it was last used), sign in with it alone or use it
+instead of the code, remove it with a fresh code; the password, authenticator
+app and recovery codes always remain. Devices lists sign-ins still waiting for
+a code ("password entered, no code yet": if that wasn't you, change your
+password), and *Sign out everywhere and turn off access* ends every other
+session, API token, the calendar address and the Discord webhook at once.
+API tokens can expire after 90 days or a year. Turning push on and setting
+Discord ask for a code first; signing a device out turns its push off.
+
 **Settings → Export your data (Phase 8, R30).** One button makes a .zip of
 everything that's yours, readable without Ash Tasks: notes in Markdown (open
 tasks by project, finished tasks by year, projects, people, routines, notes),
@@ -830,7 +840,7 @@ fields · What's new.
 | Performance | API p95 < 150 ms for Today, Overview and All Tasks at 20 k tasks / 80 k occurrences. Search p95 < 200 ms. |
 | Durability | Postgres is the source of truth. The device holds caches and the outbox only. Encrypted backups every 3 h (if changed) and an off-site copy nightly. Restore is tested in CI. |
 | Correctness | The recurrence engine is deterministic and DST-tested in nine zones. Every background job is idempotent. |
-| Security | Password plus TOTP; database sessions per device; CSRF protection; a strict CSP; sealed secrets; encrypted backups; rate limits. Every API route requires sign-in (tested). |
+| Security | Password plus TOTP, or a passkey; database sessions per device, a new token at the second factor; CSRF protection; a strict CSP; sealed secrets; encrypted backups; rate limits counted before each check. Every API route requires sign-in (tested). Reviewed by separate reviewers in Phase 8 (docs/security-review.md). |
 | Privacy | No trackers. Fonts are self-hosted. AI receives only the text you choose to process. |
 | Data isolation | Its own Railway service, database and secrets. Nothing shared with the other sites. |
 

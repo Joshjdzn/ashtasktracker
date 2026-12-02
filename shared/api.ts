@@ -21,6 +21,19 @@ export type AuthStage = 'signed_out' | 'needs_code' | 'needs_enrolment' | 'signe
 export interface AuthStatus {
   stage: AuthStage;
   email?: string;
+  /** at the code step: whether a passkey can be used instead */
+  passkeys?: boolean;
+}
+
+/** A passkey you've added (Settings → Security). */
+export interface PasskeyInfo {
+  id: number;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  /** kept in a password manager or account and synced across your devices (rather than on one device) */
+  synced: boolean;
+  backedUp: boolean;
 }
 
 export interface Me {
@@ -35,6 +48,8 @@ export interface Me {
   recoveryCodesLeft: number;
   /** how long a trusted device stays signed in after its last use */
   trustedDays: number;
+  /** how many passkeys you've added */
+  passkeys: number;
 }
 
 export interface Bootstrap {

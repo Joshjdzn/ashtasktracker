@@ -36,7 +36,7 @@ export function stageOf(req: FastifyRequest): AuthStatus {
   const a = req.auth;
   if (!a || a.kind !== 'session') return { stage: 'signed_out' };
   if (a.session.mfa_at) return { stage: 'signed_in', email: a.user.email };
-  return { stage: a.user.totp_enabled_at ? 'needs_code' : 'needs_enrolment', email: a.user.email };
+  return a.user.totp_enabled_at ? { stage: 'needs_code', email: a.user.email, passkeys: Number(a.user.passkeys ?? 0) > 0 } : { stage: 'needs_enrolment', email: a.user.email };
 }
 
 /** The session cookie's name: on HTTPS, __Host- keeps any other site or subdomain from setting it. */

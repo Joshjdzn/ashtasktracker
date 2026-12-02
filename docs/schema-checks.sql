@@ -161,3 +161,11 @@ SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE tabl
 -- history
 UPDATE tasks SET title = 'Call dentist re crown' WHERE id = tsk('Call dentist');
 SELECT CASE WHEN updated_at >= created_at THEN 'PASS  updated_at touched' ELSE 'FAIL' END FROM tasks WHERE title = 'Call dentist re crown';
+
+-- Phase 8: passkeys and their challenges
+INSERT INTO passkeys (user_id, credential_id, public_key, name) VALUES (usr('me@example.com'), repeat('a', 43), '\x01', 'Laptop');
+SELECT expect_fail('a credential belongs to one passkey', $q$INSERT INTO passkeys (user_id, credential_id, public_key, name) VALUES (usr('other@example.com'), repeat('a', 43), '\x02', 'Other')$q$);
+SELECT expect_fail('a passkey has a name', $q$INSERT INTO passkeys (user_id, credential_id, public_key, name) VALUES (usr('me@example.com'), repeat('b', 43), '\x01', '')$q$);
+SELECT expect_fail('a signing-in challenge is the only kind without an account and session', $q$INSERT INTO webauthn_challenges (challenge, purpose, expires_at) VALUES (repeat('c', 43), 'confirm', now())$q$);
+SELECT expect_fail('attempts are a password, a code or a passkey', $q$INSERT INTO login_attempts (ok, kind) VALUES (false, 'guess')$q$);
+SELECT 'PASS  passkeys and challenges';

@@ -64,8 +64,9 @@ CREATE TABLE sessions (
   mfa_at        timestamptz,                    -- when the second factor was passed
   user_agent    text NOT NULL DEFAULT '',
   ip            inet,
-  trusted       boolean NOT NULL DEFAULT false, -- "keep me signed in": a year from last use, else 12 hours
-  revoked_at    timestamptz
+  trusted       boolean NOT NULL DEFAULT false, -- "keep me signed in": your trusted days from last use, else 12 hours
+  revoked_at    timestamptz,
+  device_hash   text                             -- the browser's device cookie, hashed; known once a sign-in completes (Phase 8)
 );
 CREATE INDEX sessions_user ON sessions (user_id) WHERE revoked_at IS NULL;
 
@@ -74,7 +75,9 @@ CREATE TABLE login_attempts (
   at       timestamptz NOT NULL DEFAULT now(),
   ip       text NOT NULL DEFAULT '',
   account  text NOT NULL DEFAULT '',            -- the email tried, lower-cased
-  ok       boolean NOT NULL
+  ok       boolean NOT NULL,                     -- written false before the check, set true if it passes (Phase 8)
+  kind     text NOT NULL DEFAULT 'password' CHECK (kind IN ('password','code','passkey')),   -- counted apart (Phase 8)
+  device   text                                  -- a known device's hash: its own allowance (Phase 8)
 );
 CREATE INDEX login_attempts_recent ON login_attempts (at);
 
@@ -917,7 +920,35 @@ CREATE TABLE push_subscriptions (
   last_error       text,
   disabled_at      timestamptz,                  -- expired (404/410), revoked, or removed: never sent to again
   disabled_reason  text,
+  session_id       uuid REFERENCES sessions(id) ON DELETE SET NULL,   -- signing out or revoking it turns push off (Phase 8)
   UNIQUE (user_id, endpoint)
+);
+
+-- Phase 8: passkeys (R14). Credentials: never in a backup or an export.
+CREATE TABLE passkeys (
+  id             bigserial PRIMARY KEY,
+  user_id        bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  credential_id  text NOT NULL UNIQUE CHECK (length(credential_id) BETWEEN 16 AND 1400),
+  public_key     bytea NOT NULL,
+  counter        bigint NOT NULL DEFAULT 0 CHECK (counter >= 0),
+  transports     jsonb NOT NULL DEFAULT '[]',
+  device_type    text NOT NULL DEFAULT 'singleDevice' CHECK (device_type IN ('singleDevice', 'multiDevice')),
+  backed_up      boolean NOT NULL DEFAULT false,
+  aaguid         text,
+  name           text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  last_used_at   timestamptz
+);
+-- a challenge a passkey must sign: once, for minutes, for its purpose (and, except signing in, its account and session)
+CREATE TABLE webauthn_challenges (
+  challenge   text PRIMARY KEY CHECK (length(challenge) BETWEEN 32 AND 200),
+  purpose     text NOT NULL CHECK (purpose IN ('register', 'login', 'confirm')),
+  user_id     bigint REFERENCES users(id) ON DELETE CASCADE,
+  session_id  uuid REFERENCES sessions(id) ON DELETE CASCADE,
+  expires_at  timestamptz NOT NULL,
+  used_at     timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  CHECK (purpose = 'login' OR (user_id IS NOT NULL AND session_id IS NOT NULL))
 );
 
 CREATE TABLE deliveries (

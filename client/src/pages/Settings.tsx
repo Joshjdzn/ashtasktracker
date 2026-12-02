@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArchiveRestore, ArrowDown, FileArchive, ArrowUp, BellRing, CalendarDays, Clock3, FolderKanban, SlidersHorizontal, Copy, DatabaseBackup, Download, Eye, EyeOff, HardDrive, KeyRound, LaptopMinimal, LogOut, PanelsTopLeft, Pin, PinOff, RefreshCw, ShieldCheck, Smartphone, Sparkles, Trash2, Upload } from 'lucide-react';
-import { TOKEN_SCOPES, type ApiTokenInfo, type BackupStatus, type CleanupRunInfo, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
+import { TOKEN_SCOPES, type ApiTokenInfo, type PasskeyInfo, type BackupStatus, type CleanupRunInfo, type Me, type SessionInfo, type TokenScope, type UndoResult } from '../../../shared/api';
 import { api, ApiError, useSave } from '../api';
 import { NAV_META, useBoot } from '../components/Shell';
 import { DEFAULT_NAV, NAV_ITEMS, type NavPrefs } from '../../../shared/tasks/model';
@@ -15,6 +15,7 @@ import { useData, useStore, useSyncState } from '../store/react';
 import { Button, Dialog, Empty, ErrorState, Field, FormError, Loading, PageHead, Panel, fieldProps, useFieldId, useToast } from '../components/ui';
 import { ago, bytes, deviceName, stamp } from '../format';
 import { useReauth } from '../reauth';
+import { addPasskey, passkeysHere } from '../passkeys';
 import { canPromptInstall, isIos, isStandalone, onInstallChange, promptInstall } from '../install';
 import { downloadText } from './SignIn';
 import { NotifySettingsPage } from './NotifySettings';
@@ -30,7 +31,7 @@ const SECTIONS: { to: string; title: string; sub: string; icon: ReactNode }[] = 
   { to: 'notifications', title: 'Notifications', sub: 'Push, Discord, quiet hours, reminders, agenda and review', icon: <BellRing aria-hidden /> },
   { to: 'fields', title: 'Fields', sub: 'Your own details on tasks: an amount, a room, paid or not', icon: <SlidersHorizontal aria-hidden /> },
   { to: 'projects', title: 'Projects', sub: 'When a project needs attention', icon: <FolderKanban aria-hidden /> },
-  { to: 'security', title: 'Security', sub: 'Password, two-step sign-in, recovery codes', icon: <ShieldCheck aria-hidden /> },
+  { to: 'security', title: 'Security', sub: 'Password, two-step sign-in, passkeys, recovery codes', icon: <ShieldCheck aria-hidden /> },
   { to: 'devices', title: 'Devices', sub: 'Where you’re signed in, and for how long', icon: <LaptopMinimal aria-hidden /> },
   { to: 'this-device', title: 'This device', sub: 'Its copy of your tasks, storage, changes waiting', icon: <HardDrive aria-hidden /> },
   { to: 'tokens', title: 'API tokens', sub: 'For Shortcuts and other tools', icon: <KeyRound aria-hidden /> },
@@ -247,7 +248,7 @@ function SecuritySettings() {
 
   return (
     <>
-      <Panel title="Two-step sign-in" sub="Signing in needs your password and a code from your authenticator app.">
+      <Panel title="Two-step sign-in" sub="Signing in needs your password and a code from your authenticator app, or a passkey on its own.">
         <div className="kv">
           <span><span className="chip mint"><ShieldCheck aria-hidden />On</span> <span className="muted">{me.recoveryCodesLeft} recovery code{me.recoveryCodesLeft === 1 ? '' : 's'} left</span></span>
           <Button onClick={() => newCodes.mutate(undefined)} busy={newCodes.isPending}>New recovery codes</Button>
@@ -255,6 +256,7 @@ function SecuritySettings() {
         {me.recoveryCodesLeft <= 3 && <div className="note warn" style={{ marginTop: 12 }}>You’re running low on recovery codes. Make new ones and save them.</div>}
         {newCodes.error && newCodes.error.code !== 'cancelled' && <div style={{ marginTop: 12 }}><FormError error={newCodes.error} /></div>}
       </Panel>
+      <PasskeysPanel />
       <Panel title="Password">
         <form className="stack s4" onSubmit={(e: FormEvent) => { e.preventDefault(); change.mutate(pw); }}>
           <Field label="Current password" htmlFor={ids.cur} error={err.current}>
@@ -278,6 +280,71 @@ function SecuritySettings() {
         <ul className="codes">{codes?.map((c) => <li key={c}>{c}</li>)}</ul>
       </Dialog>
     </>
+  );
+}
+
+/** Passkeys (R14): sign in with your face, fingerprint or device PIN, or use one instead of a code. */
+function PasskeysPanel() {
+  const { me } = useBoot();
+  const toast = useToast();
+  const reauth = useReauth();
+  const q = useQuery({ queryKey: ['passkeys'], queryFn: () => api<{ passkeys: PasskeyInfo[] }>('/api/passkeys') });
+  const [name, setName] = useState('');
+  const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null);
+  const [removing, setRemoving] = useState<PasskeyInfo | null>(null);
+  const nameId = useFieldId('pkname'), renameId = useFieldId('pkrename');
+  const add = useSave(() => reauth(() => addPasskey(name.trim() || undefined)), {
+    onSuccess: () => { setName(''); toast({ kind: 'ok', message: 'Passkey added. You can sign in with it now.' }); },
+  });
+  const rename = useSave((x: { id: number; name: string }) => api<{ passkeys: PasskeyInfo[] }>(`/api/passkeys/${x.id}`, { method: 'PATCH', body: { name: x.name } }), { onSuccess: () => setRenaming(null) });
+  const remove = useSave((id: number) => reauth(() => api<{ passkeys: PasskeyInfo[] }>(`/api/passkeys/${id}`, { method: 'DELETE' })), {
+    onSuccess: () => { setRemoving(null); toast({ kind: 'ok', message: 'Passkey removed. It can’t sign in any more.' }); },
+  });
+  const here = passkeysHere();
+  return (
+    <Panel title="Passkeys" sub="Sign in with your face, fingerprint or device PIN instead of a password and code. Your password, authenticator app and recovery codes keep working.">
+      <div className="stack s4">
+        {q.isPending ? <Loading height={60} /> : q.error ? <ErrorState error={q.error} /> : q.data.passkeys.length ? (
+          <ul className="rows">
+            {q.data.passkeys.map((p) => (
+              <li key={p.id} className="item">
+                <div className="stack s2">
+                  <span className="title">{p.name}</span>
+                  <span className="meta">
+                    <span>{p.synced ? 'Synced across your devices' : 'On one device'}</span>
+                    <span>Added {stamp(p.createdAt, me.currentTz)}</span>
+                    <span>{p.lastUsedAt ? `Last used ${ago(p.lastUsedAt)}` : 'Not used yet'}</span>
+                  </span>
+                </div>
+                <div className="side">
+                  <Button variant="sm ghost" onClick={() => setRenaming({ id: p.id, name: p.name })}>Rename</Button>
+                  <Button variant="sm danger" icon={<Trash2 aria-hidden />} onClick={() => setRemoving(p)} aria-label={`Remove ${p.name}`}>Remove</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted small">No passkeys yet.</p>}
+        {here ? (
+          <form className="row-flex wrap" onSubmit={(e) => { e.preventDefault(); add.mutate(undefined); }}>
+            <Field label="Name (optional)" htmlFor={nameId} help="Like “MacBook” or “iPhone”. It helps you tell them apart.">
+              <input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} {...fieldProps(nameId)} />
+            </Field>
+            <Button type="submit" variant="primary" busy={add.isPending}>Add a passkey on this device</Button>
+          </form>
+        ) : <p className="muted small">This browser can’t make passkeys.</p>}
+        {add.error && add.error.code !== 'cancelled' && <FormError error={add.error} />}
+      </div>
+      <Dialog open={!!renaming} onClose={() => setRenaming(null)} title="Rename passkey"
+        footer={<><Button variant="ghost" onClick={() => setRenaming(null)}>Cancel</Button><Button variant="primary" busy={rename.isPending} onClick={() => renaming && rename.mutate(renaming)}>Save</Button></>}>
+        <Field label="Name" htmlFor={renameId} error={rename.error?.fields.name}>
+          <input className="input" value={renaming?.name ?? ''} maxLength={80} onChange={(e) => renaming && setRenaming({ ...renaming, name: e.target.value })} {...fieldProps(renameId, rename.error?.fields.name)} />
+        </Field>
+      </Dialog>
+      <Dialog open={!!removing} onClose={() => setRemoving(null)} title={`Remove “${removing?.name ?? ''}”?`} sub="It won’t be able to sign in any more. You can add it again later."
+        footer={<><Button variant="ghost" onClick={() => setRemoving(null)}>Cancel</Button><Button variant="danger" busy={remove.isPending} onClick={() => removing && remove.mutate(removing.id)}>Remove</Button></>}>
+        {remove.error && remove.error.code !== 'cancelled' && <FormError error={remove.error} />}
+      </Dialog>
+    </Panel>
   );
 }
 

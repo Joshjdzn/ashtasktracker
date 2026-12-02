@@ -1,12 +1,14 @@
-// Signing in: email and password, then a code from an authenticator app. The
-// first time, two-step verification is set up here (a QR code, one code to
-// confirm, then ten recovery codes to keep).
+// Signing in: email and password, then a code from an authenticator app (or a
+// passkey instead), or a passkey on its own. The first time, two-step
+// verification is set up here (a QR code, one code to confirm, then ten
+// recovery codes to keep).
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { Copy, Download, KeyRound, ShieldCheck } from 'lucide-react';
+import { Copy, Download, FingerprintPattern as Fingerprint, KeyRound, ShieldCheck } from 'lucide-react';
 import type { AuthStatus } from '../../../shared/api';
 import { api, ApiError } from '../api';
 import { Button, Field, FormError, fieldProps, useFieldId } from '../components/ui';
+import { confirmWithPasskey, passkeysHere, signInWithPasskey } from '../passkeys';
 
 export function SignIn({ status, onDone, waiting = 0 }: { status: AuthStatus; onDone: () => void; waiting?: number }) {
   return (
@@ -19,7 +21,7 @@ export function SignIn({ status, onDone, waiting = 0 }: { status: AuthStatus; on
           </p>
         )}
         {status.stage === 'signed_out' && <PasswordStep onDone={onDone} />}
-        {status.stage === 'needs_code' && <CodeStep email={status.email} onDone={onDone} />}
+        {status.stage === 'needs_code' && <CodeStep email={status.email} passkeys={!!status.passkeys} onDone={onDone} />}
         {status.stage === 'needs_enrolment' && <EnrolStep onDone={onDone} />}
       </div>
     </div>
@@ -33,6 +35,13 @@ function PasswordStep({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const emailId = useFieldId('email'), pwId = useFieldId('password');
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const withPasskey = async () => {
+    setKeyBusy(true);
+    setKeyError(null);
+    try { await signInWithPasskey(remember); onDone(); } catch (err) { setKeyError((err as Error).message); } finally { setKeyBusy(false); }
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -58,12 +67,26 @@ function PasswordStep({ onDone }: { onDone: () => void }) {
       <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Keep me signed in on this device</label>
       {error && !Object.keys(error.fields).length && <FormError error={error} />}
       <Button type="submit" variant="primary block" busy={busy}>Continue</Button>
+      {passkeysHere() && (
+        <>
+          <div className="or-line"><span>or</span></div>
+          <Button type="button" variant="block" icon={<Fingerprint aria-hidden />} busy={keyBusy} onClick={() => void withPasskey()}>Sign in with a passkey</Button>
+          {keyError && <p className="err" role="alert">{keyError}</p>}
+        </>
+      )}
     </form>
   );
 }
 
-function CodeStep({ email, onDone }: { email?: string; onDone: () => void }) {
+function CodeStep({ email, passkeys, onDone }: { email?: string; passkeys: boolean; onDone: () => void }) {
   const [code, setCode] = useState('');
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const withPasskey = async () => {
+    setKeyBusy(true);
+    setKeyError(null);
+    try { await confirmWithPasskey(); onDone(); } catch (err) { setKeyError((err as Error).message); } finally { setKeyBusy(false); }
+  };
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -90,6 +113,12 @@ function CodeStep({ email, onDone }: { email?: string; onDone: () => void }) {
       </Field>
       {error && !error.fields.code && <FormError error={error} />}
       <Button type="submit" variant="primary block" busy={busy} disabled={!code}>Sign in</Button>
+      {passkeys && passkeysHere() && (
+        <>
+          <Button type="button" variant="block" icon={<Fingerprint aria-hidden />} busy={keyBusy} onClick={() => void withPasskey()}>Use a passkey instead</Button>
+          {keyError && <p className="err" role="alert">{keyError}</p>}
+        </>
+      )}
       <div className="row-flex" style={{ justifyContent: 'space-between' }}>
         <button type="button" className="link" onClick={() => { setRecovery(!recovery); setCode(''); setError(null); }}>
           {recovery ? 'Use a code from the app' : 'Use a recovery code'}

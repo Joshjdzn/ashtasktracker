@@ -238,6 +238,8 @@ dialog.dialog::backdrop { background: var(--scrim); }
 .login-card .wordmark { padding: 0 0 26px; font-size: 30px; }
 .login-card h1 { font-size: 30px; font-weight: 800; letter-spacing: -0.045em; margin-bottom: 6px; }
 .login-card .sub { color: var(--text-2); margin-bottom: 24px; }
+.or-line { display: flex; align-items: center; gap: 12px; color: var(--text-3); font-size: 12.5px; }
+.or-line::before, .or-line::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .qr { background: #fff; border-radius: 18px; padding: 10px; width: 200px; height: 200px; margin: 0 auto; }
 .qr svg { width: 100%; height: 100%; display: block; }
 .codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font: 650 14px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }

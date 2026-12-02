@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 15,
+    date: '2026-12-02',
+    title: 'Passkeys, and a safer way in',
+    body:
+      'Settings → Security → Passkeys: add a passkey on each of your devices, name it, see when it was last used, and remove it when you need to. A passkey signs you in on its own (your face, fingerprint or device PIN), or stands in for the code from your authenticator app; your password, the app and recovery codes keep working. Signing in is harder to guess: wrong codes are counted on their own, so someone with your password can’t keep trying codes, and you get a notice if someone enters your password but not the code. A device you’ve signed in on before can’t be locked out by strangers guessing. Settings → Devices shows sign-ins still waiting for a code, and has Sign out everywhere and turn off access, which signs out every other device and turns off API tokens, the calendar address and Discord at once. Turning push on and setting Discord now ask for a code first, and signing out of a device turns its push off. API tokens can stop by themselves after 90 days or a year. If you sign out while offline, Ash Tasks finishes signing out when you’re back online, and a device that hasn’t been online for two weeks clears its copy of your tasks. Restoring a backup from a file now shows when it was made and what’s in it first. You’ll be asked to sign in once after this update.',
+  },
+  {
     id: 14,
     date: '2026-12-02',
     title: 'Export everything, in files you can open anywhere',

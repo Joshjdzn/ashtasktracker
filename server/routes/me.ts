@@ -26,7 +26,7 @@ export function toMe(u: UserRow): Me {
   return {
     id: u.id, email: u.email, displayName: u.display_name, homeTz: u.home_tz, currentTz: u.current_tz,
     dayRollover: u.day_rollover, weekStart: u.week_start, totpEnabled: !!u.totp_enabled_at,
-    recoveryCodesLeft: Array.isArray(u.recovery_codes) ? u.recovery_codes.length : 0, trustedDays: u.trusted_days,
+    recoveryCodesLeft: Array.isArray(u.recovery_codes) ? u.recovery_codes.length : 0, trustedDays: u.trusted_days, passkeys: Number(u.passkeys ?? 0),
   };
 }
 
