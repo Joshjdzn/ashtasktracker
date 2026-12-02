@@ -155,7 +155,7 @@ SELECT expect_fail('one decision per suggestion', $q$INSERT INTO suggestion_stat
 SELECT expect_fail('a snooze needs its day', $q$INSERT INTO suggestion_states (user_id, key, kind, fingerprint, state) VALUES (usr('me@example.com'), 'bottleneck|task:3', 'bottleneck', 'x', 'snoozed')$q$);
 INSERT INTO ai_requests (user_id, purpose, provider, model, status, input_tokens, output_tokens, bytes_sent) VALUES (usr('me@example.com'), 'capture', 'anthropic', 'claude-opus-5-5', 'ok', 812, 90, 1400);
 SELECT expect_fail('unknown AI purpose', $q$INSERT INTO ai_requests (user_id, purpose, provider, model, status) VALUES (usr('me@example.com'), 'autopilot', 'x', 'y', 'ok')$q$);
-SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ai_requests' AND data_type = 'text' AND column_name NOT IN ('purpose','provider','model','status'))
+SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ai_requests' AND table_schema = current_schema() AND data_type = 'text' AND column_name NOT IN ('purpose','provider','model','status'))
   THEN 'PASS  the AI ledger keeps no text' ELSE 'FAIL  the AI ledger keeps text' END;
 
 -- history

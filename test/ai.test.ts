@@ -90,7 +90,7 @@ describe('reading text with AI', () => {
     const rows = await t.db.query<{ status: string }>(`SELECT status FROM ai_requests WHERE user_id = $1 ORDER BY id`, [userId]);
     expect(rows.map((r) => r.status)).toEqual(['ok', 'failed', 'timeout', 'malformed', 'failed']);
     // the ledger never holds the text
-    const cols = await t.db.query<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'ai_requests'`);
+    const cols = await t.db.query<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'ai_requests' AND table_schema = current_schema()`);
     expect(cols.map((c) => c.column_name).sort()).toEqual(['bytes_sent', 'created_at', 'duration_ms', 'id', 'input_tokens', 'model', 'output_tokens', 'provider', 'purpose', 'status', 'user_id']);
   });
 
