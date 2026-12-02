@@ -189,8 +189,8 @@ function HoursSection() {
               <input className="input sm" aria-label="What it’s for" value={p.label} maxLength={60} onChange={(e) => setA((x) => ({ ...x, protected: x.protected.map((q, j) => (j === i ? { ...q, label: e.target.value } : q)) }))} />
               <div className="seg" role="group" aria-label={`Days for ${p.label || 'this'}`}>
                 {[1, 2, 3, 4, 5, 6, 0].map((wd) => (
-                  <button key={wd} className={p.weekdays.includes(wd) ? 'on' : ''} aria-pressed={p.weekdays.includes(wd)} aria-label={WEEKDAYS[wd]}
-                    onClick={() => setA((x) => ({ ...x, protected: x.protected.map((q, j) => (j === i ? { ...q, weekdays: q.weekdays.includes(wd) ? q.weekdays.filter((d) => d !== wd) : [...q.weekdays, wd].sort() } : q)) }))}>{WEEKDAYS[wd]!.slice(0, 2)}</button>
+                  <button key={wd} className={p.weekdays.includes(wd) ? 'on' : ''} aria-pressed={p.weekdays.includes(wd)}
+                    onClick={() => setA((x) => ({ ...x, protected: x.protected.map((q, j) => (j === i ? { ...q, weekdays: q.weekdays.includes(wd) ? q.weekdays.filter((d) => d !== wd) : [...q.weekdays, wd].sort() } : q)) }))}>{WEEKDAYS[wd]!.slice(0, 2)}<span className="sr-only"> ({WEEKDAYS[wd]})</span></button>
                 ))}
               </div>
               <input className="input sm" type="time" step={900} aria-label="From" value={p.from} onChange={(e) => setA((x) => ({ ...x, protected: x.protected.map((q, j) => (j === i ? { ...q, from: e.target.value } : q)) }))} />

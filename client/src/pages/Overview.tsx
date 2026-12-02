@@ -208,7 +208,7 @@ function RoutinesWidget() {
       <Head icon={<Repeat />} title={TITLES.routines} count={items.length ? `${done}/${items.length}` : undefined} to="/routines" link="Routines" />
       {items.length === 0 ? <Quiet>No routines today.</Quiet> : (
         <>
-          <div className="meter-line" aria-label={`${done} of ${items.length} done`}><i style={{ width: `${pct}%` }} /></div>
+          <div className="meter-line" role="img" aria-label={`${done} of ${items.length} done`}><i style={{ width: `${pct}%` }} /></div>
           <ul className="mini-list">
             {[...groups.values()].flatMap((g) => sessionsOf(g.list).map((s) => {
               const n = s.items.filter((o) => ['done', 'late'].includes(occState(o.task, day.now))).length;

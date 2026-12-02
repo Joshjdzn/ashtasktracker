@@ -58,11 +58,12 @@ test('Today: one card per session, a tick per platform; replies stay owed', asyn
   await page.goto('/');
   const morning = session(page, /^Messages, Morning/);
   await expect(morning).toBeVisible();
-  await expect(morning.getByRole('listitem')).toHaveCount(3);
+  // each platform is a tick (a toggle button) in the session's card
+  await expect(morning.locator('.tick-chip')).toHaveCount(3);
   await expect(session(page, /^Messages, Any time/)).toBeVisible(); // email
   await expect(morning).toContainText('0 of 3');
-  await morning.getByRole('listitem', { name: /^WhatsApp, Morning/ }).click();
-  await expect(morning.getByRole('listitem', { name: /^WhatsApp, Morning/ })).toHaveAttribute('aria-pressed', 'true');
+  await morning.getByRole('button', { name: /^WhatsApp, Morning/ }).click();
+  await expect(morning.getByRole('button', { name: /^WhatsApp, Morning/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(morning).toContainText('1 of 3');
   // the morning and the evening are separate: tonight's WhatsApp is still to do
   await page.goto('/routines');
@@ -82,8 +83,8 @@ test('ticked offline, saved when back; the same tick from two devices is one occ
   const morning = session(page, /^Messages, Morning/);
   await expect(morning).toBeVisible();
   await context.setOffline(true);
-  await morning.getByRole('listitem', { name: /^iMessage, Morning/ }).click();
-  await expect(morning.getByRole('listitem', { name: /^iMessage, Morning/ })).toHaveAttribute('aria-pressed', 'true');
+  await morning.getByRole('button', { name: /^iMessage, Morning/ }).click();
+  await expect(morning.getByRole('button', { name: /^iMessage, Morning/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.me-card .sync')).toContainText('Offline');
 
   // meanwhile, a second device ticks Texts and (racing) iMessage too
@@ -91,8 +92,8 @@ test('ticked offline, saved when back; the same tick from two devices is one occ
   const p2 = await other.newPage();
   await p2.goto('/');
   const m2 = session(p2, /^Messages, Morning/);
-  await m2.getByRole('listitem', { name: /^Texts, Morning/ }).click();
-  await m2.getByRole('listitem', { name: /^iMessage, Morning/ }).click();
+  await m2.getByRole('button', { name: /^Texts, Morning/ }).click();
+  await m2.getByRole('button', { name: /^iMessage, Morning/ }).click();
   await saved(p2);
 
   await context.setOffline(false);

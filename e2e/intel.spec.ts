@@ -4,6 +4,7 @@
 // undone), offline too; questions answered from your records; insights with
 // how each is counted and a CSV; time found for a task; Settings → AI with no
 // provider. Screenshots for the report go to test-results/.
+import { logicalDate } from '../shared/time/logicalday';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { CSRF_HEADER } from '../shared/api';
@@ -13,7 +14,8 @@ import { saved, setZone } from './helpers';
 test.describe.configure({ mode: 'serial' });
 
 const ZONE = 'America/New_York';
-const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(new Date());
+// the app's day (it rolls over at 4 AM), so the tests agree with it whatever the time
+const today = () => logicalDate(new Date(), ZONE);
 
 async function ops(page: Page, ...list: Record<string, unknown>[]) {
   const r = await page.request.post('/api/ops', { data: { ops: list.map((o) => ({ id: randomUUID(), ...o })) }, headers: { [CSRF_HEADER]: '1' } });
@@ -156,14 +158,14 @@ test('ask: the common questions answered from your records, with how', async ({ 
 test('insights: each says how it’s counted, and saves as CSV', async ({ page }) => {
   await page.goto('/insights');
   await expect(page.getByRole('heading', { name: 'Insights', level: 1 })).toBeVisible();
-  const first = page.locator('main').getByRole('region', { name: 'Finished, week by week' });
+  const first = page.locator('main').getByRole('region', { name: 'Finished, week by week', exact: true });
   await expect(first).toBeVisible();
   await first.getByRole('button', { name: 'How it’s counted' }).click();
   await expect(first).toContainText('Tasks marked done each week');
   // counts line up on the right under their headers; words stay on the left
   await expect(first.getByRole('columnheader', { name: 'Finished', exact: true })).toHaveCSS('text-align', 'right');
   await expect(first.getByRole('columnheader', { name: 'Week of' })).toHaveCSS('text-align', 'left');
-  const overdue = page.locator('main').getByRole('region', { name: 'Overdue now' });
+  const overdue = page.locator('main').getByRole('region', { name: 'Overdue now', exact: true });
   const download = page.waitForEvent('download');
   await overdue.getByRole('button', { name: 'Save Overdue now as CSV' }).click();
   expect((await download).suggestedFilename()).toMatch(/^ash-tasks-overdue-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);

@@ -203,11 +203,13 @@ function ShowMenu() {
 
 function ItemChip({ it, onItem, when = true }: { it: CalItem; onItem: (it: CalItem) => void; when?: boolean }) {
   const day = useDay();
-  const label = `${KIND_LABELS[it.kind].replace(/s$/, '')}: ${it.title}, ${itemWhen(it, day.tz, day.today)}${it.cancelled ? ', cancelled' : ''}${it.done ? ', done' : ''}`;
+  const start = when && !it.allDay ? itemWhen(it, day.tz, day.today).split(' – ')[0] : null;
+  // named by what it shows, in the same order ("Appointment: 2 PM Dentist, 2 PM – 3 PM"), so a spoken "2 PM Dentist" finds it
+  const label = `${KIND_LABELS[it.kind].replace(/s$/, '')}: ${start ? `${start} ` : ''}${it.title}, ${itemWhen(it, day.tz, day.today)}${it.cancelled ? ', cancelled' : ''}${it.done ? ', done' : ''}`;
   return (
     <button className={`cal-chip-item k-${it.kind} ${it.done ? 'done' : ''} ${it.cancelled ? 'cancelled' : ''}`} style={it.color ? { ['--cal' as string]: it.color } : undefined}
       aria-label={label} title={label} onClick={() => onItem(it)}>
-      {KIND_ICON[it.kind]}{when && !it.allDay && <span className="t">{itemWhen(it, day.tz, day.today).split(' – ')[0]}</span>}<span className="n">{it.title}</span>
+      {KIND_ICON[it.kind]}{start && <><span className="t">{start}</span>{' '}</>}<span className="n">{it.title}</span>
     </button>
   );
 }
@@ -299,13 +301,14 @@ function TimeGrid({ days, items, caps, onItem, onMake, onDay }: {
   return (
     <div className={`cal-grid ${multi ? 'multi' : 'single'}`} style={{ ['--days' as string]: days.length }}>
       {multi && (
-        <div className="cal-head" role="row">
+        <div className="cal-head">
           <div className="cal-gutter" />
           {days.map((d) => {
             const c = caps.get(d);
             return (
-              <button key={d} className={`cal-dayhead ${d === day.today ? 'today' : ''}`} onClick={() => onDay?.(d)} aria-label={`${dayHeading(d, day.today)}${c ? `, ${capWords(c)}` : ''}`}>
-                <span className="dow">{DOW[weekdayOf(d)]}</span><span className="num">{parts(d).d}</span>
+              <button key={d} className={`cal-dayhead ${d === day.today ? 'today' : ''}`} onClick={() => onDay?.(d)}>
+                <span className="dow">{DOW[weekdayOf(d)]}</span> <span className="num">{parts(d).d}</span>
+                <span className="sr-only">: {dayHeading(d, day.today)}{c ? `, ${capWords(c)}` : ''}</span>
                 {c && <CapMeter c={c} />}
               </button>
             );
@@ -316,7 +319,8 @@ function TimeGrid({ days, items, caps, onItem, onMake, onDay }: {
         <div className="cal-gutter"><span>All day</span></div>
         {perDay.map((p) => <div key={p.d} className="cal-allday-cell">{p.allDay.map((it) => <ItemChip key={it.id} it={it} onItem={onItem} when={false} />)}</div>)}
       </div>
-      <div className="cal-scroll" ref={scroll}>
+      {/* scrolls the hours: focusable, so the keyboard can scroll it too */}
+      <div className="cal-scroll" ref={scroll} tabIndex={0} role="region" aria-label="Hours of the day">
         <div className="cal-body" style={{ height: 24 * HOUR }}>
           <div className="cal-gutter cal-hours" aria-hidden>{Array.from({ length: 23 }, (_, h) => <span key={h} style={{ top: (h + 1) * HOUR }}>{hourLabel(h + 1)}</span>)}</div>
           <div className="cal-cols" ref={cols}>
@@ -333,12 +337,12 @@ function TimeGrid({ days, items, caps, onItem, onMake, onDay }: {
                   return (
                     <button key={x.item.id} className={`cal-ev k-${x.item.kind} ${x.item.done ? 'done' : ''} ${x.item.cancelled ? 'cancelled' : ''} ${x.item.noLength ? 'mark' : ''} ${x.item.attention ? 'attention' : ''} ${dragging ? 'dragging' : ''}`}
                       style={{ top: top * PX, height: Math.max(height * PX, 18), left: `calc(${(x.col / x.cols) * 100}% + 1px)`, width: `calc(${100 / x.cols}% - 3px)`, ...(x.item.color ? { ['--cal' as string]: x.item.color } : {}) }}
-                      aria-label={`${KIND_LABELS[x.item.kind].replace(/s$/, '')}: ${x.item.title}, ${itemWhen(x.item, day.tz, day.today)}${x.item.attention === 'conflict' ? ', changed here and in Google' : ''}${block ? '. Alt+arrow keys move it' : ''}`}
+                      aria-label={`${KIND_LABELS[x.item.kind].replace(/s$/, '')}: ${x.item.title}, ${itemWhen(x.item, day.tz, day.today)}${x.item.detail ? ` · ${x.item.detail}` : ''}${x.item.attention === 'conflict' ? ', changed here and in Google' : ''}${block ? '. Alt+arrow keys move it' : ''}`}
                       onClick={(e) => { if (e.detail === 0 || !(e.nativeEvent as globalThis.PointerEvent).pointerType || (e.nativeEvent as globalThis.PointerEvent).pointerType !== 'mouse' || !block) onItem(x.item); }}
                       onKeyDown={(e) => nudge(e, x.item)}
                       onPointerDown={block ? (e) => start(e, { kind: 'move', id: x.item.id, dayIdx: i, y0: e.clientY, x0: e.clientX, top0: x.top, height0: x.height, top: x.top, height: x.height, dIdx: i, moved: false }) : undefined}
                       onPointerMove={block ? moveTo : undefined} onPointerUp={block ? end : undefined}>
-                      <span className="n">{KIND_ICON[x.item.kind]}{x.item.title}</span>
+                      <span className="n">{KIND_ICON[x.item.kind]}{x.item.title}</span>{' '}
                       {height >= 40 && <span className="t">{itemWhen(x.item, day.tz, day.today)}{x.item.detail ? ` · ${x.item.detail}` : ''}</span>}
                       {block && <span className="grip" aria-hidden onPointerDown={(e) => { e.stopPropagation(); start(e, { kind: 'resize', id: x.item.id, dayIdx: i, y0: e.clientY, x0: e.clientX, top0: x.top, height0: x.height, top: x.top, height: x.height, dIdx: i, moved: false }); }}
                         onPointerMove={moveTo} onPointerUp={end} />}
@@ -384,8 +388,9 @@ function WeekStrip({ date, onPick }: { date: CivilDate; onPick: (d: CivilDate) =
         const on = itemsOn(items, d, day.tz);
         const n = on.allDay.length + on.timed.length;
         return (
-          <button key={d} className={`${d === date ? 'on' : ''} ${d === day.today ? 'today' : ''}`} aria-pressed={d === date} aria-label={`${dayHeading(d, day.today)}, ${n} on the calendar`} onClick={() => onPick(d)}>
-            <span className="dow">{DOW[weekdayOf(d)]!.slice(0, 1)}</span><span className="num">{parts(d).d}</span>{n > 0 && <span className="dot" aria-hidden />}
+          <button key={d} className={`${d === date ? 'on' : ''} ${d === day.today ? 'today' : ''}`} aria-pressed={d === date} onClick={() => onPick(d)}>
+            <span className="dow">{DOW[weekdayOf(d)]!.slice(0, 1)}</span> <span className="num">{parts(d).d}</span>{n > 0 && <span className="dot" aria-hidden />}
+            <span className="sr-only">: {dayHeading(d, day.today)}, {n} on the calendar</span>
           </button>
         );
       })}
@@ -445,7 +450,8 @@ function MonthGrid({ days, month, items, compact, onItem, onDay }: { days: Civil
       <div className={`cal-month ${compact ? 'compact' : ''}`} role="grid" aria-label="Month">
         <div className="cal-month-head" role="row">{days.slice(0, 7).map((d) => <span key={d} role="columnheader">{compact ? DOW[weekdayOf(d)]!.slice(0, 1) : DOW[weekdayOf(d)]}</span>)}</div>
         <div className="cal-month-body">
-          {days.map((d) => {
+          {/* each week is a row for screen readers; display: contents keeps the cells in the body's grid */}
+          {Array.from({ length: Math.ceil(days.length / 7) }, (_, w) => days.slice(w * 7, w * 7 + 7)).map((week) => <div key={week[0]} className="cal-mweek" role="row">{week.map((d) => {
             const its = per.get(d)!;
             const out = parts(d).m !== month;
             if (compact) {
@@ -464,7 +470,7 @@ function MonthGrid({ days, month, items, compact, onItem, onDay }: { days: Civil
                 {its.length > 3 && <button className="cal-more" onClick={() => onDay(d)}>{its.length - 3} more</button>}
               </div>
             );
-          })}
+          })}</div>)}
         </div>
       </div>
       {compact && (

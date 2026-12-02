@@ -362,7 +362,7 @@ Can you review the slides by Thursday? I'll send the final numbers tomorrow. Ple
   await page.screenshot({ path: 'test-results/phase7-phone-suggestions.png', fullPage: true });
 
   await page.goto('/insights');
-  await expect(page.locator('main').getByRole('region', { name: 'Finished, week by week' })).toBeVisible();
+  await expect(page.locator('main').getByRole('region', { name: 'Finished, week by week', exact: true })).toBeVisible();
   await noSidewaysScroll(page);
   await page.screenshot({ path: 'test-results/phase7-phone-insights.png', fullPage: true });
 });

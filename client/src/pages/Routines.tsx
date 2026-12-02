@@ -133,7 +133,7 @@ function nextText(t: Task, today: string, now: Date): string {
 /** The last few occurrences as dots: filled done, ringed skipped, faint not done in its window. Not a score. */
 function Dots({ rows }: { rows: Task[] }) {
   return (
-    <span className="hdots" aria-label={`Last ${rows.length}: ${rows.filter((t) => t.status === 'done').length} done`}>
+    <span className="hdots" role="img" aria-label={`Last ${rows.length}: ${rows.filter((t) => t.status === 'done').length} done`}>
       {rows.map((t) => <i key={String(t.id)} className={t.status === 'done' ? 'on' : t.status === 'skipped' ? 'skip' : ''} />)}
     </span>
   );

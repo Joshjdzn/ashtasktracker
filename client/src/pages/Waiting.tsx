@@ -70,19 +70,19 @@ function WaitingRow({ t }: { t: Task }) {
   const due = sig.followUp;
   return (
     <li className="waiting-row">
-      <button className="wr-main" onClick={() => openTask(t.id)}>
-        <span className="wr-title">{t.title}</span>
+      <div className="wr-main">
+        <button className="wr-open" onClick={() => openTask(t.id)}><span className="wr-title">{t.title}</span></button>
         <span className="tmeta">
-          {who.map((p) => <Link key={String(p!.id)} className="mchip lavender" to={`/people/${String(p!.id)}`} onClick={(e) => e.stopPropagation()}>{p!.name}</Link>)}
+          {who.map((p) => <Link key={String(p!.id)} className="mchip lavender" to={`/people/${String(p!.id)}`}>{p!.name}</Link>)}
           {bucket && bucket !== 'together' && <span className="mchip plain">{BUCKET_LABEL[bucket]}</span>}
           <span className={`mchip ${sig.long ? 'salmon' : 'plain'}`}>{days === 0 ? 'Since today' : `Waiting ${days} ${days === 1 ? 'day' : 'days'}`}</span>
           {t.expectedBy && <span className={`mchip ${t.expectedBy < day.today ? 'red' : ''}`}>{t.expectedBy < day.today ? 'Was expected' : 'Expected'} {dayInline(t.expectedBy, day.today)}</span>}
           {t.followUpDate && <span className={`mchip ${due ? 'salmon' : 'cyan'}`}><CalendarClock aria-hidden />Follow up {dayInline(t.followUpDate, day.today)}{t.followUpEveryDays ? `, then every ${t.followUpEveryDays} days` : ''}</span>}
         </span>
-      </button>
+      </div>
       <span className="wr-actions">
         <NudgeButton t={t} />
-        <button className="btn sm ghost" onClick={() => act.complete(t)} aria-label={`Received: ${t.title}`}><Check aria-hidden />Got it</button>
+        <button className="btn sm ghost" onClick={() => act.complete(t)} aria-label={`Got it: ${t.title}`}><Check aria-hidden />Got it</button>
         {moving ? (
           <input className="input sm" type="date" aria-label="Follow up on" defaultValue={t.followUpDate ?? addDays(day.today, 2)} min={day.today} autoFocus
             onBlur={() => setMoving(false)} onChange={(e) => { if (e.target.value) { act.followedUp(t, day.today, e.target.value); setMoving(false); } }} />

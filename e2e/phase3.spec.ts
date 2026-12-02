@@ -159,10 +159,10 @@ test('notifications: the bell, the history with each channel’s outcome, settin
   const r = await page.request.post('/api/notify/test', { data: { channel: 'bell' }, headers: { 'x-ash-tasks': '1' } });
   expect(r.ok()).toBe(true);
   await page.goto('/');
-  await expect(page.locator('.sidebar').getByRole('link', { name: /Notifications: \d+ unread/ })).toBeVisible();
+  await expect(page.locator('.sidebar').getByRole('link', { name: /Notifications \(\d+ unread/ })).toBeVisible();
   await page.locator('.sidebar').getByRole('link', { name: /Notifications/ }).click();
   await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
-  await expect(page.locator('.sidebar').getByRole('link', { name: /Notifications: \d+ unread/ })).toHaveCount(0, { timeout: 70_000 });
+  await expect(page.locator('.sidebar').getByRole('link', { name: /Notifications \(\d+ unread/ })).toHaveCount(0, { timeout: 70_000 });
   // disconnect
   await page.goto('/settings/notifications');
   await page.getByRole('button', { name: 'Disconnect' }).click();

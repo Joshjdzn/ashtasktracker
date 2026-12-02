@@ -56,6 +56,7 @@
 .cap-flag { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--text); background: color-mix(in srgb, var(--yellow) 8%, transparent); border-radius: var(--r-sm); padding: 6px 10px; }
 .cap-flag .inline-icon { color: var(--yellow); }
 .cap-flag .btn { min-height: 36px; }
+@media (max-width: 760px) { .cap-flag .btn { min-height: 44px; } }
 .cap-checklist { margin: 0; padding-left: 20px; font-size: 13px; color: var(--text-2); }
 .cap-quote { margin: 0; font-size: 12.5px; color: var(--text-3); overflow-wrap: anywhere; }
 .cap-skipped summary { cursor: pointer; font-size: 13px; color: var(--text-2); min-height: 44px; display: flex; align-items: center; }

@@ -239,16 +239,16 @@ export function SessionCard({ group, session, compact }: { group: string; sessio
         <h3>{group}<span className="dim"> · {session.label}</span></h3>
         <span className="session-meta">{when && when !== session.label ? <span>{when}</span> : null}<b className="tnum">{done} of {session.items.length}</b></span>
       </div>
-      <div className={`session-items ${compact ? 'compact' : ''}`} role="list">
+      <div className={`session-items ${compact ? 'compact' : ''}`}>
         {session.items.map((o, i) => {
           const s = states[i]!;
           const on = s === 'done' || s === 'late';
           const t = o.task;
           if (t.measure !== 'check' && t.target) {
-            return <button key={o.routine.id + t.occurrenceKey!} role="listitem" className="tick-chip measured" onClick={() => openOcc(t)}><ChannelIcon channel={o.routine.channel} /><span>{t.title}</span><b className="tnum">{progressText(t)}</b></button>;
+            return <button key={o.routine.id + t.occurrenceKey!} className="tick-chip measured" onClick={() => openOcc(t)}><ChannelIcon channel={o.routine.channel} /><span>{t.title}</span><b className="tnum">{progressText(t)}</b></button>;
           }
           return (
-            <button key={String(o.routine.id) + t.occurrenceKey!} role="listitem" className={`tick-chip ${on ? 'on' : ''} ${s === 'missed' ? 'missed' : ''} ${s === 'skipped' || s === 'canceled' ? 'skipped' : ''}`}
+            <button key={String(o.routine.id) + t.occurrenceKey!} className={`tick-chip ${on ? 'on' : ''} ${s === 'missed' ? 'missed' : ''} ${s === 'skipped' || s === 'canceled' ? 'skipped' : ''}`}
               aria-pressed={on} aria-label={`${t.title}, ${session.label}: ${on ? 'done' : s === 'missed' ? 'not done in its window' : 'not done yet'}`}
               onClick={() => act.occurrence.toggle(t)} onContextMenu={(e) => { e.preventDefault(); openOcc(t); }}>
               <span className="tick">{on ? <Check aria-hidden /> : <ChannelIcon channel={o.routine.channel} />}</span>

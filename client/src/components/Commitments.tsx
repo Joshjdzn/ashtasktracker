@@ -29,17 +29,17 @@ function CommitmentRow({ c, showPerson }: { c: Commitment; showPerson: boolean }
   const open = c.state !== 'fulfilled' && c.state !== 'cancelled';
   return (
     <li className={`commit-row state-${c.state}`}>
-      <button className="wr-main" onClick={() => openTask(c.task.id)}>
-        <span className="wr-title">{c.task.title}</span>
+      <div className="wr-main">
+        <button className="wr-open" onClick={() => openTask(c.task.id)}><span className="wr-title">{c.task.title}</span></button>
         <span className="tmeta">
-          {who && <Link className={`mchip ${c.side === 'mine' ? 'pink' : 'lavender'}`} to={`/people/${String(who.id)}`} onClick={(e) => e.stopPropagation()}>{who.name}</Link>}
+          {who && <Link className={`mchip ${c.side === 'mine' ? 'pink' : 'lavender'}`} to={`/people/${String(who.id)}`}>{who.name}</Link>}
           <span className="mchip plain">{KIND[c.bucket]}</span>
           <span className={`mchip ${TONE[c.state]}`}>{STATE_LABEL[c.state]}{c.state === 'fulfilled' && c.task.completedAt ? ` ${dayInline(dayOfInstant(c.task.completedAt, day), day.today)}` : ''}</span>
           {c.due && <span className={`mchip ${c.state === 'overdue' ? 'red' : ''}`}>{c.side === 'mine' ? 'Due' : 'Expected'} {dayInline(c.due, day.today)}</span>}
           {c.movedFrom && <span className="mchip yellow">Moved from {dayInline(c.movedFrom, day.today)}</span>}
           {open && c.task.followUpDate && <span className={`mchip ${c.task.followUpDate <= day.today ? 'salmon' : 'cyan'}`}>Follow up {dayInline(c.task.followUpDate, day.today)}</span>}
         </span>
-      </button>
+      </div>
       {open && (
         <span className="wr-actions">
           {c.side === 'theirs' ? <NudgeButton t={c.task} /> : <button className="btn sm" onClick={() => act.complete(c.task)} aria-label={`Kept: ${c.task.title}`}><Check aria-hidden />Kept</button>}

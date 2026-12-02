@@ -4,6 +4,7 @@
 // keyboard, done and removed (the task stays); what's shown; a day's capacity
 // (known time apart from estimates, nothing invented); and blocking time from a
 // task's own detail.
+import { logicalDate } from '../shared/time/logicalday';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { CSRF_HEADER } from '../shared/api';
@@ -13,7 +14,8 @@ import { saved, setZone } from './helpers';
 test.describe.configure({ mode: 'serial' });
 
 const ZONE = 'America/New_York';
-const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(new Date());
+// the app's day (it rolls over at 4 AM), so the tests agree with it whatever the time
+const today = () => logicalDate(new Date(), ZONE);
 /** a Wednesday about two weeks out (so nothing about "now" moves the grid) */
 const wednesday = () => { let d = addDays(today(), 14); while (new Date(`${d}T12:00:00Z`).getUTCDay() !== 3) d = addDays(d, 1); return d; };
 const PX = 48 / 60;
@@ -172,7 +174,7 @@ test('Show hides a kind or a calendar; the week, month and agenda show the same 
   await expect(page.getByRole('button', { name: /^Time block:/ })).toHaveCount(1);
 
   await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Month' }).click();
-  await expect(page.getByRole('grid', { name: 'Month' }).getByRole('button', { name: /^Appointment: Dentist/ })).toBeVisible();
+  await expect(page.getByRole('grid', { name: 'Month' }).getByRole('button', { name: /^Appointment: 2 PM Dentist, 2 PM – 3 PM/ })).toBeVisible();
   await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Agenda' }).click();
   await expect(page.locator('.cal-row.k-appointments', { hasText: 'Dentist' })).toBeVisible();
   // ← and → step through, T comes back
@@ -220,7 +222,7 @@ test('readable offline from this device’s copy; the calendar in Today, the Ove
   await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Agenda' }).click();
   await expect(page.locator('.cal-row.k-appointments', { hasText: 'Dentist' })).toBeVisible();
   await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Month' }).click();
-  await expect(page.getByRole('grid', { name: 'Month' }).getByRole('button', { name: /^Appointment: Dentist/ })).toBeVisible();
+  await expect(page.getByRole('grid', { name: 'Month' }).getByRole('button', { name: /^Appointment: 2 PM Dentist, 2 PM – 3 PM/ })).toBeVisible();
   await context.setOffline(false);
 });
 

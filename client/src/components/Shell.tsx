@@ -231,8 +231,8 @@ function Frame() {
               <span className="who"><b>{name}</b><span className={`sync ${!online || sync.offline ? 'off' : sync.pending ? 'busy' : ''}`}>{status}</span></span>
             </div>
             <button className="collapse-btn" onClick={() => void leave()}><LogOut aria-hidden /><span className="label">Sign out</span></button>
-            <button className="collapse-btn" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? 'Show the sidebar' : 'Hide the sidebar'} title="Toggle the sidebar ( [ )">
-              {collapsed ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}<span className="label">Hide sidebar</span>
+            <button className="collapse-btn" onClick={() => setCollapsed((c) => !c)} aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'} title="Toggle the sidebar ( [ )">
+              {collapsed ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}<span className="label">{collapsed ? 'Show sidebar' : 'Hide sidebar'}</span>
             </button>
           </div>
         </div>

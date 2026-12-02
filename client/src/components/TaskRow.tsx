@@ -37,6 +37,8 @@ export interface RowOpts {
   triage?: boolean;
   /** a project's List: the row can be moved (dragged, Alt+arrows, or Move up/down in its menu) */
   order?: RowOrder;
+  /** the id of what explains the row (What to do first's reasons), read after its title */
+  describedBy?: string;
 }
 
 /** Where a row sits in a project's List, and how to move it (plan.md R28; the same order as the Board). */
@@ -180,7 +182,7 @@ export const TaskRow = memo(function TaskRow({ task, day, opts = {} }: { task: T
       data-task-row={id} tabIndex={0} role="listitem" aria-label={task.title} aria-current={active || undefined}
       data-order-row={opts.order ? id : undefined} draggable={!!opts.order && !closed}
       onDragStart={opts.order && !closed ? (e) => opts.order!.onDragStart(e, task, opts.order!.group) : undefined} onDragEnd={opts.order?.onDragEnd}
-      aria-describedby={opts.order ? `order-hint-${id}` : undefined}
+      aria-describedby={opts.order ? `order-hint-${id}` : opts.describedBy}
       style={opts.depth ? { marginLeft: Math.min(opts.depth, 4) * 22 } : undefined}
       onClick={onRowClick} onKeyDown={onKey} onPointerDown={startPress} onPointerUp={endPress} onPointerLeave={endPress} onPointerCancel={endPress}
       onContextMenu={(e) => { if (sel.ids.size || pressed.current) e.preventDefault(); }}

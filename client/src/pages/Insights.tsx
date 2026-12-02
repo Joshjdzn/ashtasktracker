@@ -51,7 +51,7 @@ function InsightSection({ s, from, to }: { s: Section; from: string; to: string 
         <button className="link small ask-how" aria-expanded={how} onClick={() => setHow((v) => !v)}><Info aria-hidden className="inline-icon" />How it’s counted</button>
         {how && <p className="dim small">{s.how}</p>}
         {s.table.rows.length ? (
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={`${s.title}: table`}>
             <table className="insight-table">
               <thead><tr>{s.table.columns.map((c, j) => <th key={c} scope="col" className={num[j] ? 'num' : undefined}>{c}</th>)}</tr></thead>
               <tbody>{s.table.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className={num[j] ? 'tnum num' : /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? 'tnum day' : undefined}>{v}</td>)}</tr>)}</tbody>

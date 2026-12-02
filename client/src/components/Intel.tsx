@@ -4,7 +4,7 @@
 // scheduling question returns. Nothing here changes anything until you press
 // the action, and every action is one Undo.
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, ChevronDown, Clock, Info, Lightbulb, MoreHorizontal, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { addDays } from '../../../shared/time/civil';
@@ -85,20 +85,22 @@ export function SuggestionList({ list, compact, empty }: { list: Suggestion[]; c
 export function NextUp({ items, more, hideDate }: { items: Recommendation[]; more?: number; hideDate?: boolean }) {
   const day = useDay();
   const [rules, setRules] = useState(false);
+  const uid = useId();
+  // each row is a list item itself (TaskRow); its reasons sit under it and describe it
   return (
     <div className="next-up">
-      <ol className="next-list">
-        {items.map((r) => (
-          <li key={String(r.task.key ?? r.task.id)} className="next-item">
-            <TaskRow task={r.task} day={day} opts={{ hideDate, reason: null }} />
-            <div className="next-why">
+      <div className="next-list" role="list">
+        {items.map((r, i) => (
+          <div key={String(r.task.key ?? r.task.id)} className="next-item">
+            <TaskRow task={r.task} day={day} opts={{ hideDate, reason: null, describedBy: `${uid}-${i}` }} />
+            <div className="next-why" id={`${uid}-${i}`}>
               <span className={`chip ${r.tier === 1 ? 'salmon' : r.tier === 2 ? 'yellow' : r.tier === 3 ? 'cyan' : ''}`}>{TIER_LABEL[r.tier]}</span>
               <span className={`chip ${r.flex === 'hard' ? 'red' : r.flex === 'flexible' ? 'lavender' : ''}`}>{FLEX_LABEL[r.flex]}</span>
               {r.reasons.map((x) => <span key={x.kind + x.text} className="why">{x.text}</span>)}
             </div>
-          </li>
+          </div>
         ))}
-      </ol>
+      </div>
       <div className="next-foot">
         {!!more && <span className="dim small">and {more} more in the lanes below</span>}
         <button className="link small" aria-expanded={rules} onClick={() => setRules((v) => !v)}><Info aria-hidden className="inline-icon" />How this is ordered</button>

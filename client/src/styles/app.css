@@ -21,6 +21,9 @@ svg.lucide { flex: none; }
 .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .muted { color: var(--text-2); }
 .dim { color: var(--text-3); }
+/* on the lighter row background, tertiary text is under 4.5:1: secondary keeps it readable (tokens.css) */
+/* tertiary text is for panels and darker (tokens.css); on a row-coloured surface it takes the secondary colour */
+.preset-card .dim, .proj-line .dim, .rline .dim, .notif .dim, .seg button.on .dim { color: var(--text-2); }
 .tnum { font-variant-numeric: tabular-nums; }
 .stack { display: flex; flex-direction: column; gap: var(--s3); }
 .stack.s2 { gap: var(--s2); }
@@ -73,8 +76,10 @@ svg.lucide { flex: none; }
 .collapse-btn:hover { color: #fff; background: #1E1E22; }
 .collapse-btn svg { width: 18px; height: 18px; }
 .app.collapsed .wordmark { justify-content: center; padding: 0 0 22px; font-size: 22px; }
-.app.collapsed .wordmark .full, .app.collapsed .nav-label, .app.collapsed .nav a .label,
+.app.collapsed .wordmark .full, .app.collapsed .nav-label,
 .app.collapsed .me-card .who, .app.collapsed .collapse-btn .label { display: none; }
+/* hidden but still read: it's the link's name */
+.app.collapsed .nav a .label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .app.collapsed .nav a, .app.collapsed .me-card, .app.collapsed .collapse-btn { justify-content: center; padding-left: 0; padding-right: 0; }
 
 main.page-main { padding: 28px 28px 72px 22px; min-width: 0; }
@@ -261,7 +266,7 @@ dialog.dialog::backdrop { background: var(--scrim); }
     padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: color-mix(in srgb, var(--bg) 88%, transparent);
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   }
-  .mobile-bar .wordmark { padding: 0; font-size: 21px; }
+  .mobile-bar .wordmark { padding: 0; font-size: 21px; min-height: 44px; align-items: center; }
   .mobile-bar .end { margin-left: auto; display: flex; gap: 8px; align-items: center; }
   main.page-main { padding: 8px 16px calc(var(--tabbar-h) + 32px + env(safe-area-inset-bottom)); }
   .page-head { margin: 4px 0 18px; }
@@ -388,6 +393,7 @@ kbd { font: 600 11px/1 var(--font-ui); padding: 3px 6px; border-radius: 6px; bac
 .mchip.red { --c: var(--red); } .mchip.salmon { --c: var(--salmon); } .mchip.cyan { --c: var(--cyan); } .mchip.yellow { --c: var(--yellow); }
 .mchip.lavender { --c: var(--lavender); } .mchip.pink { --c: var(--pink); } .mchip.mint { --c: var(--mint); }
 .mchip.btnish { cursor: pointer; min-height: 30px; padding: 4px 10px; }
+a.mchip { min-height: 24px; } /* a chip that is a link is a target: 24 px at least (WCAG 2.5.8) */
 .mchip.rm { cursor: pointer; }
 .mchip.rm svg { opacity: .6; }
 .mnote { width: 14px; height: 14px; color: var(--text-3); }
@@ -743,9 +749,10 @@ dialog.capture-dialog, dialog.palette { margin: 11vh auto auto; width: min(660px
   .torder { display: grid; place-items: center; width: 44px; height: 44px; margin-left: auto; border: 0; border-radius: 12px; background: none; color: var(--text-2); }
   .torder svg { width: 18px; height: 18px; }
   .trow { grid-template-columns: 44px minmax(0, 1fr); min-height: 56px; }
-  .tside { grid-column: 2; justify-content: flex-start; }
+  .tside { grid-column: 2; justify-content: flex-start; min-width: 0; flex-wrap: wrap; }
   .tside:empty { display: none; }
-  .reason { padding: 0; }
+  /* a long reason ("For Furniture delivery, Sun, 8 PM – Mon 12 AM GMT+4 (11:00 AM ET there)") wraps instead of widening the page */
+  .reason { padding: 0; white-space: normal; overflow-wrap: anywhere; }
   .icon-btn.ghosty { opacity: 1; }
   .menu-item { min-height: 44px; }
   .lane { padding: 14px 10px 12px; }
@@ -1073,7 +1080,14 @@ body.focusing main.page-main { padding: 0; }
 /* Waiting On */
 .waiting-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .waiting-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-row); background: var(--row); flex-wrap: wrap; }
-.wr-main { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 6px; text-align: left; border: 0; background: none; color: inherit; cursor: pointer; padding: 4px 2px; }
+.wr-main { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 6px; position: relative; padding: 4px 2px; }
+/* the title opens the task, and its hit area covers the whole row; the person chips are links of their own, above it */
+.wr-open { display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.wr-open::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-row); }
+.wr-open:focus-visible { outline: none; }
+.wr-open:focus-visible::after { box-shadow: 0 0 0 2px var(--focus); }
+.wr-main .tmeta a { position: relative; z-index: 1; }
+.wr-open { min-height: 24px; }
 .wr-title { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
 .wr-actions { display: flex; gap: 4px; flex-wrap: wrap; }
 .tone-salmon { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--salmon) 40%, transparent); }
@@ -1336,11 +1350,12 @@ body.focusing main.page-main { padding: 0; }
 .review-projects li { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: var(--r-row); background: var(--row); }
 .review-projects a, .review-routines a, .review-areas a { color: var(--text); }
 .review-routines li, .review-areas li { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: var(--r-row); background: var(--row); min-height: 48px; }
-.prio { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 12px; border: 0; border-radius: var(--r-row); background: var(--row); color: var(--text); font: 600 14px/1.3 var(--font-ui); text-align: left; cursor: pointer; }
-.prio svg { width: 18px; height: 18px; color: var(--text-3); flex: none; }
-.prio.on svg { color: var(--yellow); fill: var(--yellow); }
-.prio:disabled { opacity: .5; cursor: default; }
-.prio .dim { margin-left: auto; }
+/* the weekly review's priority picks (scoped: a task title's "!" is also .prio) */
+.prio-list .prio { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 12px; border: 0; border-radius: var(--r-row); background: var(--row); color: var(--text); font: 600 14px/1.3 var(--font-ui); text-align: left; cursor: pointer; }
+.prio-list .prio svg { width: 18px; height: 18px; color: var(--text-3); flex: none; }
+.prio-list .prio.on svg { color: var(--yellow); fill: var(--yellow); }
+.prio-list .prio:disabled { opacity: .5; cursor: default; }
+.prio-list .prio .dim { margin-left: auto; color: var(--text-2); }
 .span-inputs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .span-inputs .input.sm { width: auto; }
 .fvalue-input { width: 100%; max-width: 260px; }
