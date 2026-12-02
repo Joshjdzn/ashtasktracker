@@ -10,6 +10,7 @@ import { type ItemNotify, ItemNotifySchema } from '../notify';
 import type { CustomField, FieldValue, FieldValues } from '../fields';
 import type { Template } from '../templates/model';
 import type { Availability, CalEvent, Calendar, CalendarPrefs, TaskLink, TimeBlock } from '../calendar/model';
+import type { SuggestionState } from '../intel/kinds';
 
 export const STATUSES = ['inbox', 'open', 'in_progress', 'waiting', 'someday', 'done', 'skipped', 'canceled', 'missed'] as const;
 export type Status = (typeof STATUSES)[number];
@@ -269,11 +270,11 @@ export const isFieldKey = (s: string): s is `field:${string}` => s.startsWith('f
 
 /** Navigation: the order of sidebar items, hidden ones, and which four sit in the phone tab bar. */
 export interface NavPrefs { order: string[]; hidden: string[]; tabs: string[] }
-export const NAV_ITEMS = ['overview', 'today', 'inbox', 'upcoming', 'calendar', 'routines', 'tasks', 'waiting', 'commitments', 'projects', 'areas', 'people', 'communications', 'archive'] as const;
+export const NAV_ITEMS = ['overview', 'today', 'suggestions', 'inbox', 'capture', 'upcoming', 'calendar', 'routines', 'tasks', 'waiting', 'commitments', 'projects', 'areas', 'people', 'communications', 'insights', 'ask', 'archive'] as const;
 export const DEFAULT_NAV: NavPrefs = { order: [...NAV_ITEMS], hidden: [], tabs: ['today', 'inbox', 'upcoming', 'routines'] };
 
 /** Overview: which widgets, in what order (ids from OVERVIEW_WIDGETS). */
-export const OVERVIEW_WIDGETS = ['capture', 'attention', 'due', 'routines', 'comms', 'waiting', 'upcoming', 'calendar', 'deadlines', 'projects', 'goals', 'wins'] as const;
+export const OVERVIEW_WIDGETS = ['capture', 'next', 'attention', 'suggestions', 'due', 'routines', 'comms', 'waiting', 'upcoming', 'calendar', 'deadlines', 'projects', 'goals', 'wins'] as const;
 export type OverviewWidget = (typeof OVERVIEW_WIDGETS)[number];
 export interface OverviewPrefs { order: OverviewWidget[]; hidden: OverviewWidget[] }
 export const DEFAULT_OVERVIEW: OverviewPrefs = { order: [...OVERVIEW_WIDGETS], hidden: [] };
@@ -339,6 +340,8 @@ export interface WorkingSet {
   blocks: TimeBlock[];
   /** a Google account's connection, as Settings shows it */
   google: GoogleStatus | null;
+  /** what you decided about suggestions (dismissed, snoozed, accepted) */
+  suggestionStates: SuggestionState[];
   nav: NavPrefs;
   /** pass back as `since` for the next delta; `epoch` changes when a restore makes deltas meaningless */
   cursor: string;

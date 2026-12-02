@@ -1,5 +1,6 @@
-// Today: what needs you now, what you must do, what you could do, what you're
-// waiting on, and what's coming (docs/product.md §5). Each task says why it's
+// Today: your day in brief (what to do first and why, appointments, open time,
+// suggestions), then what needs you now, what you must do, what you could do,
+// what you're waiting on, and what's coming (docs/product.md §5). Each task says why it's
 // here ("overdue 2 days", "deadline in 3 h", "a promise"). Adding from here
 // puts it on today.
 
@@ -22,6 +23,7 @@ import { useBoot } from '../components/Shell';
 import { Empty, PageHead } from '../components/ui';
 import { clock, longDate } from '../format';
 import { OccRow, SessionCard } from '../components/Occurrences';
+import { BriefingPanel } from '../components/Briefing';
 import { CLOSED, groupOf, type Occ, occState, sessionRank, sessionsOf, useAgenda } from '../store/routines';
 
 // today's appointments, blocks, capacity and preparation (Phase 6): loaded on its own, after the page
@@ -67,6 +69,7 @@ export function TodayPage() {
 
       <div className="stack s4">
         <div className="panel capture-panel"><CaptureBox scope={scope} compact placeholder="Add to today… e.g. “call the movers 3pm”" /></div>
+        <BriefingPanel />
         {evening && !reviewed && (m.must.length + m.could.length + m.now.length > 0) && (
           <Link to="/review" className="nudge"><Moon aria-hidden />Wrapping up? A two-minute look back, and pick tomorrow’s priorities.<span className="link">Review the day</span></Link>
         )}

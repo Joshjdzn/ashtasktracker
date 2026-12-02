@@ -37,8 +37,13 @@ import { loadDiscord, loadNotifySettings, saveDiscord, discordSealer, vapidKeys 
 import { type FetchFn, sendPush, topicFor } from './webpush';
 import { sendDiscord } from './discord';
 import { DEFAULT_CALENDAR_PREFS, type CalendarPrefs } from '../../shared/calendar/model';
+import { loadWorld } from '../intel/world';
+import { briefing, briefingText } from '../../shared/intel/briefing';
+import { detect, shown } from '../../shared/intel/detect';
 
 export const HORIZON_MS = 48 * 3_600_000;
+/** when each account was last looked at for urgent suggestions (so it's at most every half hour, not every minute) */
+const suggestionChecks = new Map<number, number>();
 const MAX_ATTEMPTS = 6;
 const STUCK_MS = 2 * 60_000;
 const PLANNED = ['reminder', 'routine', 'follow_up', 'agenda', 'review', 'escalation'];
@@ -216,6 +221,25 @@ export async function planUser(db: Db, userId: number, now: Date, s: NotifySetti
     }
   }
 
+  // urgent suggestions still open at their time (one notice a day at most; looked for at most every half hour until it's sent)
+  if (s.suggestions.on) {
+    const fireAt = resolve(today, s.suggestions.at, u.zone);
+    const last = suggestionChecks.get(userId) ?? 0;
+    if (now >= fireAt && now.getTime() < fireAt.getTime() + 4 * 3_600_000 && now.getTime() - last >= 30 * 60_000) {
+      const sentToday = await db.one(`SELECT 1 FROM notifications WHERE user_id = $1 AND dedupe_key = $2`, [userId, `suggest:${today}`]);
+      if (!sentToday) {
+        suggestionChecks.set(userId, now.getTime());
+        const { w, states } = await loadWorld(db, userId, now);
+        const urgent = shown(detect(w), states, w.day.today).filter((x) => x.urgent).slice(0, 3);
+        if (urgent.length) {
+          want({ key: `suggest:${today}`, category: 'suggestion', priority: 'normal', title: urgent.length === 1 ? urgent[0]!.title : `${urgent.length} things need a decision`,
+            body: urgent.length === 1 ? urgent[0]!.why : urgent.map((x) => x.title).join('; '), link: '/suggestions', subjectIds: [], channels: channelsFor(s, 'suggestion'),
+            fireAt: now, staleAfter: new Date(now.getTime() + 3 * 3_600_000) });
+        }
+      }
+    }
+  }
+
   // escalation: marked "escalate", sent, not acted on, still not done after a while: once more, by other channels
   const sent = await db.query<{ id: number; title: string; body: string; link: string; subject_ids: number[]; fire_at: string; esc: boolean }>(
     `SELECT n.id, n.title, n.body, n.link, n.subject_ids, n.fire_at,
@@ -269,35 +293,14 @@ async function freshen(db: Db, userId: number, n: NotifRow, now: Date, u: UserTi
     const reviewed = (await db.one<{ value: unknown }>(`SELECT value FROM user_settings WHERE user_id = $1 AND key = 'reviewedOn'`, [userId]))?.value;
     if (reviewed === today) return { cancel: 'Not sent: you’d reviewed the day already.', body: n.body };
   }
-  if (n.category === 'agenda') return { cancel: null, body: await agendaText(db, userId, today, u) };
+  if (n.category === 'agenda') return { cancel: null, body: await agendaText(db, userId, now) };
   return { cancel: null, body: n.body };
 }
 
-/** "3 to do today (1 overdue), 2 deadlines · first: Messages at 10 AM" */
-async function agendaText(db: Db, userId: number, today: string, u: UserTime): Promise<string> {
-  const c = await db.one<{ todo: string; overdue: string; due: string; waiting: string }>(
-    `SELECT count(*) FILTER (WHERE scheduled_date <= $2 AND kind <> 'occurrence') AS todo,
-            count(*) FILTER (WHERE deadline_date < $2 AND kind <> 'occurrence') AS overdue,
-            count(*) FILTER (WHERE deadline_date = $2 AND kind <> 'occurrence') AS due,
-            count(*) FILTER (WHERE follow_up_date <= $2 AND kind <> 'occurrence') AS waiting
-       FROM tasks WHERE user_id = $1 AND deleted_at IS NULL AND completed_at IS NULL AND status NOT IN ('someday')`, [userId, today]);
-  const first = await db.one<{ title: string; label: string | null; at: string }>(
-    `SELECT coalesce(g.name, t.title) AS title, t.slot_label AS label, t.window_start AS at FROM tasks t JOIN routines r ON r.id = t.routine_id
-       LEFT JOIN routine_groups g ON g.id = r.group_id WHERE t.user_id = $1 AND t.kind = 'occurrence' AND t.completed_at IS NULL AND t.deleted_at IS NULL
-        AND t.scheduled_time IS NOT NULL AND t.scheduled_date = $2 ORDER BY t.window_start LIMIT 1`, [userId, today]);
-  const n = (x: string | undefined) => Number(x ?? 0);
-  const parts = [`${n(c?.todo)} to do today${n(c?.overdue) ? ` (${n(c?.overdue)} overdue)` : ''}`];
-  if (n(c?.due)) parts.push(`${n(c?.due)} due today`);
-  if (n(c?.waiting)) parts.push(`${n(c?.waiting)} to follow up`);
-  if (first) parts.push(`first: ${first.title}${first.label ? ` (${first.label.toLowerCase()})` : ''} at ${clockText(new Date(first.at), u.zone)}`);
-  // your appointments today (Phase 6)
-  const dayStart = resolve(today, '00:00', u.zone), dayEnd = resolve(addDays(today, 1), '00:00', u.zone);
-  const appts = await db.query<{ title: string; start_at: string }>(
-    `SELECT e.title, e.start_at FROM events e JOIN calendars c ON c.id = e.calendar_id
-      WHERE e.user_id = $1 AND e.is_appointment AND NOT e.all_day AND e.deleted_at IS NULL AND e.status <> 'cancelled' AND c.deleted_at IS NULL
-        AND e.start_at >= $2 AND e.start_at < $3 ORDER BY e.start_at`, [userId, dayStart.toISOString(), dayEnd.toISOString()]);
-  if (appts.length) parts.push(`${appts.length === 1 ? 'an appointment' : `${appts.length} appointments`}: ${appts[0]!.title} at ${clockText(new Date(appts[0]!.start_at), u.zone)}${appts.length > 1 ? ' first' : ''}`);
-  return parts.join(' · ');
+/** The morning agenda: the daily briefing (shared/intel/briefing.ts) as words, so it says what Today says. */
+async function agendaText(db: Db, userId: number, now: Date): Promise<string> {
+  const { w, states } = await loadWorld(db, userId, now);
+  return briefingText(briefing(w, states));
 }
 
 /** When quiet hours end next (your zone). */

@@ -49,6 +49,7 @@ const WeeklyReviewPage = lazy(() => import('./pages/WeeklyReview').then((m) => (
 const ProjectsPage = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectsPage })));
 const ProjectPage = lazy(() => import('./pages/Projects').then((m) => ({ default: m.ProjectPage })));
 const CalendarPage = lazy(() => import('./pages/Calendar').then((m) => ({ default: m.CalendarPage })));
+const SuggestionsPage = lazy(() => import('./pages/Suggestions').then((m) => ({ default: m.SuggestionsPage })));
 const later = (page: ReactNode) => <Suspense fallback={<Loading label="Opening…" />}>{page}</Suspense>;
 
 // The last profile this device saw, so the app can open offline (with this
@@ -146,6 +147,7 @@ function App({ boot }: { boot: Bootstrap }) {
         <Route path="focus" element={later(<FocusPage />)} />
         <Route path="notifications" element={later(<NotificationsPage />)} />
         <Route path="overview" element={later(<OverviewPage />)} />
+        <Route path="suggestions" element={later(<SuggestionsPage />)} />
         <Route path="review" element={later(<ReviewPage />)} />
         <Route path="review/week" element={later(<WeeklyReviewPage />)} />
         <Route path="waiting" element={later(<WaitingPage />)} />

@@ -9,7 +9,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowDown, ArrowUp, CalendarClock, CalendarDays, Check, EyeOff, Flag, Hourglass, LayoutDashboard, MessagesSquare, Plus, Repeat, RotateCcw, Sparkles, Target, Zap,
+  AlertTriangle, ArrowDown, ArrowUp, CalendarClock, CalendarDays, Check, EyeOff, Flag, Hourglass, LayoutDashboard, Lightbulb, ListOrdered, MessagesSquare, Plus, Repeat, RotateCcw, Sparkles, Target, Zap,
 } from 'lucide-react';
 import { addDays } from '../../../shared/time/civil';
 import { waitingModel } from '../../../shared/tasks/commitments';
@@ -30,10 +30,14 @@ import { OccRow, progressText } from '../components/Occurrences';
 import { Button, PageHead } from '../components/ui';
 import { dayInline, dayLabel, minutesLabel, whenLabel } from '../format';
 import { focusPath } from './Focus';
+import { useSuggestions, useWorld } from '../intel/use';
+import { recommend } from '../../../shared/intel/focus';
+import { deadlineRisks, projectRisks } from '../../../shared/intel/schedule';
+import { NextUp, SuggestionList } from '../components/Intel';
 
 type WidgetId = (typeof OVERVIEW_WIDGETS)[number];
 const TITLES: Record<WidgetId, string> = {
-  capture: 'Quick capture', attention: 'Needs you now', due: 'Due today and overdue', routines: 'Today’s routines', comms: 'Communications',
+  capture: 'Quick capture', next: 'What’s next, and why', suggestions: 'Suggestions', attention: 'Needs you now', due: 'Due today and overdue', routines: 'Today’s routines', comms: 'Communications',
   waiting: 'Waiting on others', upcoming: 'Coming up', calendar: 'This week’s time', deadlines: 'Important deadlines', projects: 'Active projects', goals: 'This week’s goals', wins: 'Recently done',
 };
 const WIDE: ReadonlySet<WidgetId> = new Set(['capture']);
@@ -103,6 +107,8 @@ function Quiet({ children }: { children: ReactNode }) { return <p className="wid
 function Widget({ id }: { id: WidgetId }) {
   switch (id) {
     case 'capture': return <CaptureWidget />;
+    case 'next': return <NextWidget />;
+    case 'suggestions': return <SuggestionsWidget />;
     case 'attention': return <AttentionWidget />;
     case 'due': return <DueWidget />;
     case 'routines': return <RoutinesWidget />;
@@ -120,6 +126,30 @@ function Widget({ id }: { id: WidgetId }) {
 function CaptureWidget() {
   const scope: CaptureScope = { defaults: {}, label: 'Inbox' };
   return <><Head icon={<Plus />} title={TITLES.capture} /><CaptureBox scope={scope} compact placeholder="Capture anything… e.g. “call the vet tomorrow 9am”" /></>;
+}
+
+/** What deserves attention next (shared/intel/focus.ts), with why; and deadlines or projects your time won't cover. */
+function NextWidget() {
+  const w = useWorld();
+  const items = useMemo(() => recommend(w), [w]);
+  const risks = useMemo(() => [...deadlineRisks(w, 7).map((r) => ({ key: r.due, why: r.why })), ...projectRisks(w).map((r) => ({ key: `p${String(r.project.id)}`, why: r.why }))].slice(0, 3), [w]);
+  return (
+    <>
+      <Head icon={<ListOrdered />} title={TITLES.next} count={items.length} to="/" link="Today" />
+      {items.length === 0 ? <Quiet>Nothing is due or planned for today.</Quiet> : <NextUp items={items.slice(0, 4)} more={Math.max(0, items.length - 4)} hideDate />}
+      {risks.map((r) => <p key={r.key} className="widget-note"><AlertTriangle aria-hidden className="inline-icon" /> {r.why}</p>)}
+    </>
+  );
+}
+
+function SuggestionsWidget() {
+  const { shown } = useSuggestions();
+  return (
+    <>
+      <Head icon={<Lightbulb />} title={TITLES.suggestions} count={shown.length} to="/suggestions" link="All" />
+      {shown.length === 0 ? <Quiet>Nothing to suggest right now.</Quiet> : <SuggestionList list={shown.slice(0, 3)} compact />}
+    </>
+  );
 }
 
 function AttentionWidget() {

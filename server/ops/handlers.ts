@@ -17,6 +17,7 @@ import { loadGroups, loadPauses, loadRoutines } from '../routines/load';
 import { logReply } from '../people/notes';
 import { pinLinks } from '../calendar/propagate';
 import { loadBlocks, loadCalendars, loadEvents, loadLinks } from '../calendar/load';
+import { loadSuggestionStates } from '../intel/load';
 
 export interface OpCtx { db: Db; userId: number; batchId: string; actor: Actor; now: Date }
 export type Result = Omit<OpResult, 'id' | 'ok'>;
@@ -248,6 +249,8 @@ export type PeopleOpType = Extract<Op['type'], `note.${string}` | 'task.followed
 export type ToolOpType = Extract<Op['type'], `field.${string}` | `template.${string}` | 'review.save' | `attachment.${string}`>;
 /** The ops server/calendar/handlers.ts answers: appointments, links, time blocks, calendars. */
 export type CalendarOpType = Extract<Op['type'], `event.${string}` | `link.${string}` | `block.${string}` | 'calendar.update'>;
+/** The ops server/intel/handlers.ts answers: approved proposals, decisions about suggestions. */
+export type IntelOpType = Extract<Op['type'], 'proposal.apply' | 'suggestion.act'>;
 
 export const taskResult = async (c: OpCtx, ids: number[]): Promise<Result> => ({ tasks: await loadTasks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids]) });
 
@@ -272,7 +275,7 @@ async function fieldIds(c: OpCtx, refs: Ref[]): Promise<number[]> {
   return out;
 }
 
-export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType | ToolOpType | CalendarOpType> = {
+export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType | ToolOpType | CalendarOpType | IntelOpType> = {
   async 'task.create'(c, op) {
     const id = await createTask(c, op.key, op.fields, 'quick_add');
     return taskResult(c, [id]);
@@ -591,6 +594,7 @@ export const TASK_HANDLERS: Omit<Handlers, RoutineOpType | PeopleOpType | ToolOp
       links: ids('link').length ? await loadLinks(c.db, c.userId, 'l.id = ANY($2::bigint[])', [ids('link')]) : undefined,
       blocks: ids('block').length ? await loadBlocks(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('block')]) : undefined,
       calendars: ids('calendar').length ? await loadCalendars(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('calendar')]) : undefined,
+      suggestionStates: ids('suggestion').length ? await loadSuggestionStates(c.db, c.userId, 'id = ANY($2::bigint[])', [ids('suggestion')]) : undefined,
     };
   },
 };

@@ -4,7 +4,9 @@
 // another device is never silently overwritten.
 
 import { useMemo } from 'react';
-import type { Op } from '../../../shared/ops';
+import type { ApplyableOp, Op, SuggestionRef } from '../../../shared/ops';
+import type { ProposalSource, SuggestionFeedback } from '../../../shared/intel/kinds';
+import { refOf, type SuggestedAction, type Suggestion } from '../../../shared/intel/detect';
 import { OPEN_ENDED, PROJECT_STATUSES, type Contact, type HealthOverrides, type Note, type NoteKind, type PersonCategory, type NavPrefs, type OverviewPrefs, type Project, type ProjectHealth, type Ref, type ReviewProgress, type Role, type SavedView, type Task, type TaskChanges, type TaskPerson, type Area, type Person, type Routine, type RoutineGroup, type RoutinePause } from '../../../shared/tasks/model';
 import type { CustomField, FieldType, FieldOptions, FieldValue } from '../../../shared/fields';
 import type { InstanceInput, Template, TemplatePayloadInput } from '../../../shared/templates/model';
@@ -646,7 +648,33 @@ function actions(store: Store, toast: Toast) {
     update(t, { people: role ? [...rest, { personId, role }] : rest });
   }
 
+  // ── proposals and suggestions (Phase 7): nothing changes until you approve it, and then as one step (one Undo) ──
+  const intel = {
+    /** Make a proposal you approved: its operations as one change. */
+    apply(source: ProposalSource, label: string, ops: ApplyableOp[], suggestion?: SuggestionRef) {
+      if (!ops.length) return null;
+      return run({ type: 'proposal.apply', source, label: label.slice(0, 200), ops, ...(suggestion ? { suggestion } : {}) }, label);
+    },
+    accept(s: Suggestion, action: SuggestedAction) {
+      return intel.apply('suggestion', action.label, action.ops, refOf(s));
+    },
+    dismiss(s: Suggestion, feedback?: SuggestionFeedback) {
+      return run({ type: 'suggestion.act', suggestion: refOf(s), action: 'dismiss', ...(feedback ? { feedback } : {}) }, `Dismissed: ${s.title}`);
+    },
+    snooze(s: Suggestion, until: string, label: string) {
+      return run({ type: 'suggestion.act', suggestion: refOf(s), action: 'snooze', until }, `Snoozed until ${label}: ${s.title}`);
+    },
+    rate(s: Suggestion, feedback: SuggestionFeedback) {
+      run({ type: 'suggestion.act', suggestion: refOf(s), action: 'feedback', feedback });
+      toast({ kind: 'ok', message: 'Thanks: noted.' });
+    },
+    bringBack(s: Suggestion) {
+      return run({ type: 'suggestion.act', suggestion: refOf(s), action: 'reopen' }, `Brought back: ${s.title}`);
+    },
+  };
+
   return {
+    intel,
     updateEach, field, template, saveReview, attachment, setHealth, cal,
     undo, undoBatch, update, updateMany, complete, completeMany, reopen, toggle, schedule, setStatus, move, remove, restore, create, addSubtask,
     capture, captureMany, checklist, depend, project, area, person, note, importantDate, nudge, setMilestone, view, setNav, resolveConflict, setPersonRole,

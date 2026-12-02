@@ -153,7 +153,7 @@ describe('the device’s guess matches what the server does', () => {
       tasks: await loadTasks(t.db, userId, 'true'), projects: await loadProjects(t.db, userId), areas: await loadAreas(t.db, userId),
       people: await loadPeople(t.db, userId), notes: [], views: await loadViews(t.db, userId), tags: [], nav: { order: [], hidden: [], tabs: [] }, cursor: '', epoch: '', full: true,
       routines: [], groups: [], pauses: [], timer: null, settings: { overview: null, priorities: null, reviewedOn: null, projectHealth: null, availability: null, calendar: null }, fields: [], templates: [], reviews: [],
-      calendars: [], events: [], links: [], blocks: [], google: null,
+      calendars: [], events: [], links: [], blocks: [], google: null, suggestionStates: [],
     };
     const server = fromLists(ws);
     // compare by key, with references as keys too (ids differ, that's expected)
@@ -194,7 +194,7 @@ describe('the device’s guess matches what the server does', () => {
     const ws: WorkingSet = {
       tasks: await loadTasks(t.db, userId, 'true'), projects: [], areas: [], people: [], notes: [], views: [], tags: [], nav: { order: [], hidden: [], tabs: [] }, cursor: '', epoch: '', full: true,
       routines: [], groups: [], pauses: [], timer: null, settings: { overview: null, priorities: null, reviewedOn: null, projectHealth: null, availability: null, calendar: null }, fields: [], templates: [], reviews: [],
-      calendars: await loadCalendars(t.db, userId), events: await loadEvents(t.db, userId), links: await loadLinks(t.db, userId), blocks: await loadBlocks(t.db, userId), google: null,
+      calendars: await loadCalendars(t.db, userId), events: await loadEvents(t.db, userId), links: await loadLinks(t.db, userId), blocks: await loadBlocks(t.db, userId), google: null, suggestionStates: [],
     };
     const server = fromLists(ws);
     const keyOf = (d: Data, ref: Ref) => find(d, d.tasks, ref)?.key;

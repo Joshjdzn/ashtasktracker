@@ -20,6 +20,7 @@ import { BLOCK_WINDOW, EVENT_WINDOW, loadBlocks, loadCalendars, loadEvents, load
 import { runOps } from '../ops/run';
 import { loadGroups, loadPauses, loadRoutines, loadTimer, resolveRoutineRef } from '../routines/load';
 import '../tasks/specs';
+import { loadSuggestionStates } from '../intel/load';
 
 /** Recently finished work stays on the device (Done today, quick undo); older work is in the archive. */
 const KEEP_DONE_DAYS = 14;
@@ -64,16 +65,17 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     ]);
     // the calendar: your calendars, the events a device keeps (a month back to six months ahead, and any appointment or
     // event a task is tied to), links and blocks; Google's connection without anything secret
-    const [calendars, events, links, blocks, google] = await Promise.all([
+    const [calendars, events, links, blocks, google, suggestionStates] = await Promise.all([
       full ? loadCalendars(ctx.db, userId, 'deleted_at IS NULL') : loadCalendars(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadEvents(ctx.db, userId, EVENT_WINDOW) : loadEvents(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadLinks(ctx.db, userId, 'l.deleted_at IS NULL') : loadLinks(ctx.db, userId, 'l.updated_at > $2', [since]),
       full ? loadBlocks(ctx.db, userId, BLOCK_WINDOW) : loadBlocks(ctx.db, userId, 'updated_at > $2', [since]),
       loadGoogleStatus(ctx.db, userId),
+      full ? loadSuggestionStates(ctx.db, userId) : loadSuggestionStates(ctx.db, userId, 'updated_at > $2', [since]),
     ]);
     return {
       tasks, projects, areas, people, notes, views, fields, templates, reviews, tags: tags.map((t) => t.name), nav, routines, groups, pauses, timer, settings,
-      calendars, events, links, blocks, google, cursor: u!.now, epoch: u!.epoch, full,
+      calendars, events, links, blocks, google, suggestionStates, cursor: u!.now, epoch: u!.epoch, full,
     } satisfies WorkingSet;
   });
 

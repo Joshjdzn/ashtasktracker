@@ -78,6 +78,8 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'calendars', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'events', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
   { name: 'task_event_links', mode: 'replace', userColumn: null, parent: { table: 'tasks', column: 'task_id' }, orderBy: 'id', sequence: 'id' },
+  // what you decided about suggestions (dismissed, snoozed, accepted), so a restore doesn't bring back ones you set aside
+  { name: 'suggestion_states', mode: 'replace', userColumn: 'user_id', orderBy: 'id', sequence: 'id' },
 ];
 
 // notifications and deliveries are a log the planner remakes; push subscriptions belong to a device's browser (it subscribes again)
@@ -86,8 +88,9 @@ export const BACKUP_TABLES: TableSpec[] = [
 // backup_ops, offsite_snapshots, offsite_files and offsite_cleanup_runs: bookkeeping about the backups themselves (R33)
 // calendar_accounts hold sealed Google tokens (reconnecting finds the calendars again by email); oauth_states are
 // sign-ins in progress; event_series is how far each series has been fetched (fetched again after a restore)
+// ai_requests: a usage log of AI requests (counts and sizes only), which the limits are counted from
 export const NOT_BACKED_UP = ['schema_migrations', 'sessions', 'login_attempts', 'api_tokens', 'app_settings', 'request_keys', 'job_runs', 'backups', 'notifications', 'deliveries', 'push_subscriptions', 'blobs',
-  'backup_ops', 'offsite_snapshots', 'offsite_files', 'offsite_cleanup_runs', 'calendar_accounts', 'oauth_states', 'event_series', 'calendar_feeds'];
+  'backup_ops', 'offsite_snapshots', 'offsite_files', 'offsite_cleanup_runs', 'calendar_accounts', 'oauth_states', 'event_series', 'calendar_feeds', 'ai_requests'];
 
 /** The attachment content (SHA-256) a snapshot's rows name. */
 export const blobRefsOf = (tables: Record<string, Row[]>): string[] =>

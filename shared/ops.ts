@@ -13,8 +13,10 @@ import { POLICIES, RuleSpecSchema } from './recurrence/rule';
 import { ItemNotifySchema } from './notify';
 import { type CustomField, FIELD_TYPES, FieldNameSchema, FieldOptionsSchema } from './fields';
 import { InstanceInputSchema, type Template, TemplatePayloadSchema } from './templates/model';
+import { PROPOSAL_SOURCES, SUGGESTION_FEEDBACK, SUGGESTION_KINDS, type SuggestionState } from './intel/kinds';
 import { AvailabilitySchema, BlockFields, type CalEvent, type Calendar, CalendarPrefsSchema, EventFields, LinkFields, type TaskLink, type TimeBlock } from './calendar/model';
 
+export const MAX_OPS_PER_REQUEST = 100;
 const uuid = z.uuid();
 /** when the change was made on the device (offline changes arrive later); the server keeps it within reason */
 const base = { id: uuid, at: z.iso.datetime().optional() };
@@ -100,22 +102,58 @@ const occurrence = z.object({ routineRef: ref, key: z.string().min(1).max(40) })
 
 const NavSchema = z.object({ order: z.array(z.string().max(80)).max(60), hidden: z.array(z.string().max(80)).max(60), tabs: z.array(z.string().max(80)).max(4) });
 
-export const OpSchema = z.discriminatedUnion('type', [
+/**
+ * The ops a proposal may contain (an accepted suggestion, captured text, a
+ * schedule or an assistant's change you approved): creating and editing only.
+ * Nothing that deletes, undoes, changes settings or reaches another account.
+ */
+const APPLYABLE = [
   z.object({ ...base, type: z.literal('task.create'), key: uuid, fields: TaskFields }),
   z.object({ ...base, type: z.literal('task.update'), ref, changes: TaskFields, base: z.record(z.string(), z.unknown()), completeSubtasks: z.boolean().optional() }),
-  z.object({ ...base, type: z.literal('task.bulkCreate'), items: z.array(z.object({ key: uuid, parentKey: uuid.nullable(), fields: TaskFields })).min(1).max(200) }),
-  z.object({ ...base, type: z.literal('task.bulkUpdate'), refs: z.array(ref).min(1).max(500), changes: TaskFields, bases: z.record(z.string(), z.record(z.string(), z.unknown())) }),
   /** different changes to several tasks, as one step (a Board move of several cards, a Timeline shift with what waits for it) */
   z.object({ ...base, type: z.literal('task.updateEach'), items: z.array(z.object({ ref, changes: TaskFields, base: z.record(z.string(), z.unknown()) })).min(1).max(200) }),
+  z.object({ ...base, type: z.literal('checklist.add'), taskRef: ref, key: uuid, text: z.string().trim().min(1).max(500), rank: z.string().min(1).max(64) }),
+  z.object({ ...base, type: z.literal('dependency.add'), taskRef: ref, dependsOnRef: ref }),
+  z.object({ ...base, type: z.literal('project.create'), key: uuid, fields: ProjectFields }),
+  z.object({ ...base, type: z.literal('person.create'), key: uuid, fields: PersonFields }),
+  z.object({ ...base, type: z.literal('note.create'), key: uuid, fields: NoteFields }),
+  /** Nudge: you followed up (with someone, on a task): a note in both logs, and the next follow-up date (null: none). Sends nothing. */
+  z.object({ ...base, type: z.literal('task.followedUp'), taskRef: ref, personRef: ref.nullable(), noteKey: uuid, note: z.string().trim().max(20000).optional(), next: TaskFields.shape.followUpDate.unwrap().nullable() }),
+  z.object({ ...base, type: z.literal('event.create'), key: uuid, fields: EventFields }),
+  /** tie a task to an appointment; with apply, its dates are set from the appointment now */
+  z.object({ ...base, type: z.literal('link.create'), key: uuid, taskRef: ref, eventRef: ref, fields: LinkFields, apply: z.boolean().optional() }),
+  z.object({ ...base, type: z.literal('block.create'), key: uuid, taskRef: ref, fields: BlockFields }),
+  z.object({ ...base, type: z.literal('project.update'), ref, changes: ProjectFields, base: z.record(z.string(), z.unknown()) }),
+  /** an area reviewed: its cadence starts again */
+  z.object({ ...base, type: z.literal('area.reviewed'), ref }),
+] as const;
+export const ApplyableOpSchema = z.discriminatedUnion('type', APPLYABLE);
+export type ApplyableOp = z.infer<typeof ApplyableOpSchema>;
+export const APPLYABLE_TYPES: ReadonlySet<string> = new Set(APPLYABLE.map((o) => o.shape.type.value));
+
+/** A suggestion, as a decision about it names it: its kind, what it's about ("task:12", "date:2026-12-11"), and its facts. */
+export const SuggestionRefSchema = z.object({
+  kind: z.enum(SUGGESTION_KINDS),
+  subjects: z.array(z.string().regex(/^(task|project|person|area|event|routine):(\d+|k:[0-9a-f-]{36})$|^date:\d{4}-\d{2}-\d{2}$/)).min(1).max(10),
+  fingerprint: z.string().min(1).max(500),
+});
+export type SuggestionRef = z.infer<typeof SuggestionRefSchema>;
+
+export const OpSchema = z.discriminatedUnion('type', [
+  ...APPLYABLE,
+  /** several changes you approved, made as one (one Undo): an accepted suggestion, what you kept from captured text, a schedule, an assistant's proposal */
+  z.object({ ...base, type: z.literal('proposal.apply'), source: z.enum(PROPOSAL_SOURCES), label: z.string().trim().min(1).max(200),
+    ops: z.array(ApplyableOpSchema).min(1).max(MAX_OPS_PER_REQUEST), suggestion: SuggestionRefSchema.optional() }),
+  /** a suggestion dismissed (with what was wrong with it, if you say), snoozed to a day, rated, or brought back */
+  z.object({ ...base, type: z.literal('suggestion.act'), suggestion: SuggestionRefSchema, action: z.enum(['dismiss', 'snooze', 'feedback', 'reopen']),
+    until: civil.optional(), feedback: z.enum(SUGGESTION_FEEDBACK).optional(), note: z.string().trim().max(500).optional() }),
+  z.object({ ...base, type: z.literal('task.bulkCreate'), items: z.array(z.object({ key: uuid, parentKey: uuid.nullable(), fields: TaskFields })).min(1).max(200) }),
+  z.object({ ...base, type: z.literal('task.bulkUpdate'), refs: z.array(ref).min(1).max(500), changes: TaskFields, bases: z.record(z.string(), z.record(z.string(), z.unknown())) }),
   z.object({ ...base, type: z.literal('task.delete'), refs: z.array(ref).min(1).max(500) }),
   z.object({ ...base, type: z.literal('task.restore'), refs: z.array(ref).min(1).max(500) }),
-  z.object({ ...base, type: z.literal('checklist.add'), taskRef: ref, key: uuid, text: z.string().trim().min(1).max(500), rank: z.string().min(1).max(64) }),
   z.object({ ...base, type: z.literal('checklist.update'), taskRef: ref, ref, changes: ChecklistFields, base: z.record(z.string(), z.unknown()) }),
   z.object({ ...base, type: z.literal('checklist.delete'), taskRef: ref, ref }),
-  z.object({ ...base, type: z.literal('dependency.add'), taskRef: ref, dependsOnRef: ref }),
   z.object({ ...base, type: z.literal('dependency.remove'), taskRef: ref, dependsOnRef: ref }),
-  z.object({ ...base, type: z.literal('project.create'), key: uuid, fields: ProjectFields }),
-  z.object({ ...base, type: z.literal('project.update'), ref, changes: ProjectFields, base: z.record(z.string(), z.unknown()) }),
   z.object({ ...base, type: z.literal('project.delete'), ref }),
   z.object({ ...base, type: z.literal('section.create'), projectRef: ref, key: uuid, fields: SectionFields }),
   z.object({ ...base, type: z.literal('section.update'), projectRef: ref, ref, changes: SectionFields }),
@@ -123,7 +161,6 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('area.create'), key: uuid, fields: AreaFields }),
   z.object({ ...base, type: z.literal('area.update'), ref, changes: AreaFields, base: z.record(z.string(), z.unknown()) }),
   z.object({ ...base, type: z.literal('area.delete'), ref }),
-  z.object({ ...base, type: z.literal('person.create'), key: uuid, fields: PersonFields }),
   z.object({ ...base, type: z.literal('person.update'), ref, changes: PersonFields, base: z.record(z.string(), z.unknown()) }),
   z.object({ ...base, type: z.literal('view.create'), key: uuid, fields: ViewFields }),
   z.object({ ...base, type: z.literal('view.update'), ref, changes: ViewFields }),
@@ -161,13 +198,8 @@ export const OpSchema = z.discriminatedUnion('type', [
   /** time spent without the timer ("45 min yesterday"); negative corrects */
   z.object({ ...base, type: z.literal('time.add'), taskRef: ref, minutes: z.number().int().min(-1440).max(1440).refine((n) => n !== 0, 'Add some minutes.'), note: z.string().max(500).optional() }),
   // notes: a dated log on a person, a task or a project
-  z.object({ ...base, type: z.literal('note.create'), key: uuid, fields: NoteFields }),
   z.object({ ...base, type: z.literal('note.update'), ref, changes: NoteFields, base: z.record(z.string(), z.unknown()) }),
   z.object({ ...base, type: z.literal('note.delete'), ref }),
-  /** Nudge: you followed up (with someone, on a task): a note in both logs, and the next follow-up date (null: none). Sends nothing. */
-  z.object({ ...base, type: z.literal('task.followedUp'), taskRef: ref, personRef: ref.nullable(), noteKey: uuid, note: z.string().trim().max(20000).optional(), next: TaskFields.shape.followUpDate.unwrap().nullable() }),
-  /** an area reviewed: its cadence starts again */
-  z.object({ ...base, type: z.literal('area.reviewed'), ref }),
   // custom fields: definitions (values travel on tasks)
   z.object({ ...base, type: z.literal('field.create'), key: uuid, fields: CustomFieldFields.required({ name: true, type: true }) }),
   z.object({ ...base, type: z.literal('field.update'), ref, changes: CustomFieldFields.omit({ type: true }) }),
@@ -186,18 +218,14 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('attachment.delete'), ref }),
   z.object({ ...base, type: z.literal('attachment.restore'), ref }),
   // the calendar (Phase 6): appointments made here, tasks tied to them, time blocks, which calendars show
-  z.object({ ...base, type: z.literal('event.create'), key: uuid, fields: EventFields }),
   z.object({ ...base, type: z.literal('event.update'), ref, changes: EventFields.partial(), base: z.record(z.string(), z.unknown()) }),
   z.object({ ...base, type: z.literal('event.delete'), ref }),
   /** a Google event you treat as an appointment (or stop treating as one) */
   z.object({ ...base, type: z.literal('event.mark'), ref, appointment: z.boolean() }),
-  /** tie a task to an appointment; with apply, its dates are set from the appointment now */
-  z.object({ ...base, type: z.literal('link.create'), key: uuid, taskRef: ref, eventRef: ref, fields: LinkFields, apply: z.boolean().optional() }),
   z.object({ ...base, type: z.literal('link.update'), ref, changes: LinkFields, apply: z.boolean().optional() }),
   z.object({ ...base, type: z.literal('link.delete'), ref }),
   /** the appointment changed and you were asked: move the task (or leave it); cancelled: cancel, keep or unlink */
   z.object({ ...base, type: z.literal('link.decide'), ref, action: z.enum(['move', 'leave', 'cancel', 'keep', 'unlink']) }),
-  z.object({ ...base, type: z.literal('block.create'), key: uuid, taskRef: ref, fields: BlockFields }),
   z.object({ ...base, type: z.literal('block.update'), ref, changes: BlockFields, base: z.record(z.string(), z.unknown()) }),
   z.object({ ...base, type: z.literal('block.delete'), ref }),
   /** this block's time is over (or not); with record, its length is added to the task's recorded time */
@@ -212,7 +240,6 @@ export const OpSchema = z.discriminatedUnion('type', [
 ]);
 export type Op = z.infer<typeof OpSchema>;
 export type OpType = Op['type'];
-export const MAX_OPS_PER_REQUEST = 100;
 
 export interface Conflict { field: string; mine: unknown; theirs: unknown }
 
@@ -243,6 +270,8 @@ export interface OpResult {
   pauses?: RoutinePause[];
   /** the running timer after this change (null: none running) */
   timer?: RunningTimer | null;
+  /** your decisions about suggestions this change made */
+  suggestionStates?: SuggestionState[];
   /** tasks that left the working set (deleted) */
   removed?: string[];
   conflicts?: Conflict[];

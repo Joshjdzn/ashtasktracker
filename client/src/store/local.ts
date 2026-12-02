@@ -12,7 +12,8 @@
 // the same key, arrives. References are kept canonical: the server id once
 // it's known, otherwise "k:<key>".
 
-import type { Op } from '../../../shared/ops';
+import type { Op, SuggestionRef } from '../../../shared/ops';
+import type { SuggestionState } from '../../../shared/intel/kinds';
 import {
   type Area, type ChecklistItem, DEFAULT_NAV, FOLLOWED_UP, type NavPrefs, type Note, type Person, type Project, type Ref, type Routine, type RoutineGroup, type RoutinePause,
   type RunningTimer, type SavedView, type SyncedSettings, type Task, type TaskChanges, TERMINAL, isLocalRef, NOT_AN_OCCURRENCE, NO_SETTINGS,
@@ -51,6 +52,8 @@ export interface Data {
   blocks: Map<string, TimeBlock>;
   /** Google's connection (nothing secret) */
   google: GoogleStatus | null;
+  /** what you decided about suggestions, by key (the suggestions themselves are made from the rest) */
+  suggestions: Map<string, SuggestionState>;
   routines: Map<string, Routine>;
   groups: Map<string, RoutineGroup>;
   pauses: Map<string, RoutinePause>;
@@ -69,7 +72,7 @@ export interface Entry { op: Op; at: string; preview?: Op[] }
 
 export const emptyData = (): Data => ({
   tasks: new Map(), projects: new Map(), areas: new Map(), people: new Map(), notes: new Map(), views: new Map(), fields: new Map(), templates: new Map(), reviews: new Map(),
-  calendars: new Map(), events: new Map(), links: new Map(), blocks: new Map(), google: null,
+  calendars: new Map(), events: new Map(), links: new Map(), blocks: new Map(), google: null, suggestions: new Map(),
   routines: new Map(), groups: new Map(), pauses: new Map(), timer: null, settings: NO_SETTINGS, tags: [], nav: DEFAULT_NAV, keys: new Map(),
 });
 const reviewKey = (r: Pick<Review, 'kind' | 'periodStart'>) => `${r.kind}:${r.periodStart}`;
@@ -82,6 +85,7 @@ type Lists = {
   routines?: Routine[]; groups?: RoutineGroup[]; pauses?: RoutinePause[]; timer?: RunningTimer | null; settings?: SyncedSettings; notes?: Note[];
   fields?: CustomField[]; templates?: Template[]; reviews?: Review[];
   calendars?: Calendar[]; events?: CalEvent[]; links?: TaskLink[]; blocks?: TimeBlock[]; google?: GoogleStatus | null;
+  suggestionStates?: SuggestionState[];
 };
 
 /** From what sync sends (or this device saved; a copy saved before routines existed has none). */
@@ -90,6 +94,7 @@ export function fromLists(w: Lists): Data {
     tasks: index(w.tasks), projects: index(w.projects), areas: index(w.areas), people: index(w.people), notes: index(w.notes ?? []), views: index(w.views),
     fields: index(w.fields ?? []), templates: index(w.templates ?? []), reviews: new Map((w.reviews ?? []).map((r) => [reviewKey(r), r])),
     calendars: index(w.calendars ?? []), events: index(w.events ?? []), links: index(w.links ?? []), blocks: index(w.blocks ?? []), google: w.google ?? null,
+    suggestions: new Map((w.suggestionStates ?? []).map((s) => [s.key, s])),
     routines: index(w.routines ?? []), groups: index(w.groups ?? []), pauses: index(w.pauses ?? []), timer: w.timer ?? null,
     settings: { ...NO_SETTINGS, ...(w.settings ?? {}) }, tags: [...w.tags], nav: w.nav, keys: new Map(),
   };
@@ -102,6 +107,7 @@ export function toLists(d: Data): Required<Lists> {
     tasks: [...d.tasks.values()], projects: [...d.projects.values()], areas: [...d.areas.values()], people: [...d.people.values()], notes: [...d.notes.values()], views: [...d.views.values()],
     fields: [...d.fields.values()], templates: [...d.templates.values()], reviews: [...d.reviews.values()],
     calendars: [...d.calendars.values()], events: [...d.events.values()], links: [...d.links.values()], blocks: [...d.blocks.values()], google: d.google,
+    suggestionStates: [...d.suggestions.values()],
     routines: [...d.routines.values()], groups: [...d.groups.values()], pauses: [...d.pauses.values()], timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav,
   };
 }
@@ -119,7 +125,7 @@ export function copy(d: Data): Data {
   return {
     tasks: new Map(d.tasks), projects: new Map(d.projects), areas: new Map(d.areas), people: new Map(d.people), notes: new Map(d.notes), views: new Map(d.views),
     fields: new Map(d.fields), templates: new Map(d.templates), reviews: new Map(d.reviews),
-    calendars: new Map(d.calendars), events: new Map(d.events), links: new Map(d.links), blocks: new Map(d.blocks), google: d.google,
+    calendars: new Map(d.calendars), events: new Map(d.events), links: new Map(d.links), blocks: new Map(d.blocks), google: d.google, suggestions: new Map(d.suggestions),
     routines: new Map(d.routines), groups: new Map(d.groups), pauses: new Map(d.pauses), timer: d.timer, settings: d.settings, tags: d.tags, nav: d.nav, keys: new Map(d.keys),
   };
 }
@@ -149,7 +155,7 @@ export const sameRef = (d: Data, a: Ref | null, b: Ref | null) => a != null && b
 // ── merging what the server sends ─────────────────────────────────────────
 
 type Records = Pick<OpResult, 'tasks' | 'projects' | 'areas' | 'people' | 'notes' | 'views' | 'nav' | 'routines' | 'groups' | 'pauses' | 'timer' | 'fields' | 'templates' | 'reviews'
-  | 'calendars' | 'events' | 'links' | 'blocks'> & { tags?: string[]; settings?: Partial<SyncedSettings>; google?: GoogleStatus | null };
+  | 'calendars' | 'events' | 'links' | 'blocks' | 'suggestionStates'> & { tags?: string[]; settings?: Partial<SyncedSettings>; google?: GoogleStatus | null };
 
 /** Take the server's versions. A task only moves forward (a late, older copy never replaces a newer one). */
 export function merge(base: Data, r: Records): Data {
@@ -184,6 +190,10 @@ export function merge(base: Data, r: Records): Data {
   take(d.links, r.links);
   take(d.blocks, r.blocks);
   if (r.google !== undefined) d.google = r.google;
+  for (const x of r.suggestionStates ?? []) {
+    const cur = d.suggestions.get(x.key);
+    if (!cur || x.updatedAt >= cur.updatedAt) d.suggestions.set(x.key, x);
+  }
   take(d.routines, r.routines);
   for (const x of r.routines ?? []) for (const v of x.rules) if (v.key) d.keys.set(v.key, String(v.id));
   take(d.groups, r.groups);
@@ -332,6 +342,21 @@ function pinLinks(d: Data, t: Task, changes: TaskChanges, at: string) {
   for (const l of d.links.values()) {
     if (!l.deletedAt && !l.pinnedAt && sameRef(d, l.taskId, t.id) && l.moves.some((m) => dates.includes(m))) d.links.set(String(l.id), { ...l, pinnedAt: at, updatedAt: at });
   }
+}
+
+/** A suggestion's key here: its kind and subjects, each row named by its server id once known (as the server names it). */
+export function suggestionKeyOf(d: Data, s: SuggestionRef): string {
+  return `${s.kind}|${s.subjects.map((x) => {
+    const i = x.indexOf(':');
+    const rest = x.slice(i + 1);
+    return isLocalRef(rest) ? `${x.slice(0, i)}:${String(canon(d, rest))}` : x;
+  }).join('|')}`;
+}
+
+function setSuggestion(d: Data, s: SuggestionRef, values: Partial<SuggestionState>, at: string) {
+  const key = suggestionKeyOf(d, s);
+  const cur = d.suggestions.get(key) ?? { key, kind: s.kind, fingerprint: s.fingerprint, state: 'open', until: null, feedback: null, note: '', updatedAt: at };
+  d.suggestions.set(key, { ...cur, ...values, updatedAt: at });
 }
 
 function withChecklist(t: Task, list: ChecklistItem[]): Task {
@@ -798,6 +823,20 @@ export function apply(d: Data, op: Op, at: string, ctx?: WindowCtx): void {
       d.settings = { ...d.settings, [s.key]: s.key === 'priorities' && s.value ? { ...s.value, refs: s.value.refs.map((r) => canon(d, r)) } : s.value };
       return;
     }
+    case 'proposal.apply': {
+      // what you approved, made here at once, step by step (the server does the same, as one batch)
+      for (const sub of op.ops) apply(d, sub, at, ctx);
+      if (op.suggestion) setSuggestion(d, op.suggestion, { state: 'accepted', until: null, fingerprint: op.suggestion.fingerprint }, at);
+      return;
+    }
+    case 'suggestion.act': {
+      const s = op.suggestion;
+      if (op.action === 'dismiss') setSuggestion(d, s, { state: 'dismissed', until: null, fingerprint: s.fingerprint, ...(op.feedback ? { feedback: op.feedback } : {}) }, at);
+      else if (op.action === 'snooze') setSuggestion(d, s, { state: 'snoozed', until: op.until ?? null, fingerprint: s.fingerprint }, at);
+      else if (op.action === 'reopen') setSuggestion(d, s, { state: 'open', until: null }, at);
+      else if (op.feedback) setSuggestion(d, s, { feedback: op.feedback }, at);
+      return;
+    }
     case 'undo': return; // only the server knows the whole batch; a preview stands in for it
     default: return;
   }
@@ -1127,6 +1166,18 @@ export function previewUndo(before: Data, op: Op): Op[] | undefined {
       }
       return out;
     }
+    case 'proposal.apply': {
+      // each step's undo, last first (and a suggestion you accepted, back)
+      const out: Op[] = [];
+      for (const sub of [...op.ops].reverse()) {
+        const back = previewUndo(before, sub);
+        if (!back) return undefined;
+        out.push(...back);
+      }
+      if (op.suggestion) out.push({ id: id(), type: 'suggestion.act', suggestion: op.suggestion, action: 'reopen' });
+      return out;
+    }
+    case 'suggestion.act': return op.action === 'feedback' || op.action === 'reopen' ? undefined : [{ id: id(), type: 'suggestion.act', suggestion: op.suggestion, action: 'reopen' }];
     case 'task.updateEach': {
       const out: Op[] = [];
       for (const item of op.items) {

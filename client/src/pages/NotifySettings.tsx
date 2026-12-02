@@ -113,7 +113,11 @@ export function NotifySettingsPage() {
             <label className="check"><input type="checkbox" checked={s.review.on} onChange={(e) => void save({ ...s, review: { ...s.review, on: e.target.checked } })} />Evening review reminder at</label>
             <input className="input auto" type="time" aria-label="Evening review time" value={s.review.at} disabled={!s.review.on} onChange={(e) => e.target.value && void save({ ...s, review: { ...s.review, at: e.target.value } })} />
           </div>
-          <p className="dim small">The review reminder doesn’t come if you’ve already reviewed the day.</p>
+          <div className="row-flex">
+            <label className="check"><input type="checkbox" checked={s.suggestions.on} onChange={(e) => void save({ ...s, suggestions: { ...s.suggestions, on: e.target.checked } })} />Urgent suggestions, once a day at most, at</label>
+            <input className="input auto" type="time" aria-label="Urgent suggestions time" value={s.suggestions.at} disabled={!s.suggestions.on} onChange={(e) => e.target.value && void save({ ...s, suggestions: { ...s.suggestions, at: e.target.value } })} />
+          </div>
+          <p className="dim small">The review reminder doesn’t come if you’ve already reviewed the day. Urgent suggestions (an overdue promise, preparation for an appointment, too little time before a deadline) come only if one is still open then; the morning agenda mentions the rest.</p>
         </div>
       </Panel>
 

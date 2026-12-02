@@ -106,7 +106,7 @@ const clock = new Clock(Date.parse('2026-12-01T13:00:00Z')); // 8:00 in New York
 const svc = mockServices();
 const deps = () => ({ db: t.db, config: t.config, fetch: svc.fetch, now: clock.now });
 const at = (iso: string) => { clock.t = Date.parse(iso); };
-const settings = (p: Partial<NotifySettings> = {}): NotifySettings => ({ ...DEFAULT_NOTIFY, agenda: { ...DEFAULT_NOTIFY.agenda, on: false }, review: { ...DEFAULT_NOTIFY.review, on: false }, ...p });
+const settings = (p: Partial<NotifySettings> = {}): NotifySettings => ({ ...DEFAULT_NOTIFY, agenda: { ...DEFAULT_NOTIFY.agenda, on: false }, review: { ...DEFAULT_NOTIFY.review, on: false }, suggestions: { ...DEFAULT_NOTIFY.suggestions, on: false }, ...p });
 async function run(...ops: NewOp[]) {
   const rs = await runOps(t.db, userId, ops.map((o) => ({ id: randomUUID(), ...o })), { now: clock.now });
   for (const r of rs) if (!r.ok) throw new Error(JSON.stringify(r.error));
@@ -345,7 +345,9 @@ describe('sending', () => {
     await notifyUser(deps(), userId);
     const agenda = await t.db.one<{ state: string; body: string }>(`SELECT state, body FROM notifications WHERE dedupe_key = 'agenda:2026-12-08'`);
     expect(agenda!.state).toBe('sent');
-    expect(agenda!.body).toMatch(/to do today/);
+    // the same words as Today's briefing (shared/intel/briefing.ts)
+    expect(agenda!.body).toMatch(/^(First: |Nothing is due or planned for today\.)/);
+    expect(agenda!.body).toMatch(/open today\./);
     await run({ type: 'setting.set', setting: { key: 'reviewedOn', value: '2026-12-08' } });
     at('2026-12-09T02:00:30Z'); // 21:00
     await notifyUser(deps(), userId);

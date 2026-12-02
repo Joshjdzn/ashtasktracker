@@ -170,7 +170,8 @@ describe('a whole day', () => {
     // ── what reached you ────────────────────────────────────────────────────
     const line = (g: Got) => `${g.channel} ${g.when} ${g.title}${g.body ? ` — ${g.body}` : ''}`;
     expect(got.map(line)).toEqual([
-      'phone 08 07:30 Your day — 6 to do today · 2 due today · 1 to follow up · first: Vitamins at 8 AM',
+      // the morning agenda is Today's briefing (shared/intel/briefing.ts): what to do first and why, and the open time
+      'phone 08 07:30 Your day — First: “Submit the expense report” (due by 5 PM); “Send Priya the lease” (due today); “The slides for Thursday” (follow up with Ken); and 4 more. 7 h 15 open today.',
       'phone 08 08:00 Vitamins — At 8 AM',
       'discord 08 08:30 Still to do: Vitamins — At 8 AM',            // ignored for 30 minutes, so once more by Discord; done at 8:40, nothing more
       'phone 08 09:00 The slides for Thursday — Follow up with Ken',
@@ -181,7 +182,7 @@ describe('a whole day', () => {
       'phone 08 21:00 Time to review your day — Two minutes: what you did, what’s left, and tomorrow’s priorities.',
       'phone 08 22:00 Messages · Evening — WhatsApp, iMessage',        // Texts was done early
       'phone 09 07:00 Put the bins out — Due at 11 PM · held for quiet hours',
-      'phone 09 07:30 Your day — 3 to do today · 1 due today · 1 to follow up · first: Vitamins at 8 AM',
+      'phone 09 07:30 Your day — First: “Send Priya the lease” (due today); “The slides for Thursday” (follow up with Ken, due yesterday); “Water the plants” (carried over from yesterday); and 1 more. 7 h 15 open today.',
     ]);
     // nothing reached a phone in quiet hours, nothing twice
     expect(got.filter((g) => g.channel === 'phone' && g.when.slice(3) >= '22:30' && g.when.startsWith('08'))).toEqual([]);
