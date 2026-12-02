@@ -4,7 +4,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { Check, Plus } from 'lucide-react';
-import { searchScore } from '../../../shared/search/fuzzy';
+import { scorer } from '../../../shared/search/fuzzy';
 
 export interface PickOption { id: string; label: string; hint?: string; icon?: ReactNode; group?: string }
 
@@ -23,7 +23,8 @@ export function Picker({ options, selected, onPick, onCreate, createLabel, place
   const shown = useMemo(() => {
     const needle = q.trim();
     if (!needle) return options;
-    return options.map((o) => ({ o, s: searchScore(o.label, needle) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.o);
+    const score = scorer(needle);
+    return options.map((o) => ({ o, s: score(o.label) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.o);
   }, [options, q]);
   const exact = options.some((o) => o.label.toLowerCase() === q.trim().toLowerCase());
   const canCreate = !!onCreate && q.trim().length > 0 && !exact;

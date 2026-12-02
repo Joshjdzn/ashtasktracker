@@ -346,6 +346,8 @@ kbd { font: 600 11px/1 var(--font-ui); padding: 3px 6px; border-radius: 6px; bac
 
 /* ── task rows ─────────────────────────────────────────────────────────── */
 .trows { display: flex; flex-direction: column; gap: 6px; }
+.trows-more { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+.trows-more .btn { min-height: 44px; }
 .trow {
   position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 2px 8px;
   min-height: 54px; padding: 5px 8px 5px 4px; border-radius: var(--r-row); background: var(--row); cursor: pointer; outline: none;

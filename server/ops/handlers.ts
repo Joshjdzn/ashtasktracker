@@ -130,7 +130,10 @@ export async function createTask(c: OpCtx, key: string, fields: TaskChanges, sou
   const vals = await columns(c, { ...fields, fields: undefined, status }, null);
   const { tags, people, ...cols } = vals;
   if (!cols.rank) {
-    const last = await c.db.one<{ rank: string }>(`SELECT max(rank) AS rank FROM tasks WHERE user_id = $1 AND parent_id IS NOT DISTINCT FROM $2`, [c.userId, cols.parent_id ?? null]);
+    // after the last one at its level: two forms, so an index answers each (IS NOT DISTINCT FROM read every task)
+    const last = cols.parent_id == null
+      ? await c.db.one<{ rank: string }>(`SELECT max(rank) AS rank FROM tasks WHERE user_id = $1 AND parent_id IS NULL`, [c.userId])
+      : await c.db.one<{ rank: string }>(`SELECT max(rank) AS rank FROM tasks WHERE user_id = $1 AND parent_id = $2`, [c.userId, cols.parent_id]);
     cols.rank = rankBetween(last?.rank ?? null, null);
   }
   const names = Object.keys(cols);

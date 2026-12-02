@@ -7,7 +7,7 @@ import { NOT_AN_OCCURRENCE, type Ref, type Task } from '../shared/tasks/model';
 import { type DayContext, derive, todayModel } from '../shared/tasks/state';
 import { type FilterContext, groupTasks, matchesQuery, parseQuery, sortTasks } from '../shared/tasks/filter';
 import { rankBetween, ranksBetween } from '../shared/rank';
-import { searchScore, similarity, textMatches } from '../shared/search/fuzzy';
+import { scorer, searchScore, similarity, textMatches } from '../shared/search/fuzzy';
 
 const SELF = 100, MOM = 1, SAM = 2;
 const ctx: DayContext = { now: new Date('2026-12-01T15:00:00Z'), today: '2026-12-01', tz: 'America/New_York', rollover: '04:00', selfId: SELF, weekStart: 1 };
@@ -196,5 +196,33 @@ describe('fuzzy search', () => {
     expect(textMatches('Renew passport', 'pasport')).toBe(true);
     expect(textMatches('Renew passport', 'piano')).toBe(false);
     expect(searchScore('Pack books', 'pack')).toBeGreaterThan(searchScore('Unpack books', 'pack'));
+  });
+
+  it('scores many texts with the needle worked out once, exactly as one at a time did', () => {
+    // the original, one text at a time (before the caches in shared/search/fuzzy.ts), as the reference
+    const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+    const grams = (s: string) => { const out = new Set<string>(); for (const w of norm(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean)) { const p = `  ${w} `; for (let i = 0; i < p.length - 2; i++) out.add(p.slice(i, i + 3)); } return out; };
+    const wordSim = (needle: string, hay: string) => {
+      const tn = grams(needle); if (!tn.size) return 0;
+      const words = norm(hay).split(/[^\p{L}\p{N}]+/u).filter(Boolean), n = norm(needle).split(/[^\p{L}\p{N}]+/u).filter(Boolean).length || 1;
+      let best = 0;
+      for (let i = 0; i < words.length; i++) { const tw = grams(words.slice(i, i + n).join(' ')); let shared = 0; for (const t of tn) if (tw.has(t)) shared++; best = Math.max(best, shared / tn.size); }
+      return best;
+    };
+    const reference = (hay: string, needle: string) => {
+      const h = norm(hay), n = norm(needle).trim();
+      if (!n) return 0; if (h === n) return 1; if (h.startsWith(n)) return 0.9;
+      if (new RegExp(`(^|[^\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u').test(h)) return 0.8;
+      if (h.includes(n)) return 0.7;
+      const s = wordSim(n, h); return s >= 0.5 ? 0.6 * s : 0;
+    };
+    const texts = ['Renew passport', 'Call the dentist about the crown', 'Crème brûlée for Sam’s birthday', 'İstanbul trip', 'dry-cleaning (pick up)', '', 'a', 'The Dentist!',
+      'Boiler service, then pay the plumber', 'Notes: the boiler servicing went fine; next one in March.', 'x'.repeat(300), 'C++ and (regex) [chars] *stars*'];
+    const needles = ['d', 'den', 'dentist', 'dentst', 'boiler service', 'boiler servce', 'creme', 'brûlée', 'İstanbul', 'pasport', 'dry clean', '  spaced  out ', '(regex)', 'c++', '*', 'x'];
+    fc.assert(fc.property(fc.constantFrom(...needles, 'zz'), fc.array(fc.constantFrom(...texts, 'Pack books', 'Unpack books'), { minLength: 1, maxLength: 6 }), (needle, list) => {
+      const score = scorer(needle);
+      for (const t of [...list, ...list]) expect(score(t)).toBe(reference(t, needle));
+    }));
+    for (const n of needles) for (const t of texts) expect(searchScore(t, n)).toBe(reference(t, n));
   });
 });

@@ -3,6 +3,8 @@
 // and undo, edit in the side panel, work offline and come back, settle a
 // conflict between two devices, search with a typo, and save a view.
 import { expect, test, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { CSRF_HEADER } from '../shared/api';
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Add a task' });
 const quickBox = (page: Page) => dialog(page).getByRole('textbox', { name: 'New task' });
@@ -231,4 +233,17 @@ test('your views and your navigation follow you to another device', async ({ pag
   await other.close();
   await page.getByRole('button', { name: 'Back to the original' }).click();
   await saved(page);
+});
+
+test('a long list shows its first 100 tasks, and the rest when you ask', async ({ page }) => {
+  await page.goto('/');
+  const items = Array.from({ length: 105 }, (_, i) => ({ key: randomUUID(), parentKey: null, fields: { title: `Box ${String(i + 1).padStart(3, '0')} to the loft`, tags: ['loft'], status: 'open' } }));
+  const r = await page.request.post('/api/ops', { data: { ops: [{ id: randomUUID(), type: 'task.bulkCreate', items }] }, headers: { [CSRF_HEADER]: '1' } });
+  expect(r.ok()).toBe(true);
+  await page.goto('/tasks?q=%23loft');
+  const rows = page.locator('main').getByRole('listitem', { name: /^Box \d+ to the loft$/ });
+  await expect(rows).toHaveCount(100);
+  await page.getByRole('button', { name: 'Show 5 more' }).click();
+  await expect(rows).toHaveCount(105);
+  await expect(page.getByRole('button', { name: /^Show all/ })).toHaveCount(0);
 });

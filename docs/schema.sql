@@ -175,6 +175,7 @@ CREATE TABLE project_sections (
   deleted_at  timestamptz
 );
 CREATE INDEX project_sections_project ON project_sections (project_id, rank);
+CREATE INDEX project_sections_sync ON project_sections (updated_at);   -- Phase 8: the incremental sync
 
 CREATE TABLE people (
   user_id     bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -460,6 +461,8 @@ CREATE INDEX tasks_carried_into   ON tasks (carried_into_id) WHERE carried_into_
 CREATE INDEX tasks_section        ON tasks (section_id) WHERE section_id IS NOT NULL;
 CREATE INDEX tasks_rule           ON tasks (rule_id) WHERE rule_id IS NOT NULL;
 CREATE INDEX tasks_area           ON tasks (area_id) WHERE area_id IS NOT NULL;
+CREATE INDEX tasks_top_rank       ON tasks (user_id, rank) WHERE parent_id IS NULL;   -- a new task goes after the last one
+CREATE INDEX tasks_project_all    ON tasks (project_id) WHERE project_id IS NOT NULL;   -- deleted tasks too (history, removing a project)
 CREATE INDEX tasks_open_windows   ON tasks (window_end) WHERE kind = 'occurrence' AND completed_at IS NULL;
 CREATE INDEX tasks_completed      ON tasks (user_id, completed_at) WHERE completed_at IS NOT NULL;
 CREATE INDEX tasks_follow_up      ON tasks (next_follow_up_at) WHERE completed_at IS NULL AND next_follow_up_at IS NOT NULL;
@@ -613,6 +616,7 @@ CREATE TABLE attachments (
   UNIQUE (user_id, client_key)
 );
 CREATE INDEX attachments_task ON attachments (task_id) WHERE task_id IS NOT NULL;
+CREATE INDEX attachments_sync ON attachments (user_id, updated_at);   -- Phase 8: the incremental sync
 
 CREATE TABLE reminders (
   id          bigserial PRIMARY KEY,
@@ -1081,6 +1085,8 @@ CREATE TABLE reviews (
   updated_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, kind, period_start)
 );
+CREATE INDEX reviews_sync ON reviews (user_id, updated_at);   -- Phase 8: the incremental sync
+
 
 -- ── History, undo, idempotency, jobs, backups ──────────────────────────────
 

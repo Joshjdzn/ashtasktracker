@@ -25,6 +25,12 @@ export function isValidZone(zone: unknown): zone is string {
 
 /** The zone's offset from UTC, in minutes, at an instant (New York in winter: -300). */
 export function offsetMinutes(zone: string, at: number): number {
+  const off = at >= CIVIL_SINCE ? steadyOffset(zone, Math.floor(at / DAY_MS)) : null;
+  return off ?? intlOffset(zone, at);
+}
+
+/** offsetMinutes, from Intl. */
+function intlOffset(zone: string, at: number): number {
   let f = offsetFormatters.get(zone);
   if (!f) {
     f = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' });
@@ -51,8 +57,8 @@ function steadyOffset(zone: string, day: number): number | null {
   const key = `${zone} ${day}`;
   let off = steadyOffsets.get(key);
   if (off === undefined) {
-    const t = day * DAY_MS, a = offsetMinutes(zone, t);
-    off = a === offsetMinutes(zone, t + DAY_MS / 2) && a === offsetMinutes(zone, t + DAY_MS - 1) ? a : null;
+    const t = day * DAY_MS, a = intlOffset(zone, t);
+    off = a === intlOffset(zone, t + DAY_MS / 2) && a === intlOffset(zone, t + DAY_MS - 1) ? a : null;
     if (steadyOffsets.size >= 20_000) steadyOffsets.clear();
     steadyOffsets.set(key, off);
   }

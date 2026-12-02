@@ -564,6 +564,35 @@ describe('attachments', () => {
     headers: { 'content-type': 'application/octet-stream', 'x-file-type': type, 'x-ash-tasks': '1', ...(c ? { cookie: `ash_tasks_session=${c}` } : {}) },
   });
 
+  it('an attachment or a section changed since the last sync brings its task or project down, and nothing else', async () => {
+    const a = await task('Frame the print'), b = await task('Hang the shelf');
+    const p = await project('Hallway');
+    const [sec] = await run({ type: 'section.create', projectRef: p.id, key: randomUUID(), fields: { name: 'Walls' } });
+    const other = await project('Garden');
+    // everything so far is older than the sync's overlap (with the touch trigger set aside, as a restore does)
+    const age = (sql: string, params: unknown[] = []) => t.db.tx(async (x) => { await x.query(`SELECT set_config('ash.restoring', 'on', true)`); await x.query(sql, params); });
+    for (const table of ['tasks', 'projects', 'attachments']) await age(`UPDATE ${table} SET updated_at = now() - interval '10 minutes' WHERE user_id = 1`);
+    await age(`UPDATE project_sections SET updated_at = now() - interval '10 minutes'`);
+    const full = await call(t.app, { url: '/api/sync', cookie });
+    const since = `/api/sync?since=${encodeURIComponent(String(full.json.cursor))}&epoch=${String(full.json.epoch)}`;
+    expect(((await call(t.app, { url: since, cookie })).json.tasks as Task[]).map((x) => x.title)).not.toContain('Frame the print');
+
+    expect((await upload(`task=${a.id}&name=print.pdf&key=${randomUUID()}`, Buffer.from('%PDF-1.4 print'))).statusCode).toBe(200);
+    await age(`UPDATE tasks SET updated_at = now() - interval '10 minutes' WHERE id = $1`, [a.id]);
+    const sectionId = (sec!.projects![0]!.sections ?? []).find((x) => x.name === 'Walls')!.id;
+    await run({ type: 'section.update', projectRef: p.id, ref: sectionId, changes: { name: 'Walls and doors' } });
+    await age(`UPDATE projects SET updated_at = now() - interval '10 minutes' WHERE id = $1`, [p.id]);
+
+    const inc = (await call(t.app, { url: since, cookie })).json;
+    const titles = (inc.tasks as Task[]).map((x) => x.title);
+    expect(titles).toContain('Frame the print');
+    expect(titles).not.toContain(b.title);
+    expect((inc.tasks as Task[]).find((x) => x.title === 'Frame the print')!.attachments.map((x) => x.name)).toEqual(['print.pdf']);
+    const names = (inc.projects as Project[]).map((x) => x.name);
+    expect(names).toContain('Hallway');
+    expect(names).not.toContain(other.name);
+  });
+
   it('upload to a task, open it signed in only, as a download under a sandbox; the same file twice is stored once', async () => {
     const lease = await task('Sign the lease');
     const pdf = Buffer.from('%PDF-1.4 the lease');

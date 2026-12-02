@@ -93,6 +93,10 @@ export interface DayCapacity {
   openSpans: Span[];
 }
 
+// every day a device works out reads the same events' times: each is parsed once
+const parsed = new Map<string, number>();
+const instant = (iso: string) => { let t = parsed.get(iso); if (t === undefined) { if (parsed.size >= 50_000) parsed.clear(); t = Date.parse(iso); parsed.set(iso, t); } return t; };
+
 const live = (e: CalEvent) => !e.deletedAt && e.status !== 'cancelled' && !e.blockKey;
 const busyEvent = (e: CalEvent) => live(e) && e.transparency === 'opaque';
 
@@ -104,7 +108,7 @@ export function dayCapacity(d: DayInput): DayCapacity {
   // only what could touch this day, before the slower conversion to local time: a day's margin either side of the
   // date's UTC midnight covers every zone's offset, and spanOn then decides exactly (a device keeps months of events)
   const day = parts(d.date), midnight = Date.UTC(day.y, day.m - 1, day.d);
-  const near = (startIso: string, endIso: string) => Date.parse(endIso) > midnight - 86_400_000 && Date.parse(startIso) < midnight + 2 * 86_400_000;
+  const near = (startIso: string, endIso: string) => instant(endIso) > midnight - 86_400_000 && instant(startIso) < midnight + 2 * 86_400_000;
   const timed = d.events.filter((e) => busyEvent(e) && !e.allDay && e.startAt && e.endAt && near(e.startAt, e.endAt));
   const busyAllDay = d.events.some((e) => busyEvent(e) && e.allDay && e.startDate! <= d.date && e.endDate! > d.date);
   const eventSpans = timed.map((e) => ({ e, s: spanOn(d.date, e.startAt!, e.endAt!, d.zone) })).filter((x): x is { e: CalEvent; s: Span } => !!x.s);

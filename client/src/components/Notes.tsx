@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { MessageSquareText, Pencil, Phone, Search, Send, Trash2, Users, Reply, NotebookPen } from 'lucide-react';
 import { FOLLOWED_UP, NOTE_KIND_LABEL, type Note, type NoteKind, type Ref } from '../../../shared/tasks/model';
 import { civilOf, resolve } from '../../../shared/time/zone';
-import { searchScore } from '../../../shared/search/fuzzy';
+import { scorer } from '../../../shared/search/fuzzy';
 import { useActions } from '../store/actions';
 import { find, sameRef } from '../store/local';
 import { useData, useDay } from '../store/react';
@@ -28,7 +28,9 @@ export function NotesLog({ on, notes, placeholder, showLinks = true }: {
   const [q, setQ] = useState('');
   const list = useMemo(() => {
     const qq = q.trim().toLowerCase();
-    return qq ? notes.filter((n) => n.body.toLowerCase().includes(qq) || searchScore(n.body, qq) > 0.35) : notes;
+    if (!qq) return notes;
+    const score = scorer(qq);
+    return notes.filter((n) => n.body.toLowerCase().includes(qq) || score(n.body) > 0.35);
   }, [notes, q]);
   const add = () => { if (!text.trim()) return; act.note.add(on, text.trim(), kind); setText(''); };
   return (

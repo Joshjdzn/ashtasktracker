@@ -10,6 +10,13 @@ export interface Change {
 
 export const CHANGELOG: Change[] = [
   {
+    id: 16,
+    date: '2026-12-02',
+    title: 'Faster with years of history',
+    body:
+      'Ash Tasks was tested with ten years of made-up history and made faster where it slowed down. Search answers in a fraction of the time, on the device and on the server. A long list (Today, All tasks, a view) shows its first 100 tasks with Show more and Show all below, so a big backlog opens quickly on a phone; a project’s list still shows every task so you can reorder it. Suggestions, Insights over a year, backups, the export and restoring a backup all take less time and memory.',
+  },
+  {
     id: 15,
     date: '2026-12-02',
     title: 'Passkeys, and a safer way in',

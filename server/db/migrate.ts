@@ -20,6 +20,7 @@ import m014 from './migrations/014_intelligence';
 import m015 from './migrations/015_hardening';
 import m016 from './migrations/016_passkey_addresses';
 import m017 from './migrations/017_foreign_key_indexes';
+import m018 from './migrations/018_sync_indexes';
 
 export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   { version: 1, name: 'foundation', sql: m001 },
@@ -39,6 +40,7 @@ export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   { version: 15, name: 'hardening', sql: m015 },
   { version: 16, name: 'passkey_addresses', sql: m016 },
   { version: 17, name: 'foreign_key_indexes', sql: m017 },
+  { version: 18, name: 'sync_indexes', sql: m018 },
 ];
 
 /** The newest migration this code knows: recorded in every backup. */

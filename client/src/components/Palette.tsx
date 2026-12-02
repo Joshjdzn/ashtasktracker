@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Check, CornerDownLeft, Filter, Folder, ListPlus, Search, User, NotebookPen } from 'lucide-react';
 import type { Area, Person, Project, Task } from '../../../shared/tasks/model';
-import { searchScore } from '../../../shared/search/fuzzy';
+import { scorer } from '../../../shared/search/fuzzy';
 import { TERMINAL } from '../../../shared/tasks/model';
 import { api } from '../api';
 import { useData } from '../store/react';
@@ -57,27 +57,28 @@ function Palette({ onClose }: { onClose: () => void }) {
   const local = useMemo((): Hit[] => {
     const openTask = (t: Task) => go(() => nav({ pathname: '/tasks', search: `?task=${String(t.id)}` }));
     const needle = q.trim();
+    const score = scorer(needle);
     const hits: Hit[] = [];
     const pages = Object.entries(NAV_META).map(([key, m]) => ({ key, ...m }));
     for (const p of pages) {
-      const s = needle ? searchScore(p.label, needle) : 0.5;
+      const s = needle ? score(p.label) : 0.5;
       if (s > 0) hits.push({ id: `page:${p.key}`, kind: 'page', label: p.label, hint: 'Go to', go: go(() => nav(p.to)), score: s * 0.9 });
     }
     if (!needle) return hits.slice(0, 9);
     for (const t of liveTasks(data)) {
-      const s = Math.max(searchScore(t.title, needle), searchScore(t.description, needle) * 0.6, ...t.checklist.map((c) => searchScore(c.text, needle) * 0.5));
+      const s = Math.max(score(t.title), score(t.description) * 0.6, ...t.checklist.map((c) => score(c.text) * 0.5));
       if (s > 0) hits.push({ id: `task:${String(t.id)}`, kind: 'task', label: t.title, done: TERMINAL.has(t.status), go: openTask(t), score: s - (TERMINAL.has(t.status) ? 0.3 : 0) });
     }
     const named = <T extends Project | Area | Person>(list: T[], kind: 'project' | 'area' | 'person', to: (x: T) => string) => {
-      for (const x of list) { const s = searchScore(x.name, needle); if (s > 0) hits.push({ id: `${kind}:${String(x.id)}`, kind, label: x.name, go: go(() => nav(to(x))), score: s + 0.05 }); }
+      for (const x of list) { const s = score(x.name); if (s > 0) hits.push({ id: `${kind}:${String(x.id)}`, kind, label: x.name, go: go(() => nav(to(x))), score: s + 0.05 }); }
     };
     named(projectList(data), 'project', (p) => `/projects/${String(p.id)}`);
     named(areaList(data), 'area', (a) => `/areas/${String(a.id)}`);
     named(peopleList(data).filter((p) => !p.isSelf), 'person', (p) => `/people/${String(p.id)}`);
-    for (const v of viewList(data)) { const s = searchScore(v.name, needle); if (s > 0) hits.push({ id: `view:${String(v.id)}`, kind: 'view', label: v.name, hint: 'View', go: go(() => nav(`/views/${String(v.id)}`)), score: s }); }
+    for (const v of viewList(data)) { const s = score(v.name); if (s > 0) hits.push({ id: `view:${String(v.id)}`, kind: 'view', label: v.name, hint: 'View', go: go(() => nav(`/views/${String(v.id)}`)), score: s }); }
     // notes: found on the device, opened where they live (the person, the project, or the task)
     for (const n of noteList(data)) {
-      const s = searchScore(n.body, needle);
+      const s = score(n.body);
       if (s <= 0) continue;
       const person = n.personId != null ? find(data, data.people, n.personId) : undefined;
       const project = n.projectId != null ? find(data, data.projects, n.projectId) : undefined;

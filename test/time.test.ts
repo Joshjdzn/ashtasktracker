@@ -50,19 +50,31 @@ describe('zones: compatible disambiguation (docs/recurrence.md §6)', () => {
         .formatToParts(ms).map((x) => [x.type, x.value]));
       return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
     };
+    const freshOffset = (ms: number, zone: string) => {
+      const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(ms).find((p) => p.type === 'timeZoneName')!.value;
+      const m = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
+      return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+    };
     const zones = ['America/New_York', 'Europe/London', 'Australia/Lord_Howe', 'Asia/Kolkata', 'Pacific/Chatham', 'Africa/Monrovia', 'Pacific/Apia', 'UTC'];
     // around the 2026 changes, each minute's first and last second, and a 1971 instant (Monrovia was -0:44:30 then: not cached)
     const instants = [Date.parse('1971-06-01T12:00:00Z'), Date.parse('1971-06-01T12:00:29Z'), Date.parse('1971-06-01T12:00:31Z')];
     for (const base of ['2026-03-08T06:58:00Z', '2026-03-29T00:58:00Z', '2026-10-03T15:28:00Z', '2026-11-01T05:58:00Z', '2026-12-01T15:00:00Z']) {
       for (let s = 0; s < 6 * 60; s += 29) instants.push(Date.parse(base) + s * 1000);
     }
-    for (const zone of zones) for (const ms of [...instants, ...instants]) expect(civilOf(ms, zone), `${zone} ${new Date(ms).toISOString()}`).toEqual(fresh(ms, zone));
+    for (const zone of zones) for (const ms of [...instants, ...instants]) {
+      expect(civilOf(ms, zone), `${zone} ${new Date(ms).toISOString()}`).toEqual(fresh(ms, zone));
+      expect(offsetMinutes(zone, ms), `offset ${zone} ${new Date(ms).toISOString()}`).toBe(freshOffset(ms, zone));
+    }
     // and anywhere in twenty years, in zones with odd offsets and odd rules (Ramadan, midnight changes, negative DST)
     let seed = 7;
     const next = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     const from = Date.parse('2015-01-01T00:00:00Z'), span = Date.parse('2035-01-01T00:00:00Z') - from;
     for (const zone of ['Asia/Kathmandu', 'America/St_Johns', 'Africa/Casablanca', 'America/Santiago', 'Europe/Dublin', 'Pacific/Kiritimati', 'Australia/Adelaide', 'Asia/Tehran', ...zones]) {
-      for (let i = 0; i < 400; i++) { const ms = from + Math.floor(next() * span); expect(civilOf(ms, zone), `${zone} ${new Date(ms).toISOString()}`).toEqual(fresh(ms, zone)); }
+      for (let i = 0; i < 400; i++) {
+        const ms = from + Math.floor(next() * span);
+        expect(civilOf(ms, zone), `${zone} ${new Date(ms).toISOString()}`).toEqual(fresh(ms, zone));
+        expect(offsetMinutes(zone, ms), `offset ${zone} ${new Date(ms).toISOString()}`).toBe(freshOffset(ms, zone));
+      }
     }
     // a caller changing what it got back doesn't change the next answer
     const a = civilOf(Date.parse('2026-12-01T15:00:00Z'), 'UTC');

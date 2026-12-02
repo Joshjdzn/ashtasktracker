@@ -20,7 +20,8 @@
     "export:verify": "tsx scripts/verify-export.ts",
     "backup:drill": "tsx scripts/backup-drill.ts",
     "seed:history": "tsx scripts/seed-history.ts",
-    "measure": "tsx scripts/measure.ts"
+    "measure": "tsx scripts/measure.ts",
+    "measure:browser": "tsx scripts/measure-browser.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

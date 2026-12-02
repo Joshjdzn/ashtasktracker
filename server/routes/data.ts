@@ -76,9 +76,12 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
     const since = q.since ? new Date(Date.parse(q.since) - OVERLAP_SECONDS * 1000).toISOString() : null;
     const [tasks, projects, areas, people, views, tags, nav, routines, groups, pauses, timer, settings, notes, fields, templates, reviews] = await Promise.all([
       full ? loadTasks(ctx.db, userId, `deleted_at IS NULL AND (completed_at IS NULL OR completed_at > now() - make_interval(days => ${KEEP_DONE_DAYS}))`)
-        : loadTasks(ctx.db, userId, 'updated_at > $2 OR id IN (SELECT task_id FROM attachments WHERE updated_at > $2 AND task_id IS NOT NULL)', [since]),
+        // written as a union so each part comes from its index (an OR with a subquery read every task: 24 ms → 0.1 ms)
+        : loadTasks(ctx.db, userId, `id IN (SELECT id FROM tasks WHERE user_id = $1 AND updated_at > $2
+                                     UNION ALL SELECT task_id FROM attachments WHERE user_id = $1 AND updated_at > $2 AND task_id IS NOT NULL)`, [since]),
       full ? loadProjects(ctx.db, userId, 'deleted_at IS NULL')
-        : loadProjects(ctx.db, userId, 'updated_at > $2 OR id IN (SELECT project_id FROM project_sections WHERE updated_at > $2) OR id IN (SELECT project_id FROM attachments WHERE updated_at > $2)', [since]),
+        : loadProjects(ctx.db, userId, `id IN (SELECT id FROM projects WHERE user_id = $1 AND updated_at > $2 UNION ALL SELECT project_id FROM project_sections WHERE updated_at > $2
+                                           UNION ALL SELECT project_id FROM attachments WHERE user_id = $1 AND updated_at > $2 AND project_id IS NOT NULL)`, [since]),
       full ? loadAreas(ctx.db, userId, 'deleted_at IS NULL') : loadAreas(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadPeople(ctx.db, userId, 'deleted_at IS NULL') : loadPeople(ctx.db, userId, 'updated_at > $2', [since]),
       full ? loadViews(ctx.db, userId, 'deleted_at IS NULL') : loadViews(ctx.db, userId, 'updated_at > $2', [since]),
@@ -146,10 +149,11 @@ export function registerData(app: FastifyInstance, ctx: AppCtx) {
       `SELECT a.at, a.actor, a.action, a.entity, a.entity_id, a.before, a.after, a.undone_at, a.batch_id, t.title
          FROM activity_log a LEFT JOIN tasks t ON a.entity = 'task' AND t.id = a.entity_id AND t.user_id = $1
         WHERE a.user_id = $1 AND ($3::timestamptz IS NULL OR a.at < $3)
-          AND ((a.entity = 'project' AND a.entity_id = $2)
-            OR (a.entity = 'section' AND a.entity_id IN (SELECT id FROM project_sections WHERE project_id = $2))
-            OR (a.entity = 'task' AND a.entity_id IN (SELECT id FROM tasks WHERE user_id = $1 AND project_id = $2))
-            OR (a.entity = 'note' AND a.entity_id IN (SELECT id FROM notes WHERE user_id = $1 AND project_id = $2)))
+          -- each part from the index on (entity, entity_id), rather than reading the whole history backwards
+          AND a.id IN (SELECT l.id FROM activity_log l WHERE l.entity = 'project' AND l.entity_id = $2
+             UNION ALL SELECT l.id FROM project_sections x JOIN activity_log l ON l.entity = 'section' AND l.entity_id = x.id WHERE x.project_id = $2
+             UNION ALL SELECT l.id FROM tasks x JOIN activity_log l ON l.entity = 'task' AND l.entity_id = x.id WHERE x.user_id = $1 AND x.project_id = $2
+             UNION ALL SELECT l.id FROM notes x JOIN activity_log l ON l.entity = 'note' AND l.entity_id = x.id WHERE x.user_id = $1 AND x.project_id = $2)
         ORDER BY a.at DESC, a.id DESC LIMIT 100`, [userId, id, q.before ?? null]);
     return { history: rows.map((r) => ({ at: r.at, actor: r.actor, action: r.action, entity: r.entity, entityId: Number(r.entity_id), title: r.title, before: r.before, after: r.after, undone: !!r.undone_at, batchId: r.batch_id })) };
   });

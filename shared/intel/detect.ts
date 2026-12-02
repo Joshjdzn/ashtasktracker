@@ -255,29 +255,30 @@ export const DUPLICATE_SIMILARITY = 0.75;
 export function duplicates(w: World): [Task, Task, number][] {
   // each title's words, normal form and trigrams, worked out once (not once per pair)
   const cands = w.open.filter((t) => t.kind === 'task');
-  const facts = new Map(cands.map((t) => {
+  const facts = cands.map((t) => {
     const n = norm(t.title);
-    return [t, { n, words: [...new Set(n.split(' ').filter((x) => x.length >= 3 && !STOP.has(x)))], grams: trigrams(t.title), key: w.key(t.id) }] as const;
-  }));
-  const index = new Map<string, Task[]>();
-  for (const t of cands) for (const x of facts.get(t)!.words) { const list = index.get(x); if (list) list.push(t); else index.set(x, [t]); }
-  const seen = new Set<string>();
+    return {
+      t, n, words: [...new Set(n.split(' ').filter((x) => x.length >= 3 && !STOP.has(x)))], grams: trigrams(t.title), key: w.key(t.id),
+      project: String(t.projectId != null ? w.key(t.projectId) : ''), parent: t.parentId != null ? w.key(t.parentId) : null,
+    };
+  });
+  const index = new Map<string, number[]>();
+  for (const [i, a] of facts.entries()) for (const x of a.words) { const list = index.get(x); if (list) list.push(i); else index.set(x, [i]); }
+  // a pair is looked at once, from its earlier task (the order and the cap on comparisons are as they always were)
+  const seen = new Int32Array(facts.length).fill(-1);
   const out: [Task, Task, number][] = [];
   let checks = 0;
-  for (const t of cands) {
-    const a = facts.get(t)!;
+  for (const [i, a] of facts.entries()) {
     for (const x of a.words) {
-      for (const u of index.get(x) ?? []) {
-        if (u === t || checks > 50_000) continue;
-        const b = facts.get(u)!;
-        const pair = a.key < b.key ? `${a.key}|${b.key}` : `${b.key}|${a.key}`;
-        if (seen.has(pair)) continue;
-        seen.add(pair);
+      for (const j of index.get(x) ?? []) {
+        if (j <= i || seen[j] === i || checks > 50_000) continue;
+        seen[j] = i;
         checks++;
-        if (String(t.projectId != null ? w.key(t.projectId) : '') !== String(u.projectId != null ? w.key(u.projectId) : '')) continue;
-        if ((t.parentId != null && w.key(t.parentId) === b.key) || (u.parentId != null && w.key(u.parentId) === a.key)) continue;
+        const b = facts[j]!;
+        if (a.project !== b.project) continue;
+        if ((a.parent !== null && a.parent === b.key) || (b.parent !== null && b.parent === a.key)) continue;
         const sim = a.n === b.n ? 1 : trigramSimilarity(a.grams, b.grams);
-        if (sim >= DUPLICATE_SIMILARITY) out.push([t, u, sim]);
+        if (sim >= DUPLICATE_SIMILARITY) out.push([a.t, b.t, sim]);
       }
     }
   }
