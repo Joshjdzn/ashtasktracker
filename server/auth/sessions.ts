@@ -6,6 +6,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db/db';
 import type { SessionInfo } from '../../shared/api';
+import { conflict } from '../http';
 
 /**
  * A trusted device ("keep me signed in") stays signed in for the account's
@@ -88,7 +89,8 @@ export async function completeSignIn(db: Db, partial: SessionRow, userId: number
   return db.tx(async (t) => {
     const p = await t.one<{ trusted: boolean; ip: string; user_agent: string; device_hash: string | null }>(
       `UPDATE sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING trusted, ip, user_agent, device_hash`, [partial.id, userId]);
-    if (!p) throw new Error('that sign-in has already finished');
+    // two ways of finishing at once (a code and a passkey): the second is told, not given a server error
+    if (!p) throw conflict('You’re already signed in on this device. Reload the page.');
     return createSession(t, userId, { trusted: p.trusted, ip: p.ip, userAgent: p.user_agent, deviceHash: p.device_hash }, true);
   });
 }

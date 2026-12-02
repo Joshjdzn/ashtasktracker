@@ -20,9 +20,9 @@ function plain(err: unknown): ApiError {
   return say('This device couldn’t use a passkey just now.');
 }
 
-/** Make a passkey here and add it (the server asks for a recent code first). */
-export async function addPasskey(name?: string): Promise<{ passkeys: PasskeyInfo[] }> {
-  const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>('/api/passkeys/options', { body: {} });
+/** Make a passkey here and add it: with a code from your authenticator app (or a recovery code), typed for it. */
+export async function addPasskey(code: string, name?: string): Promise<{ passkeys: PasskeyInfo[] }> {
+  const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>('/api/passkeys/options', { body: { code } });
   let response: unknown;
   try { response = await startRegistration({ optionsJSON }); } catch (err) { throw plain(err); }
   return api<{ passkeys: PasskeyInfo[] }>('/api/passkeys', { body: { response, ...(name ? { name } : {}) } });

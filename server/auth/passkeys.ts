@@ -27,8 +27,9 @@ import { badRequest, tooMany } from '../http';
 import type { PasskeyInfo } from '../../shared/api';
 
 export const CHALLENGE_MINUTES = 5;
-/** Sign-in challenges anyone can ask for, across the whole server, per minute (they're stored, so they're limited). */
-export const OPEN_CHALLENGES_PER_MINUTE = 120;
+/** Sign-in challenges anyone can ask for per minute: from one address, and across the whole server (they're stored). */
+export const OPEN_CHALLENGES_PER_ADDRESS = 10;
+export const OPEN_CHALLENGES_PER_MINUTE = 600;
 export type ChallengePurpose = 'register' | 'login' | 'confirm';
 
 export interface Rp { id: string; origin: string; name: string }
@@ -44,10 +45,17 @@ export function relyingParty(config: Config, req: FastifyRequest): Rp {
   return { id: host.replace(/:\d+$/, ''), origin: `${req.protocol}://${host}`, name: 'Ash Tasks' };
 }
 
-async function saveChallenge(db: Db, challenge: string, purpose: ChallengePurpose, userId: number | null, sessionId: string | null): Promise<void> {
+async function saveChallenge(db: Db, challenge: string, purpose: ChallengePurpose, userId: number | null, sessionId: string | null, ip = ''): Promise<void> {
   await db.query(
-    `INSERT INTO webauthn_challenges (challenge, purpose, user_id, session_id, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(mins => ${CHALLENGE_MINUTES}))`,
-    [challenge, purpose, userId, sessionId]);
+    `INSERT INTO webauthn_challenges (challenge, purpose, user_id, session_id, expires_at, ip) VALUES ($1, $2, $3, $4, now() + make_interval(mins => ${CHALLENGE_MINUTES}), $5)`,
+    [challenge, purpose, userId, sessionId, ip]);
+}
+
+/** Whether a sign-in answer is to a challenge this server issued and nobody has used: checked before anything is counted. */
+export async function openChallenge(db: Db, response: { response?: { clientDataJSON?: unknown } }): Promise<boolean> {
+  const challenge = challengeOf(response);
+  if (!challenge) return false;
+  return !!(await db.one(`SELECT 1 FROM webauthn_challenges WHERE challenge = $1 AND purpose = 'login' AND used_at IS NULL AND expires_at > now()`, [challenge]));
 }
 
 /** The challenge a response answers (from its clientDataJSON), or null if it can't be read. */
@@ -115,10 +123,11 @@ export async function register(db: Db, rp: Rp, userId: number, sessionId: string
 }
 
 /** Options to sign in (anyone; the passkey says whose it is) or to confirm it's you (this account's passkeys only). */
-export async function authenticationOptions(db: Db, rp: Rp, who: { userId: number; sessionId: string } | null): Promise<PublicKeyCredentialRequestOptionsJSON> {
+export async function authenticationOptions(db: Db, rp: Rp, who: { userId: number; sessionId: string } | null, ip = ''): Promise<PublicKeyCredentialRequestOptionsJSON> {
   if (!who) {
-    const recent = await db.one<{ n: number }>(`SELECT count(*)::int AS n FROM webauthn_challenges WHERE purpose = 'login' AND created_at > now() - interval '1 minute'`);
-    if ((recent?.n ?? 0) >= OPEN_CHALLENGES_PER_MINUTE) throw tooMany('Too many tries. Wait a minute and try again.', 60);
+    const recent = await db.one<{ all: number; here: number }>(
+      `SELECT count(*)::int AS all, count(*) FILTER (WHERE ip = $1)::int AS here FROM webauthn_challenges WHERE purpose = 'login' AND created_at > now() - interval '1 minute'`, [ip]);
+    if ((recent?.here ?? 0) >= OPEN_CHALLENGES_PER_ADDRESS || (recent?.all ?? 0) >= OPEN_CHALLENGES_PER_MINUTE) throw tooMany('Too many tries. Wait a minute and try again.', 60);
   }
   const mine = who ? await db.query<{ credential_id: string; transports: string[] }>(`SELECT credential_id, transports FROM passkeys WHERE user_id = $1`, [who.userId]) : [];
   if (who && !mine.length) throw badRequest('You haven’t added a passkey yet. Use a code from your authenticator app.');
@@ -126,7 +135,7 @@ export async function authenticationOptions(db: Db, rp: Rp, who: { userId: numbe
     rpID: rp.id, userVerification: 'required', timeout: CHALLENGE_MINUTES * 60_000,
     allowCredentials: mine.map((c) => ({ id: c.credential_id, transports: c.transports })),
   });
-  await saveChallenge(db, options.challenge, who ? 'confirm' : 'login', who?.userId ?? null, who?.sessionId ?? null);
+  await saveChallenge(db, options.challenge, who ? 'confirm' : 'login', who?.userId ?? null, who?.sessionId ?? null, ip);
   return options;
 }
 

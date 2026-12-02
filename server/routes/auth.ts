@@ -16,7 +16,7 @@ import type { AppCtx } from '../app';
 import { badRequest, clientIp, parse, unauthorized, userAgent } from '../http';
 import { DUMMY_HASH, hashPassword, needsRehash, verifyPassword } from '../auth/password';
 import { PARTIAL_MINUTES, completeSignIn, createSession, markMfa, sessionMaxAgeSeconds, type SessionRow, type UserRow } from '../auth/sessions';
-import { guarded, strangerCodeFailures } from '../auth/throttle';
+import { codeFailures, guarded } from '../auth/throttle';
 import { deviceOf, knownDevice } from '../auth/device';
 import {
   base32Encode, hashRecoveryCode, looksLikeRecoveryCode, matchTotp, newRecoveryCodes, newTotpSecret, otpauthUri,
@@ -74,24 +74,26 @@ export async function checkSecondFactor(ctx: AppCtx, user: UserRow, code: string
 export async function guardedCode<T>(ctx: AppCtx, req: FastifyRequest, user: UserRow, session: SessionRow, check: () => Promise<T | null>): Promise<T | null> {
   const device = session.device_hash ? await knownDevice(ctx.db, user.id, session.device_hash) : null;
   const result = await guarded(ctx.db, { kind: 'code', ip: clientIp(req), account: user.email.toLowerCase(), device }, check);
-  if (!result && !device) await warnAboutCodes(ctx, user);
+  if (!result) await warnAboutCodes(ctx, user, session);
   return result;
 }
 
 /**
- * Wrong codes after a right password, from a device you haven't used: someone may have your password.
- * From the third in a day, one notice (in the app and by push) says so and what to do.
+ * Wrong codes: someone may have your password, or a signed-in session. From the third in a day (from any device),
+ * one notice (in the app and by push) says so and what to do.
  */
-async function warnAboutCodes(ctx: AppCtx, user: UserRow): Promise<void> {
-  const f = await strangerCodeFailures(ctx.db, user.email.toLowerCase());
+async function warnAboutCodes(ctx: AppCtx, user: UserRow, session: SessionRow): Promise<void> {
+  const f = await codeFailures(ctx.db, user.email.toLowerCase());
   if (f.n < 3) return;
   const now = ctx.now().toISOString();
+  const where = f.ips.length ? ` (from ${f.ips.join(', ')})` : '';
   await ctx.db.query(
     `INSERT INTO notifications (user_id, dedupe_key, category, planned, priority, title, body, link, channels, fire_at)
-     VALUES ($1, $2, 'system', false, 'high', 'Someone entered your password but not your code', $3, '/settings/devices', ARRAY['bell','push'], $4)
+     VALUES ($1, $2, 'system', false, 'high', $3, $4, '/settings/devices', ARRAY['bell','push'], $5)
      ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
     [user.id, `system:wrong-codes:${now.slice(0, 10)}`,
-      `${f.n} wrong codes after your password was entered correctly, from a device you haven’t signed in on${f.ips.length ? ` (${f.ips.join(', ')})` : ''}. If it wasn’t you, change your password in Settings → Security.`, now]);
+      session.mfa_at ? 'Wrong codes were entered on a signed-in device' : 'Someone entered your password but not your code',
+      `${f.n} wrong codes in the last day${where}. If it wasn’t you, go to Settings → Devices → Sign out everywhere and turn off access, then change your password.`, now]);
 }
 
 /** The second factor passed: a fresh session replaces the partial one, with this browser's cookie. */

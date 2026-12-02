@@ -6,7 +6,8 @@
 //
 // Passkeys need a domain (an IP address can't be a relying party), so this
 // runs at localhost, where the app's other tests' sign-in doesn't apply: it
-// signs in with a spare recovery code from setup.
+// signs in with a spare recovery code from setup, and adds the passkey with
+// another.
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -46,6 +47,8 @@ test('passkeys: add one, sign in with it alone or instead of a code, remove it',
   const panel = page.getByRole('region', { name: 'Passkeys' });
   await expect(panel).toContainText('No passkeys yet.');
   await panel.getByLabel('Name (optional)').fill(phone ? 'Phone' : 'Laptop');
+  // adding one needs a code typed for it (here another spare recovery code: 6 on desktop, 7 on the phone)
+  await panel.getByLabel('Code from your app').fill(codes()[phone ? 7 : 6]!);
   await panel.getByRole('button', { name: 'Add a passkey on this device' }).click();
   await expect(panel.getByText(phone ? 'Phone' : 'Laptop', { exact: true })).toBeVisible();
   await expect(panel).toContainText('Not used yet');

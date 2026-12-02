@@ -104,6 +104,51 @@ describe('signing in, against guessing', () => {
     await t.app.close(); await t.db.close();
   });
 
+  it('NEW-2: a lockdown forgets other devices; a known device’s wrong codes have a daily ceiling and are warned about', async () => {
+    const t = await testApp();
+    const { secret, cookie } = await signInFully(t);
+    // the "laptop": signed in fully, so its device is known
+    const first = await t.app.inject({ method: 'POST', url: '/api/auth/login', payload: OWNER, headers: { [CSRF_HEADER]: '1' } });
+    const device = [first.headers['set-cookie']].flat().find((c) => c?.startsWith('ash_tasks_device='))!.split(';')[0]!;
+    const partial = [first.headers['set-cookie']].flat().find((c) => c?.startsWith('ash_tasks_session='))!.split(';')[0]!;
+    await t.app.inject({ method: 'POST', url: '/api/auth/verify', payload: { code: nextCode(t, secret) }, headers: { [CSRF_HEADER]: '1', cookie: `${device}; ${partial}` } });
+    const hash = (await t.db.one<{ device_hash: string }>(`SELECT device_hash FROM sessions WHERE device_hash IS NOT NULL AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`))!.device_hash;
+    // a day's ceiling for codes from a known device: 20
+    await t.db.query(`INSERT INTO login_attempts (at, ip, account, ok, kind, device) SELECT now() - interval '2 hours', '10.3.0.1', $1, false, 'code', $2 FROM generate_series(1, 20)`, [OWNER.email, hash]);
+    const laptop = await t.app.inject({ method: 'POST', url: '/api/auth/login', payload: OWNER, headers: { [CSRF_HEADER]: '1', cookie: device } });
+    const lp = [laptop.headers['set-cookie']].flat().find((c) => c?.startsWith('ash_tasks_session='))!.split(';')[0]!;
+    expect((await t.app.inject({ method: 'POST', url: '/api/auth/verify', payload: { code: '000000' }, headers: { [CSRF_HEADER]: '1', cookie: `${device}; ${lp}` } })).statusCode).toBe(429);
+    // and you were told about the wrong codes
+    expect(await t.db.one(`SELECT count(*)::int AS n FROM notifications WHERE dedupe_key LIKE 'system:wrong-codes:%'`)).toEqual({ n: 0 }); // seeded rows aren't requests
+    await t.db.query(`DELETE FROM login_attempts`);
+    for (let i = 0; i < 3; i++) await call(t.app, { url: '/api/auth/reauth', body: { code: String(111111 + i) }, cookie });
+    expect(await t.db.one(`SELECT title FROM notifications WHERE dedupe_key LIKE 'system:wrong-codes:%'`)).toEqual({ title: 'Wrong codes were entered on a signed-in device' });
+    // the lockdown forgets the laptop: from then on it's a stranger (5 codes, not 10)
+    await call(t.app, { url: '/api/auth/reauth', body: { code: nextCode(t, secret) }, cookie });
+    await call(t.app, { url: '/api/me/lockdown', body: {}, cookie });
+    await t.db.query(`DELETE FROM login_attempts`);
+    const after = await t.app.inject({ method: 'POST', url: '/api/auth/login', payload: OWNER, headers: { [CSRF_HEADER]: '1', cookie: device } });
+    const ap = [after.headers['set-cookie']].flat().find((c) => c?.startsWith('ash_tasks_session='))!.split(';')[0]!;
+    const codes: number[] = [];
+    for (let i = 0; i < 7; i++) codes.push((await t.app.inject({ method: 'POST', url: '/api/auth/verify', payload: { code: String(222222 + i) }, headers: { [CSRF_HEADER]: '1', cookie: `${device}; ${ap}` } })).statusCode);
+    expect(codes.filter((c) => c === 400)).toHaveLength(LIMITS.account.code);
+    await t.app.close(); await t.db.close();
+  });
+
+  it('NEW-4: two ways of finishing sign-in at once: one signs in, the other is told (never a server error)', async () => {
+    const t = await testApp();
+    const { secret, recoveryCodes } = await signInFully(t);
+    const login = (await call(t.app, { url: '/api/auth/login', body: OWNER })).cookie!;
+    const [a, b] = await Promise.all([
+      call(t.app, { url: '/api/auth/verify', body: { code: nextCode(t, secret) }, cookie: login }),
+      call(t.app, { url: '/api/auth/verify', body: { code: recoveryCodes[0]! }, cookie: login }),
+    ]);
+    const statuses = [a.status, b.status].sort();
+    expect(statuses[0]).toBe(200);
+    expect([401, 409]).toContain(statuses[1]);
+    await t.app.close(); await t.db.close();
+  });
+
   it('AUTH-5: the address is the one the proxy saw, not one the caller wrote in X-Forwarded-For', async () => {
     const t = await testApp();
     await call(t.app, { url: '/api/auth/login', body: { email: OWNER.email, password: 'a wrong password' }, headers: { 'x-forwarded-for': '1.2.3.4, 10.9.8.7' } });

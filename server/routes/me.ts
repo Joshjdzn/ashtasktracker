@@ -150,6 +150,6 @@ export function registerMe(app: FastifyInstance, ctx: AppCtx) {
   // a lost device, or someone may have your password: every other session, token, the feed and Discord, at once
   app.post('/api/me/lockdown', async (req) => {
     const { user, session } = requireRecentMfa(req);
-    return lockDown(ctx.db, user.id, session.id);
+    return lockDown(ctx.db, user.id, session.id, { passkeys: true });
   });
 }

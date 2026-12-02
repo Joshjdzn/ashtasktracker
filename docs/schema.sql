@@ -948,6 +948,7 @@ CREATE TABLE webauthn_challenges (
   expires_at  timestamptz NOT NULL,
   used_at     timestamptz,
   created_at  timestamptz NOT NULL DEFAULT now(),
+  ip          text NOT NULL DEFAULT '',          -- who asked: one address may only ask for a few sign-in challenges a minute
   CHECK (purpose = 'login' OR (user_id IS NOT NULL AND session_id IS NOT NULL))
 );
 

@@ -270,6 +270,7 @@ function SecuritySettings() {
           </Field>
           {change.error && !Object.keys(err).length && <FormError error={change.error} />}
           <div className="form-actions"><Button type="submit" variant="primary" busy={change.isPending}>Change password</Button><span className="muted">Other devices will be signed out.</span></div>
+          <p className="muted small">Changing your password doesn’t remove passkeys. If you think someone got in, use Devices → Sign out everywhere and turn off access.</p>
         </form>
       </Panel>
       <Dialog open={!!codes} onClose={() => setCodes(null)} title="Your new recovery codes" sub="The old ones no longer work. Save these now: they won’t be shown again."
@@ -290,11 +291,13 @@ function PasskeysPanel() {
   const reauth = useReauth();
   const q = useQuery({ queryKey: ['passkeys'], queryFn: () => api<{ passkeys: PasskeyInfo[] }>('/api/passkeys') });
   const [name, setName] = useState('');
+  const [code, setCode] = useState('');
   const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null);
   const [removing, setRemoving] = useState<PasskeyInfo | null>(null);
-  const nameId = useFieldId('pkname'), renameId = useFieldId('pkrename');
-  const add = useSave(() => reauth(() => addPasskey(name.trim() || undefined)), {
-    onSuccess: () => { setName(''); toast({ kind: 'ok', message: 'Passkey added. You can sign in with it now.' }); },
+  const nameId = useFieldId('pkname'), codeId = useFieldId('pkcode'), renameId = useFieldId('pkrename');
+  // a code typed for it: a passkey outlasts any session, so a stolen one can't add its own
+  const add = useSave(() => addPasskey(code.trim(), name.trim() || undefined), {
+    onSuccess: () => { setName(''); setCode(''); toast({ kind: 'ok', message: 'Passkey added. You can sign in with it now.' }); },
   });
   const rename = useSave((x: { id: number; name: string }) => api<{ passkeys: PasskeyInfo[] }>(`/api/passkeys/${x.id}`, { method: 'PATCH', body: { name: x.name } }), { onSuccess: () => setRenaming(null) });
   const remove = useSave((id: number) => reauth(() => api<{ passkeys: PasskeyInfo[] }>(`/api/passkeys/${id}`, { method: 'DELETE' })), {
@@ -329,10 +332,13 @@ function PasskeysPanel() {
             <Field label="Name (optional)" htmlFor={nameId} help="Like “MacBook” or “iPhone”. It helps you tell them apart.">
               <input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} {...fieldProps(nameId)} />
             </Field>
-            <Button type="submit" variant="primary" busy={add.isPending}>Add a passkey on this device</Button>
+            <Field label="Code from your app" htmlFor={codeId} error={add.error?.fields.code} help="Or a recovery code.">
+              <input className="input" inputMode="numeric" autoComplete="one-time-code" maxLength={20} value={code} onChange={(e) => setCode(e.target.value)} {...fieldProps(codeId, add.error?.fields.code)} />
+            </Field>
+            <Button type="submit" variant="primary" busy={add.isPending} disabled={!code.trim()}>Add a passkey on this device</Button>
           </form>
         ) : <p className="muted small">This browser can’t make passkeys.</p>}
-        {add.error && add.error.code !== 'cancelled' && <FormError error={add.error} />}
+        {add.error && add.error.code !== 'cancelled' && !add.error.fields.code && <FormError error={add.error} />}
       </div>
       <Dialog open={!!renaming} onClose={() => setRenaming(null)} title="Rename passkey"
         footer={<><Button variant="ghost" onClick={() => setRenaming(null)}>Cancel</Button><Button variant="primary" busy={rename.isPending} onClick={() => renaming && rename.mutate(renaming)}>Save</Button></>}>
@@ -392,10 +398,10 @@ function Lockdown() {
   const toast = useToast();
   const reauth = useReauth();
   const [open, setOpen] = useState(false);
-  const run = useSave(() => reauth(() => api<{ sessions: number; tokens: number; feed: boolean; discord: boolean }>('/api/me/lockdown', { body: {} })), {
+  const run = useSave(() => reauth(() => api<{ sessions: number; tokens: number; feed: boolean; discord: boolean; passkeys: number }>('/api/me/lockdown', { body: {} })), {
     onSuccess: (r) => {
       setOpen(false);
-      toast({ kind: 'ok', message: `Done: ${r.sessions} other device${r.sessions === 1 ? '' : 's'} signed out, ${r.tokens} token${r.tokens === 1 ? '' : 's'} revoked${r.feed ? ', the calendar feed off' : ''}${r.discord ? ', Discord removed' : ''}.` });
+      toast({ kind: 'ok', message: `Done: ${r.sessions} other device${r.sessions === 1 ? '' : 's'} signed out, ${r.tokens} token${r.tokens === 1 ? '' : 's'} revoked${r.feed ? ', the calendar feed off' : ''}${r.discord ? ', Discord removed' : ''}${r.passkeys ? `, ${r.passkeys} passkey${r.passkeys === 1 ? '' : 's'} removed` : ''}.` });
     },
   });
   return (
@@ -408,6 +414,8 @@ function Lockdown() {
           <li>Every API token stops working (your iPhone Shortcut needs a new one).</li>
           <li>The private calendar address stops working.</li>
           <li>The Discord webhook is removed (add it again if it’s yours).</li>
+          <li>Every passkey is removed (add them again on the devices you still have).</li>
+          <li>Other devices are forgotten: signing in on them asks for everything again.</li>
         </ul>
         <p className="small muted">If someone may know your password, change it next, in Security.</p>
         <FormError error={run.error} />

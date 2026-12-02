@@ -49,7 +49,11 @@ interface Bucket { where: string; params: unknown[]; limit: number; minutes: num
 
 function buckets(a: Attempt): Bucket[] {
   const kind = a.kind;
-  if (a.device) return [{ where: `kind = $K AND device = $1`, params: [a.device], limit: LIMITS.device, minutes: WINDOW_MIN }];
+  if (a.device) {
+    const own = { where: `kind = $K AND device = $1`, params: [a.device], limit: LIMITS.device, minutes: WINDOW_MIN };
+    // codes from a known device have a daily ceiling too (a stolen session or laptop can't work through them)
+    return a.kind === 'code' ? [own, { ...own, limit: LIMITS.codesPerDay, minutes: 24 * 60 }] : [own];
+  }
   const out: Bucket[] = [];
   const stranger = `kind = $K AND device IS NULL`;
   if (kind !== 'code') out.push({ where: `${stranger} AND ip = $1`, params: [a.ip], limit: LIMITS.ip, minutes: WINDOW_MIN });
@@ -101,10 +105,10 @@ export async function guarded<T>(db: Db, a: Attempt, verify: () => Promise<T | n
   return result;
 }
 
-/** Wrong codes after a right password from devices you haven't used, in the last day (for Devices, and a notice). */
-export async function strangerCodeFailures(db: Db, account: string): Promise<{ n: number; last: string | null; ips: string[] }> {
+/** Wrong codes for this account in the last day, from any device (for Devices, and a notice). */
+export async function codeFailures(db: Db, account: string): Promise<{ n: number; last: string | null; ips: string[] }> {
   const r = await db.one<{ n: number; last: string | null; ips: string[] | null }>(
     `SELECT count(*)::int AS n, max(at) AS last, array_agg(DISTINCT ip) AS ips FROM login_attempts
-      WHERE NOT ok AND kind = 'code' AND device IS NULL AND account = $1 AND at > now() - interval '1 day'`, [account]);
+      WHERE NOT ok AND kind = 'code' AND account = $1 AND at > now() - interval '1 day'`, [account]);
   return { n: r?.n ?? 0, last: r?.last ?? null, ips: (r?.ips ?? []).filter(Boolean).slice(0, 5) };
 }

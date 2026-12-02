@@ -8,11 +8,11 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simp
 import type { AppCtx } from '../app';
 import { badRequest, clientIp, notFound, parse, unauthorized, userAgent } from '../http';
 import { requirePartial, requireRecentMfa, requireUser } from '../auth/guard';
-import { authenticate, authenticationOptions, listPasskeys, register, registrationOptions, relyingParty } from '../auth/passkeys';
+import { authenticate, authenticationOptions, listPasskeys, openChallenge, register, registrationOptions, relyingParty } from '../auth/passkeys';
 import { guarded } from '../auth/throttle';
-import { deviceOf, knownDevice } from '../auth/device';
+import { deviceOf, knownDevice, knownDeviceAny } from '../auth/device';
 import { createSession, markMfa } from '../auth/sessions';
-import { finishSignIn, setSessionCookie } from './auth';
+import { checkSecondFactor, finishSignIn, guardedCode, setSessionCookie } from './auth';
 import { newBatch, record } from '../activity/record';
 import { deviceName } from '../../shared/devices';
 
@@ -26,8 +26,13 @@ export function registerPasskeys(app: FastifyInstance, ctx: AppCtx) {
     return { passkeys: await listPasskeys(ctx.db, user.id) };
   });
 
+  // adding one needs a code typed for it (an authenticator or recovery code), not just a recent sign-in: a stolen
+  // session can't add a passkey of its own, which would outlast the session
   app.post('/api/passkeys/options', async (req) => {
-    const { user, session } = requireRecentMfa(req);
+    const { user, session } = requireUser(req);
+    const { code } = parse(z.object({ code: z.string().trim().min(1, 'Enter a code from your authenticator app.').max(40) }), req.body);
+    if (!(await guardedCode(ctx, req, user, session, () => checkSecondFactor(ctx, user, code)))) throw badRequest('That code didn’t work.', { code: 'That code didn’t work.' });
+    await markMfa(ctx.db, session.id);
     return registrationOptions(ctx.db, ctx.config, relyingParty(ctx.config, req), user, session.id);
   });
 
@@ -37,6 +42,12 @@ export function registerPasskeys(app: FastifyInstance, ctx: AppCtx) {
     const name = b.name ?? `Passkey on ${deviceName(userAgent(req))}`;
     const passkeys = await register(ctx.db, relyingParty(ctx.config, req), user.id, session.id, b.response as unknown as RegistrationResponseJSON, name);
     await record(ctx.db, { userId: user.id, actor: 'me', batchId: newBatch(), entity: 'account', entityId: user.id, action: 'passkey_added', after: { name } });
+    // every new passkey is announced (in the app and by push), so one you didn't add can't go unnoticed
+    const now = ctx.now().toISOString();
+    await ctx.db.query(
+      `INSERT INTO notifications (user_id, dedupe_key, category, planned, priority, title, body, link, channels, fire_at)
+       VALUES ($1, $2, 'system', false, 'high', 'A passkey was added', $3, '/settings/security', ARRAY['bell','push'], $4) ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
+      [user.id, `system:passkey-added:${passkeys.at(-1)?.id ?? now}`, `“${name}” can now sign in to your account. If that wasn’t you, go to Settings → Devices → Sign out everywhere and turn off access.`, now]);
     return { passkeys };
   });
 
@@ -61,7 +72,7 @@ export function registerPasskeys(app: FastifyInstance, ctx: AppCtx) {
   // Signing in (no session) or confirming it's you (a session: at the code step, or before something sensitive).
   app.post('/api/auth/passkey/options', async (req) => {
     const { purpose } = parse(z.object({ purpose: z.enum(['login', 'confirm']) }), req.body);
-    if (purpose === 'login') return authenticationOptions(ctx.db, relyingParty(ctx.config, req), null);
+    if (purpose === 'login') return authenticationOptions(ctx.db, relyingParty(ctx.config, req), null, clientIp(req));
     const { user, session } = requirePartial(req);
     return authenticationOptions(ctx.db, relyingParty(ctx.config, req), { userId: user.id, sessionId: session.id });
   });
@@ -83,7 +94,11 @@ export function registerPasskeys(app: FastifyInstance, ctx: AppCtx) {
     }
     const secure = ctx.secureCookies(req);
     const dev = deviceOf(req, reply, secure);
-    const ok = await guarded(ctx.db, { kind: 'passkey', ip, account: '', device: null }, () => authenticate(ctx.db, rp, response, null));
+    // an answer to no challenge of ours (or a used or expired one) is refused before anything is counted, so junk
+    // can't use up the allowance; a device you've signed in on has its own
+    if (!(await openChallenge(ctx.db, response))) throw unauthorized('That passkey request has expired. Try again.', 'bad_passkey');
+    const device = await knownDeviceAny(ctx.db, dev.hash);
+    const ok = await guarded(ctx.db, { kind: 'passkey', ip, account: '', device }, () => authenticate(ctx.db, rp, response, null));
     if (!ok) throw unauthorized('That passkey didn’t work here. It may have been removed: sign in with your password instead.', 'bad_passkey');
     const user = await ctx.db.one<{ id: number; disabled_at: string | null; trusted_days: number }>(`SELECT id, disabled_at, trusted_days FROM users WHERE id = $1`, [ok.userId]);
     if (!user || user.disabled_at) throw unauthorized('That passkey didn’t work here.', 'bad_passkey');
