@@ -340,6 +340,8 @@ The builder will send the revised quote on Monday. Let me know if you want to go
  * Held out, second batch: written after the fixes the first batch prompted.
  * First pass: 78.6% precision, 73.3% recall; it showed an instruction to "the
  * assistant" being proposed as a request, now set aside (APP_TALK in extract.ts).
+ * It was fixed against too, so it's part of the tuned set now. The batch still
+ * held out is capture-heldout-3.ts (R41).
  */
 export const HELD_OUT_2: EvalCase[] = [
   { name: 'held out 2: neighbour text', text: `Dana: Hi! We're away 12-14 Dec, could you feed the cat on those days? Key is under the mat.`, expect: [

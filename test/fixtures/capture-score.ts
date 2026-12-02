@@ -3,7 +3,8 @@
 // what a careful reader would take, how much was found). Used by the capture
 // tests (rules) and by `npm run eval:capture` (an AI provider, R40).
 
-import type { Extraction, Proposal } from '../../shared/capture/extract';
+import type { Extraction, Proposal, ProposalKind } from '../../shared/capture/extract';
+import { COMMITMENT_KINDS } from '../../shared/capture/samples';
 import type { EvalCase, Expect } from './capture-eval';
 
 const norm = (s: string) => s.toLowerCase().replace(/[’']/g, "'");
@@ -26,23 +27,42 @@ export function matches(p: Proposal, e: Expect, ex: Extraction): boolean {
   return true;
 }
 
-export interface Score { proposals: number; correct: number; expected: number; found: number; misses: { case: string; detail: string }[] }
+export interface Counts { proposals: number; correct: number; expected: number; found: number }
+export interface Score extends Counts {
+  /** promises, requests, waiting on them and delegated, together: a wrong or missed one costs the most (R41) */
+  commitments: Counts;
+  byKind: Partial<Record<ProposalKind, Counts>>;
+  misses: { case: string; detail: string }[];
+}
+const zero = (): Counts => ({ proposals: 0, correct: 0, expected: 0, found: 0 });
 
 export function score(cases: EvalCase[], run: (text: string) => Extraction): Score {
-  const s: Score = { proposals: 0, correct: 0, expected: 0, found: 0, misses: [] };
+  const s: Score = { ...zero(), commitments: zero(), byKind: {}, misses: [] };
+  const bump = (kind: ProposalKind, f: (c: Counts) => void) => {
+    f(s);
+    if (COMMITMENT_KINDS.includes(kind)) f(s.commitments);
+    f((s.byKind[kind] ??= zero()));
+  };
   for (const c of cases) {
     const ex = run(c.text);
     const used = new Set<Proposal>();
     for (const e of c.expect) {
       const hit = ex.proposals.find((p) => !used.has(p) && matches(p, e, ex));
-      s.expected++;
-      if (hit) { used.add(hit); s.found++; } else s.misses.push({ case: c.name, detail: `missed ${e.kind}: ${e.words.join(' ')}` });
+      bump(e.kind, (x) => { x.expected++; if (hit) x.found++; });
+      if (hit) used.add(hit); else s.misses.push({ case: c.name, detail: `missed ${e.kind}: ${e.words.join(' ')}` });
     }
     for (const p of ex.proposals) {
-      s.proposals++;
-      if (used.has(p)) s.correct++;
-      else s.misses.push({ case: c.name, detail: `extra ${p.kind}: “${p.title.value}” ${p.deadline ? `due ${p.deadline.value.date}` : ''}${p.person ? ` ${p.person.role} ${ex.people.find((x) => x.key === p.person!.key)?.name ?? ''}` : ''} [${p.flags.map((f) => f.kind).join(',')}]` });
+      bump(p.kind, (x) => { x.proposals++; if (used.has(p)) x.correct++; });
+      if (!used.has(p)) s.misses.push({ case: c.name, detail: `extra ${p.kind}: “${p.title.value}” ${p.deadline ? `due ${p.deadline.value.date}` : ''}${p.person ? ` ${p.person.role} ${ex.people.find((x) => x.key === p.person!.key)?.name ?? ''}` : ''} [${p.flags.map((f) => f.kind).join(',')}]` });
     }
   }
   return s;
+}
+
+const pct = (n: number, d: number) => (d ? `${(100 * n / d).toFixed(1)}%` : '–');
+/** Precision and recall, apart, for commitments, each kind and everything (for the eval script and the record). */
+export function report(name: string, s: Score): string {
+  const line = (label: string, c: Counts) => `  ${label.padEnd(12)} precision ${pct(c.correct, c.proposals).padStart(6)} (${c.correct}/${c.proposals})   recall ${pct(c.found, c.expected).padStart(6)} (${c.found}/${c.expected})`;
+  const kinds = (Object.keys(s.byKind) as ProposalKind[]).sort((a, b) => Number(!COMMITMENT_KINDS.includes(a)) - Number(!COMMITMENT_KINDS.includes(b)));
+  return [`${name}:`, line('commitments', s.commitments), ...kinds.map((k) => line(k, s.byKind[k]!)), line('everything', s)].join('\n');
 }

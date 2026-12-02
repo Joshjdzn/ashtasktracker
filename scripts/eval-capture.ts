@@ -7,20 +7,25 @@
 //
 //   AI_PROVIDER=anthropic ANTHROPIC_API_KEY=… npx tsx scripts/eval-capture.ts --yes
 //
-// Prints precision and recall for the AI and for the rules side by side, and
-// every disagreement, for docs/plan.md §5 (what's verified where).
+// Prints precision and recall apart, for commitments first, then each kind and
+// everything, for the AI and for the rules, on the tuned set and on the
+// held-out batch separately (the tuned set's numbers say nothing about messages
+// the rules haven't seen; R41), then every disagreement. --held-out sends only
+// the held-out batch (fewer requests).
 
 import { loadConfig } from '../server/config';
 import { anthropicProvider } from '../server/ai/provider';
 import { AiCaptureShape, CAPTURE_SYSTEM, captureContent, checkItems, fromAi } from '../shared/capture/ai';
 import { extract } from '../shared/capture/extract';
 import { EVAL, EVAL_CONTEXT, HELD_OUT, HELD_OUT_2 } from '../test/fixtures/capture-eval';
-import { score } from '../test/fixtures/capture-score';
+import { HELD_OUT_3 } from '../test/fixtures/capture-heldout-3';
+import { report, score } from '../test/fixtures/capture-score';
 
-const cases = [...EVAL, ...HELD_OUT, ...HELD_OUT_2];
+const tuned = process.argv.includes('--held-out') ? [] : [...EVAL, ...HELD_OUT, ...HELD_OUT_2];
+const cases = [...tuned, ...HELD_OUT_3];
 const config = loadConfig();
 if (!config.ai) {
-  console.error('Set AI_PROVIDER=anthropic and ANTHROPIC_API_KEY to run this (see docs/setup.md §8).');
+  console.error('Set AI_PROVIDER=anthropic and ANTHROPIC_API_KEY to run this (see docs/production.md §12).');
   process.exit(1);
 }
 if (!process.argv.includes('--yes')) {
@@ -45,11 +50,17 @@ for (const c of cases) {
     console.log(`· ${c.name}: failed (${e instanceof Error ? e.constructor.name : 'error'})`);
   }
 }
-const ai = score(cases, (t) => answers.get(t)!);
-const rules = score(cases, (t) => extract(t, EVAL_CONTEXT));
-const line = (name: string, s: typeof ai) => `${name}: precision ${(100 * s.correct / Math.max(1, s.proposals)).toFixed(1)}% (${s.correct}/${s.proposals}), recall ${(100 * s.found / Math.max(1, s.expected)).toFixed(1)}% (${s.found}/${s.expected})`;
+const ask = (set: typeof cases) => ({ ai: score(set, (t) => answers.get(t)!), rules: score(set, (t) => extract(t, EVAL_CONTEXT)) });
 console.log(`\n${cases.length} messages, ${config.ai.model}, effort ${config.ai.effort}; ${failures} requests failed; ${inputTokens} input and ${outputTokens} output tokens.`);
-console.log(line('AI   ', ai));
-console.log(line('Rules', rules));
-console.log('\nWhere the AI and the set disagree:');
-for (const m of ai.misses) console.log(`  ${m.case}: ${m.detail}`);
+if (tuned.length) {
+  const t = ask(tuned);
+  console.log(`\nTuned set (${tuned.length} messages; the rules were developed against these):`);
+  console.log(report('AI', t.ai));
+  console.log(report('Rules', t.rules));
+}
+const h = ask(HELD_OUT_3);
+console.log(`\nHeld-out batch (${HELD_OUT_3.length} messages; never tuned on):`);
+console.log(report('AI', h.ai));
+console.log(report('Rules', h.rules));
+console.log('\nWhere the AI and the held-out batch disagree:');
+for (const m of h.ai.misses) console.log(`  ${m.case}: ${m.detail}`);

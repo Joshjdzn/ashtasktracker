@@ -16,6 +16,7 @@
 //   · Without IndexedDB (some private windows), it works from memory: changes
 //     still save as soon as the server is reachable, but don't survive closing the tab.
 
+import { deleteAllSamples } from '../capture-samples';
 import { createStore, del, delMany, entries, get, set, type UseStore } from 'idb-keyval';
 import { MAX_OPS_PER_REQUEST, type Op, type OpResult } from '../../../shared/ops';
 import type { Ref, Task, WorkingSet } from '../../../shared/tasks/model';
@@ -287,6 +288,8 @@ export class Store {
     try { this.ls?.removeItem(`at.refused:${this.userId}`); } catch { /* fine */ }
     try { for (const k of Object.keys(localStorage)) if (k.startsWith(`at.sealed:${this.userId}:`)) localStorage.removeItem(k); } catch { /* fine */ }
     await this.removeEntries(await this.readOutbox());
+    // capture test samples are kept on this device for this account: they go too
+    await deleteAllSamples(this.userId).catch(() => undefined);
     if (!this.idb) return;
     await del(`ws:${this.userId}`, this.idb);
   }

@@ -17,6 +17,7 @@ import { useData, useDay } from '../store/react';
 import { liveTasks } from '../store/select';
 import { Button, Empty, Field, PageHead, Panel } from '../components/ui';
 import { AiCapture, useAi } from '../components/Ai';
+import { KeepSample, SamplesPanel } from '../components/CaptureSamples';
 import '../styles/intel.css';
 
 const TASK_KINDS: ProposalKind[] = ['task', 'promise', 'request', 'waiting', 'delegated'];
@@ -32,6 +33,7 @@ export function CapturePage() {
   const [ex, setEx] = useState<Extraction | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [projectOn, setProjectOn] = useState(false);
+  const [samplesVersion, setSamplesVersion] = useState(0);
   const ctx = useMemo(() => {
     const self = [...data.people.values()].find((p) => p.isSelf);
     return {
@@ -100,11 +102,13 @@ export function CapturePage() {
                     <Button variant="ghost" icon={<Combine aria-hidden />} onClick={() => setEx(combine(ex, selected.map((p) => p.id)))}>Combine into one</Button>
                   )}
                   <Button variant="ghost" icon={<X aria-hidden />} onClick={() => setEx(null)}>Reject all</Button>
+                  <KeepSample text={text} ex={ex} ctx={ctx} onSaved={() => setSamplesVersion((v) => v + 1)} />
                 </div>
               </div>
             )}
           </Panel>
         )}
+        <SamplesPanel ctx={ctx} version={samplesVersion} />
       </div>
     </>
   );
