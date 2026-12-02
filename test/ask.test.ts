@@ -49,6 +49,14 @@ describe('the seven questions, from your records', () => {
     expect(a.text).toBe('You’re waiting on 1 thing, 1 past when it was expected. Oldest first:');
   });
 
+  it('waiting on others at 1 AM: something handed off after midnight is from the day you’re finishing, not tomorrow', () => {
+    // 01:00 on Thursday in New York is still Wednesday's list (the day rolls over at 04:00)
+    const late = mkWorld({ now: at('2026-12-03', '01:00'), people: [dana],
+      tasks: [mkTask({ title: 'Deposit back', status: 'waiting', people: [{ personId: dana.id, role: 'waiting_on' }], waitingSince: at('2026-12-03', '00:30') })] });
+    expect(late.day.today).toBe(TODAY);
+    expect(answer(late, 'What am I waiting on other people for?')!.items[0]!.detail).toBe('Dana · 0 days');
+  });
+
   it('promised this week', () => {
     expect(labels('What have I promised people this week?')).toEqual(['Send Sam the photos']);
   });

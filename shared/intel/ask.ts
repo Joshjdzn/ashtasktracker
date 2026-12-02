@@ -6,6 +6,7 @@
 // and whatever it suggests changing comes back as proposals you approve.
 
 import { z } from 'zod';
+import { logicalDate } from '../time/logicalday';
 import { addDays, daysBetween, weekStartOf } from '../time/civil';
 import { civilOf } from '../time/zone';
 import type { CalEvent } from '../calendar/model';
@@ -83,7 +84,7 @@ export function answer(w: World, question: string, states: Map<string, Suggestio
       const theirs = ledger(w.open, w.day.selfId, today).theirs.filter((c) => c.state !== 'fulfilled' && c.state !== 'cancelled');
       const items = theirs.map((c) => {
         const who = w.person(c.personId)?.name ?? 'someone';
-        const days = daysBetween(civilOf(new Date(c.since), w.day.tz).date, today);
+        const days = daysBetween(logicalDate(new Date(c.since), w.day.tz, w.day.rollover), today);
         return task(c.task, `${who} · ${plural(days, 'day')}${c.due ? ` · ${c.state === 'overdue' ? 'was expected' : 'expected'} ${dayWord(c.due, today)}` : ''}`);
       });
       const late = theirs.filter((c) => c.state === 'overdue').length;
@@ -96,7 +97,7 @@ export function answer(w: World, question: string, states: Map<string, Suggestio
     case 'promised_week': {
       const from = weekStartOf(today, w.day.weekStart), to = addDays(from, 6);
       const mine = ledger(w.tasks, w.day.selfId, today).mine.filter((c) => c.bucket === 'promised' || c.bucket === 'requested')
-        .filter((c) => (c.due && c.due >= from && c.due <= to) || civilOf(new Date(c.task.createdAt), w.day.tz).date >= from);
+        .filter((c) => (c.due && c.due >= from && c.due <= to) || logicalDate(new Date(c.task.createdAt), w.day.tz, w.day.rollover) >= from);
       const items = mine.map((c) => task(c.task, `${c.bucket === 'promised' ? 'to' : 'asked by'} ${w.person(c.personId)?.name ?? 'someone'}${c.due ? ` · due ${dayWord(c.due, today)}` : ''} · ${c.state === 'fulfilled' ? 'kept' : c.state}`));
       const kept = mine.filter((c) => c.state === 'fulfilled').length;
       return {

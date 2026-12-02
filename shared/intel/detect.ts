@@ -10,6 +10,7 @@
 // change materially; a snoozed one comes back on its day. Nothing here runs
 // an action by itself.
 
+import { logicalDate } from '../time/logicalday';
 import { addDays, daysBetween } from '../time/civil';
 import { civilOf } from '../time/zone';
 import type { Op, ApplyableOp, SuggestionRef } from '../ops';
@@ -97,7 +98,7 @@ export function detect(w: World): Suggestion[] {
     if (d.waiting || d.delegated) {
       const s = waitSignals(t, today, w.day.tz);
       const who = personFor(w, t, ['waiting_on', 'responsible']);
-      const since = civilOf(new Date(t.waitingSince ?? t.createdAt), w.day.tz).date;
+      const since = logicalDate(new Date(t.waitingSince ?? t.createdAt), w.day.tz, w.day.rollover);
       if (!t.followUpDate && (s.overdue || s.long)) {
         const followed = { taskRef: t.id, personRef: who?.id ?? null, noteKey: w.newKey(), next: addDays(today, 3) };
         add({
@@ -128,7 +129,7 @@ export function detect(w: World): Suggestion[] {
     const flags = projectFlags(p, w.tasks, { today, zone: w.day.tz, selfId: w.day.selfId, health: w.health });
     const stalled = flags.find((f) => f.rule === 'stalled');
     if (stalled) {
-      const last = civilOf(new Date(lastActivity(p, w.tasks)), w.day.tz).date;
+      const last = logicalDate(new Date(lastActivity(p, w.tasks)), w.day.tz, w.day.rollover);
       const next = nextActions(p, w.tasks, today, w.day.selfId, 1)[0];
       add({
         kind: 'project_stalled', subjects: [`project:${w.key(p.id)}`], fingerprint: `last=${last}`, date: last, urgent: false, link: `/projects/${encodeURIComponent(w.key(p.id))}`,
@@ -222,8 +223,8 @@ export function detect(w: World): Suggestion[] {
     const inArea = (t: Task) => (t.areaId != null && w.key(t.areaId) === w.key(a.id)) || (!!t.projectId && w.project(t.projectId)?.areaId != null && w.key(w.project(t.projectId)!.areaId!) === w.key(a.id));
     const open = w.open.filter(inArea);
     if (!open.length) continue;
-    const done = w.tasks.filter((t) => t.status === 'done' && t.completedAt && inArea(t) && civilOf(new Date(t.completedAt), w.day.tz).date >= addDays(today, -14));
-    const oldest = open.map((t) => civilOf(new Date(t.createdAt), w.day.tz).date).sort()[0]!;
+    const done = w.tasks.filter((t) => t.status === 'done' && t.completedAt && inArea(t) && logicalDate(new Date(t.completedAt), w.day.tz, w.day.rollover) >= addDays(today, -14));
+    const oldest = open.map((t) => logicalDate(new Date(t.createdAt), w.day.tz, w.day.rollover)).sort()[0]!;
     const review = areaReviewDue(a, today, w.day.tz);
     if (done.length || daysBetween(oldest, today) < 14) continue;
     const late = open.filter((t) => w.derived(t).overdue || w.derived(t).carriedOver);

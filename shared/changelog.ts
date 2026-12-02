@@ -14,7 +14,7 @@ export const CHANGELOG: Change[] = [
     date: '2026-12-02',
     title: 'Easier to tap, and to use with a screen reader',
     body:
-      'On a phone every button, filter and link that stands on its own is now at least 44 points tall, small ones included. A task marked ! or !! shows the mark beside its title again, not on a line of its own. In Waiting On and Commitments, a person’s name on a row opens that person and the rest of the row opens the task. Screen readers hear what each control shows (Got it, the day in the calendar, Hide sidebar), why a task is first in What to do first, how many notifications are unread, and the calendar’s hours and Insights’ tables can be scrolled from the keyboard. Some faint text on lighter rows and on time blocks is easier to read, and a long reason under a task wraps on a phone instead of widening the page.',
+      'On a phone every button, filter and link that stands on its own is now at least 44 points tall, small ones included. A task marked ! or !! shows the mark beside its title again, not on a line of its own. In Waiting On and Commitments, a person’s name on a row opens that person and the rest of the row opens the task. Screen readers hear what each control shows (Got it, the day in the calendar, Hide sidebar), why a task is first in What to do first, how many notifications are unread, and the calendar’s hours and Insights’ tables can be scrolled from the keyboard. Some faint text on lighter rows and on time blocks is easier to read, and a long reason under a task wraps on a phone instead of widening the page. Also fixed: after midnight, Ask no longer says you’ve been waiting “-1 days” for something you handed off since then.',
   },
   {
     id: 17,
